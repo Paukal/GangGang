@@ -1,0 +1,12 @@
+// Cloudflare Workers (static assets) config for the GangGang frontend.
+// Cloudflare Workers Builds runs `npm run build` and then `npx wrangler deploy` from web/.
+{
+  // Must match the Worker's name in the Cloudflare dashboard.
+  "name": "gang",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist/web/browser",
+    // Angular is a single-page app: unknown paths like /invite/abc serve index.html.
+    "not_found_handling": "single-page-application"
+  }
+}

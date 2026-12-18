@@ -6,7 +6,7 @@ Mobile-first PWA, installable on Android, iOS and desktop.
 
 - **Frontend:** Angular 21 (standalone, signals, zoneless), Angular Material 3, SCSS, Angular service worker
 - **Backend:** Supabase (Postgres + RLS, Auth, Realtime, Storage, Edge Functions, Cron)
-- **Hosting:** Cloudflare Pages (frontend), Supabase (backend); free tiers
+- **Hosting:** Cloudflare Workers static assets (frontend), Supabase (backend); free tiers
 - **Sign-in:** Google only. Members join through single-use invitation links that any member
   creates and sends from their own Gmail (or shares/copies). The app sends no email.
 
@@ -110,14 +110,14 @@ Everything also works against a free hosted Supabase **dev** project:
    - OAuth consent screen: External, app name GangGang, scopes `email`, `profile`, `openid` only.
      Publish it ("In production"); with only these basic scopes no Google review is needed.
    - Credentials → Create OAuth client ID → *Web application*.
-     Authorized JavaScript origins: your Pages URL.
+     Authorized JavaScript origins: your app URL (e.g. `https://ganggang.<you>.workers.dev`).
      Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
 3. **Auth → Sign In / Providers:**
    - **Google:** enable, paste the client ID and client secret.
    - **Email:** disable (members only use Google).
    - "Allow new users to sign up": **on**. Google needs it to create accounts; a new account
      has no access to anything until it redeems an invitation link (enforced by RLS).
-4. **Auth → URL Configuration:** Site URL = your Cloudflare Pages URL; add
+4. **Auth → URL Configuration:** Site URL = your app URL; add
    `https://<your-pages-domain>/**` to Redirect URLs.
 5. Push the schema (or let the GitHub Action do it, see below):
    ```bash
@@ -131,29 +131,31 @@ Everything also works against a free hosted Supabase **dev** project:
    - Supabase SQL Editor: `select public.bootstrap_club('GangGang', 'you@gmail.com');`
    - Reload the app. Invite everyone else from **Profile → Members & invitations**.
 
-### 2. Cloudflare Pages (frontend)
+### 2. Cloudflare Workers (frontend)
 
-Create a Pages project connected to the GitHub repo:
+The frontend is served as a Cloudflare **Worker with static assets** (`web/wrangler.jsonc`;
+unknown paths fall back to `index.html`). Create it under Workers & Pages → Create →
+import the GitHub repo, then in the Worker's **Settings → Build**:
 
 | Setting | Value |
 |---|---|
-| Framework preset | None |
-| Root directory | `web` |
+| Root directory (path) | `web` |
 | Build command | `npm run build` |
-| Build output directory | `dist/web/browser` |
-| Env: `NODE_VERSION` | `22` |
-| Env: `APP_ENV` | `production` |
-| Env: `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
-| Env: `SUPABASE_PUBLISHABLE_KEY` | project's publishable (anon) key |
+| Deploy command | `npx wrangler deploy` |
+| Build variable `NODE_VERSION` | `22` |
+| Build variable `APP_ENV` | `production` |
+| Build variable `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| Build variable `SUPABASE_PUBLISHABLE_KEY` | project's publishable key |
 
-Unknown paths fall back to `index.html` (Pages SPA behaviour). Security and
-service-worker cache headers are in `web/public/_headers`.
+The Supabase values must be **build** variables (they're baked in at build time), not
+runtime Variables. The Worker name must match `"name"` in `web/wrangler.jsonc`.
+Security and service-worker cache headers are in `web/public/_headers`.
 
 ### 3. GitHub Actions
 
 - **CI** (`.github/workflows/ci.yml`) on every push/PR: Prettier, unit tests, build,
   migrations + pgTAP tests on a throwaway Supabase stack, `deno check` for functions.
-  Cloudflare Pages builds and deploys the frontend on its own on every push to `main`.
+  Cloudflare Workers Builds deploys the frontend on its own on every push to `main`.
 - **Deploy Supabase** (`.github/workflows/supabase-deploy.yml`) on `main` when
   `supabase/**` changes. Add repository secrets `SUPABASE_ACCESS_TOKEN`,
   `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`. Without them it skips.
@@ -162,7 +164,7 @@ service-worker cache headers are in `web/public/_headers`.
 
 | Secret | Location | Never in |
 |---|---|---|
-| Supabase publishable/anon key | `.env`, Cloudflare env | (public by design) |
+| Supabase publishable/anon key | `.env`, Cloudflare build variables | (public by design) |
 | Supabase service-role / secret key | Supabase platform (auto-injected into functions) | frontend, git |
 | DB password, access token | GitHub Actions secrets | frontend, git |
 | Google OAuth client secret | Supabase Auth → Providers → Google | frontend, git |

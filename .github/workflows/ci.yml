@@ -26,7 +26,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test -- --watch=false
+      # Build exactly like Cloudflare does (production config), so prod-only breakage shows up here.
       - run: npm run build
+        env:
+          APP_ENV: production
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
 
   database:
     name: Database (migrations + pgTAP RLS tests)
