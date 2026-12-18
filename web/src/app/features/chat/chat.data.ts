@@ -1,10 +1,11 @@
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, Subject } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
-import type { Tables } from '../../data/database.types';
+import type { Json, Tables } from '../../data/database.types';
 
 export type Channel = Tables<'chat_channels'>;
-export type Message = Tables<'chat_messages'>;
+/** A chat message (without the server-only `message_preview` helper the types list). */
+export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
 /** One person's reaction to a message; emoji null = removed. */
 export type Reaction = Pick<
   Tables<'chat_reactions'>,
@@ -31,6 +32,26 @@ export interface ChannelOverview {
 }
 
 export const PAGE_SIZE = 40;
+
+/** A photo attached to a message (stored in the private chat-photos bucket). */
+export interface ChatPhoto {
+  path: string;
+  w: number;
+  h: number;
+}
+
+export function photosOf(m: Pick<Message, 'photos'>): ChatPhoto[] {
+  return Array.isArray(m.photos) ? (m.photos as unknown as ChatPhoto[]) : [];
+}
+
+/** Live "someone is typing" signals for one channel (nothing is stored). */
+export interface TypingLink {
+  /** User ids of others as they type. */
+  readonly typing$: Observable<string>;
+  /** Tell the others I'm typing (call at most every couple of seconds). */
+  send(): void;
+  close(): void;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ChatData {
@@ -88,14 +109,81 @@ export class ChatData {
     return data;
   }
 
-  async send(channelId: string, body: string, clientId: string): Promise<Message> {
+  async send(
+    channelId: string,
+    body: string,
+    clientId: string,
+    photos: ChatPhoto[] = [],
+  ): Promise<Message> {
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
       p_body: body,
       p_client_id: clientId,
+      p_photos: photos as unknown as Json,
     });
     if (error) throw error;
     return data as Message;
+  }
+
+  /** Uploads a shrunk photo into my folder for this channel; returns its path. */
+  async uploadPhoto(
+    clubId: string,
+    channelId: string,
+    userId: string,
+    blob: Blob,
+    ext: string,
+  ): Promise<string> {
+    const path = `${clubId}/${channelId}/${userId}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await this.supabase.storage
+      .from('chat-photos')
+      .upload(path, blob, { contentType: blob.type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
+
+  /** Deletes my own uploaded photos (e.g. after deleting the message). */
+  async removePhotos(paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    const { error } = await this.supabase.storage.from('chat-photos').remove(paths);
+    if (error) throw error;
+  }
+
+  private readonly photoUrls = new Map<string, { url: Promise<string | null>; expires: number }>();
+
+  /** Signed URL for a chat photo, cached for most of its lifetime. */
+  photoUrl(path: string): Promise<string | null> {
+    const hit = this.photoUrls.get(path);
+    if (hit && hit.expires > Date.now()) return hit.url;
+    const ttl = 60 * 60 * 12;
+    const url = this.supabase.storage
+      .from('chat-photos')
+      .createSignedUrl(path, ttl)
+      .then(({ data }) => data?.signedUrl ?? null);
+    this.photoUrls.set(path, { url, expires: Date.now() + (ttl - 600) * 1000 });
+    return url;
+  }
+
+  /** Typing indicator on a private Realtime topic (club members only, see migration). */
+  typing(channelId: string, myId: string): TypingLink {
+    const subject = new Subject<string>();
+    const channel = this.supabase.channel(`typing:${channelId}`, {
+      config: { private: true, broadcast: { self: false } },
+    });
+    channel
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        const uid = (payload as { user_id?: string } | undefined)?.user_id;
+        if (uid && uid !== myId) subject.next(uid);
+      })
+      .subscribe();
+    return {
+      typing$: subject.asObservable(),
+      send: () =>
+        void channel.send({ type: 'broadcast', event: 'typing', payload: { user_id: myId } }),
+      close: () => {
+        subject.complete();
+        void this.supabase.removeChannel(channel);
+      },
+    };
   }
 
   async edit(id: string, body: string): Promise<Message> {

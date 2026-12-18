@@ -48,9 +48,9 @@ select is(
     order by 1
   ),
   array[
-    'accept_invitation_token(text)','add_poll_option(uuid,text)',
+    'accept_invitation_token(text)','add_poll_option(uuid,text)','can_access_chat_photo(text,boolean)',
     'can_access_week(uuid)',
-    'can_read_avatar_folder(text)',
+    'can_read_avatar_folder(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
     'chat_overview(uuid)',
     'club_week_start(uuid,timestamp with time zone)',
@@ -73,7 +73,7 @@ select is(
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
     
-    'send_message(uuid,text,uuid)','send_test_push()',
+    'send_message(uuid,text,uuid,jsonb)','send_test_push()',
     'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',

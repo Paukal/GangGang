@@ -152,3 +152,9 @@ h3 {
     transition-duration: 0.01ms !important;
   }
 }
+
+// Full-screen chat photo viewer (chat-photos.ts).
+.photo-viewer-panel .mat-mdc-dialog-surface {
+  border-radius: 0;
+  background: var(--mat-sys-scrim);
+}

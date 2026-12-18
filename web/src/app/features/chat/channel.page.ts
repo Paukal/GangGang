@@ -16,6 +16,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, debounceTime } from 'rxjs';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
@@ -37,7 +38,19 @@ import { PollCard } from '../polls/poll-card';
 import { openPollCreate } from '../polls/poll-create.dialog';
 import { openPollView } from '../polls/poll-view.dialog';
 import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
-import { ChatData, PAGE_SIZE, type Channel, type Message, type Reaction } from './chat.data';
+import {
+  ChatData,
+  PAGE_SIZE,
+  photosOf,
+  type ChatPhoto,
+  type Channel,
+  type Message,
+  type Reaction,
+  type TypingLink,
+} from './chat.data';
+import { ChatPhotos } from './chat-photos';
+import { TypingIndicator, type Typer } from './typing-indicator';
+import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
 import {
   MessageActionsSheet,
   type MessageAction,
@@ -46,7 +59,17 @@ import {
 import { ChatService } from './chat.service';
 
 /** A message plus local send state (optimistic sends). */
-type Row = Message & { pending?: boolean; failed?: boolean };
+type Row = Message & {
+  pending?: boolean;
+  failed?: boolean;
+  /** Previews while the photos upload. */
+  localPhotos?: { url: string; w: number; h: number }[];
+};
+
+interface Picked {
+  url: string;
+  photo: ShrunkPhoto;
+}
 
 interface Chip {
   emoji: string;
@@ -78,6 +101,8 @@ interface Item {
     Avatar,
     PageState,
     PollCard,
+    ChatPhotos,
+    TypingIndicator,
   ],
   template: `
     @if (notFound()) {
@@ -96,7 +121,19 @@ interface Item {
             <mat-icon aria-hidden="true">
               {{ c.kind === 'announcements' ? 'campaign' : 'tag' }}
             </mat-icon>
-            {{ c.name }}
+            <span class="name">{{ c.name }}</span>
+            @if (muted()) {
+              <button
+                type="button"
+                class="muted-badge"
+                (click)="toggleMute()"
+                aria-label="Muted. Tap to unmute notifications"
+                title="Tap to unmute"
+              >
+                <mat-icon aria-hidden="true">notifications_off</mat-icon>
+                Muted
+              </button>
+            }
           </h1>
           @if (c.description) {
             <p class="muted">{{ c.description }}</p>
@@ -110,28 +147,23 @@ interface Item {
         <button
           mat-icon-button
           type="button"
-          (click)="toggleMute()"
-          [attr.aria-label]="muted() ? 'Unmute channel' : 'Mute channel'"
-          [attr.aria-pressed]="muted()"
+          [matMenuTriggerFor]="channelMenu"
+          aria-label="Channel options"
         >
-          <mat-icon>{{ muted() ? 'notifications_off' : 'notifications' }}</mat-icon>
+          <mat-icon>more_vert</mat-icon>
         </button>
-        @if (club.isAdmin() && c.slug !== 'general' && c.slug !== 'announcements') {
-          <button
-            mat-icon-button
-            type="button"
-            [matMenuTriggerFor]="admin"
-            aria-label="Channel settings"
-          >
-            <mat-icon>more_vert</mat-icon>
+        <mat-menu #channelMenu="matMenu" xPosition="before">
+          <button mat-menu-item type="button" (click)="toggleMute()">
+            <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
+            {{ muted() ? 'Unmute notifications' : 'Mute notifications' }}
           </button>
-          <mat-menu #admin="matMenu">
+          @if (club.isAdmin() && c.slug !== 'general' && c.slug !== 'announcements') {
             <button mat-menu-item type="button" (click)="toggleArchive()">
               <mat-icon>{{ c.is_archived ? 'unarchive' : 'archive' }}</mat-icon>
               {{ c.is_archived ? 'Unarchive channel' : 'Archive channel' }}
             </button>
-          </mat-menu>
-        }
+          }
+        </mat-menu>
       </header>
 
       <div class="scroller" #scroller (scroll)="onScroll()">
@@ -215,7 +247,12 @@ interface Item {
                     @if (m.deleted_at) {
                       <span class="muted"><em>Message deleted</em></span>
                     } @else {
-                      <span class="text">{{ m.body }}</span>
+                      @if (m.localPhotos?.length || photosOf(m).length) {
+                        <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
+                      }
+                      @if (m.body) {
+                        <span class="text">{{ m.body }}</span>
+                      }
                     }
                     <span class="meta">
                       @if (m.edited_at && !m.deleted_at) {
@@ -252,6 +289,10 @@ interface Item {
           }
         }
       </div>
+
+      @if (typers().length) {
+        <app-typing-indicator [typers]="typers()" />
+      }
 
       <ng-template #chipRow let-list let-m="m" let-system="system">
         <div
@@ -336,6 +377,41 @@ interface Item {
               <button mat-button type="button" (click)="cancelEdit()">Cancel</button>
             </div>
           }
+          @if (picked().length) {
+            <div class="picked">
+              @for (p of picked(); track p.url; let i = $index) {
+                <span class="thumb">
+                  <img [src]="p.url" alt="" />
+                  <button
+                    type="button"
+                    class="unpick"
+                    (click)="unpick(i)"
+                    [attr.aria-label]="'Remove photo ' + (i + 1)"
+                  >
+                    <mat-icon>close</mat-icon>
+                  </button>
+                </span>
+              }
+            </div>
+          }
+          <input
+            #photoInput
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            (change)="onPhotosPicked($event)"
+          />
+          <button
+            mat-icon-button
+            type="button"
+            class="photo-btn"
+            (click)="photoInput.click()"
+            [disabled]="!!editing() || picked().length >= 2 || preparing()"
+            aria-label="Add photos"
+          >
+            <mat-icon>add_photo_alternate</mat-icon>
+          </button>
           <button
             mat-icon-button
             type="button"
@@ -352,14 +428,14 @@ interface Item {
             rows="1"
             maxlength="4000"
             [attr.aria-label]="'Message ' + c.name"
-            [placeholder]="'Message ' + c.name"
+            placeholder="Message"
             (keydown.enter)="onEnter($event)"
-            (input)="autosize()"
+            (input)="autosize(); onTyping()"
           ></textarea>
           <button
             mat-icon-button
             type="submit"
-            [disabled]="!form.controls.body.value.trim()"
+            [disabled]="!canSubmit()"
             [attr.aria-label]="editing() ? 'Save' : 'Send'"
           >
             <mat-icon>{{ editing() ? 'check' : 'send' }}</mat-icon>
@@ -397,6 +473,30 @@ interface Item {
       gap: 6px;
       margin: 0;
       font: var(--mat-sys-title-large);
+    }
+    .title h1 .name {
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .muted-badge {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      gap: 2px;
+      padding: 2px 8px 2px 6px;
+      border: none;
+      border-radius: 10px;
+      background: var(--mat-sys-tertiary-container);
+      color: var(--mat-sys-on-tertiary-container);
+      font: var(--mat-sys-label-medium);
+      cursor: pointer;
+    }
+    .muted-badge mat-icon {
+      font-size: 16px;
+      inline-size: 16px;
+      block-size: 16px;
     }
     .title p {
       margin: 0;
@@ -597,11 +697,50 @@ interface Item {
     }
     .composer {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
       align-items: end;
       gap: 4px;
       padding-block-start: 8px;
       border-block-start: 1px solid var(--mat-sys-outline-variant);
+    }
+    .picked {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 8px;
+      padding-block-end: 4px;
+    }
+    .thumb {
+      position: relative;
+      inline-size: 64px;
+      block-size: 64px;
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--mat-sys-surface-container-highest);
+    }
+    .thumb img {
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+    }
+    .unpick {
+      position: absolute;
+      inset-block-start: 2px;
+      inset-inline-end: 2px;
+      display: grid;
+      place-items: center;
+      inline-size: 22px;
+      block-size: 22px;
+      padding: 0;
+      border: none;
+      border-radius: 50%;
+      background: var(--mat-sys-inverse-surface);
+      color: var(--mat-sys-inverse-on-surface);
+      cursor: pointer;
+    }
+    .unpick mat-icon {
+      font-size: 16px;
+      inline-size: 16px;
+      block-size: 16px;
     }
     .editing {
       grid-column: 1 / -1;
@@ -709,6 +848,29 @@ export class ChannelPage {
   protected readonly connected = signal(true);
   protected readonly newBelow = signal(false);
   protected readonly editing = signal<Row | null>(null);
+  protected readonly photosOf = photosOf;
+  /** Photos chosen for the next message (max 2). */
+  protected readonly picked = signal<Picked[]>([]);
+  protected readonly preparing = signal(false);
+  protected readonly bodyValue = signal('');
+  protected readonly canSubmit = computed(() => {
+    const editing = this.editing();
+    if (this.bodyValue().trim()) return true;
+    return editing ? photosOf(editing).length > 0 : this.picked().length > 0;
+  });
+  /** Others typing right now, in the order they started. */
+  protected readonly typingIds = signal<string[]>([]);
+  protected readonly typers = computed<Typer[]>(() =>
+    this.typingIds().map((id) => {
+      const m = this.members().get(id);
+      return {
+        id,
+        name: this.nameOf(id),
+        avatarPath: m?.profile.avatar_path ?? null,
+        avatarUrl: m?.profile.avatar_url ?? null,
+      };
+    }),
+  );
   /** message id → (user id → emoji). */
   protected readonly reactions = signal<Map<string, Map<string, string>>>(new Map());
   /** message id → chips, most used first. */
@@ -781,6 +943,9 @@ export class ChannelPage {
   });
 
   protected readonly form = inject(NonNullableFormBuilder).group({ body: [''] });
+  private readonly bodySync = this.form.controls.body.valueChanges
+    .pipe(takeUntilDestroyed())
+    .subscribe((v) => this.bodyValue.set(v ?? ''));
 
   private readonly readRequests = new Subject<void>();
   /** Newest updated_at seen, for backfill after reconnecting. */
@@ -790,6 +955,11 @@ export class ChannelPage {
   private pressTimer: ReturnType<typeof setTimeout> | null = null;
   private pressAt: { x: number; y: number } | null = null;
   private pressFired = false;
+  private typingLink: TypingLink | null = null;
+  private readonly typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private lastTypingSent = 0;
+  /** Photos of messages still sending or failed, for retry. */
+  private readonly pendingPhotos = new Map<string, ShrunkPhoto[]>();
   private stickToBottom = true;
 
   constructor() {
@@ -816,6 +986,11 @@ export class ChannelPage {
           reactSub = this.data
             .reactionChanges(channel.id)
             .subscribe((r) => this.applyReactions([r]));
+          const me = this.myId();
+          if (me) {
+            this.typingLink = this.data.typing(channel.id, me);
+            this.typingLink.typing$.subscribe((uid) => this.markTyping(uid));
+          }
           void this.loadPolls();
           pollSub = this.pollsData
             .changes(clubId, `chat:${channel.id}`)
@@ -828,6 +1003,9 @@ export class ChannelPage {
         sub?.unsubscribe();
         pollSub?.unsubscribe();
         reactSub?.unsubscribe();
+        this.typingLink?.close();
+        this.typingLink = null;
+        this.clearTyping();
         this.chat.openChannelId.set(null);
       });
     });
@@ -844,6 +1022,7 @@ export class ChannelPage {
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
     this.destroyRef.onDestroy(() => {
       clearInterval(tick);
+      this.clearPicked();
       document.removeEventListener('visibilitychange', onVisible);
       this.readRequests.complete();
     });
@@ -947,6 +1126,8 @@ export class ChannelPage {
   /** Inserts or replaces a message (from realtime, backfill or a send result). */
   private upsert(m: Message): void {
     if (m.channel_id !== this.channel()?.id) return;
+    // Their message arrived: they're done typing.
+    if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
     const isNew = !this.messages().some(
       (x) => x.id === m.id || (m.client_id && x.client_id === m.client_id),
@@ -1020,7 +1201,7 @@ export class ChannelPage {
   async submit(): Promise<void> {
     const body = this.form.controls.body.value.trim();
     const channel = this.channel();
-    if (!body || !channel) return;
+    if (!channel || !this.canSubmit()) return;
     const editing = this.editing();
     this.form.reset();
     afterNextRender(() => this.autosize(), { injector: this.injector });
@@ -1037,6 +1218,13 @@ export class ChannelPage {
 
     const clientId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const picked = this.picked();
+    this.picked.set([]);
+    if (picked.length)
+      this.pendingPhotos.set(
+        clientId,
+        picked.map((p) => p.photo),
+      );
     const draft: Row = {
       id: clientId,
       client_id: clientId,
@@ -1046,6 +1234,8 @@ export class ChannelPage {
       kind: 'user',
       body,
       payload: {},
+      photos: [],
+      localPhotos: picked.map((p) => ({ url: p.url, w: p.photo.width, h: p.photo.height })),
       edited_at: null,
       deleted_at: null,
       created_at: now,
@@ -1059,8 +1249,13 @@ export class ChannelPage {
 
   private async deliver(draft: Row): Promise<void> {
     try {
+      const photos = await this.uploadPending(draft);
       // Same client id on retry: the server returns the existing message, no duplicate.
-      const saved = await this.data.send(draft.channel_id, draft.body, draft.client_id!);
+      const saved = await this.data.send(draft.channel_id, draft.body, draft.client_id!, photos);
+      this.pendingPhotos.delete(draft.client_id!);
+      // Free the local previews once the stored photos have had time to show.
+      const local = draft.localPhotos ?? [];
+      if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
       this.upsert(saved);
     } catch (e) {
       console.error(e);
@@ -1070,6 +1265,24 @@ export class ChannelPage {
         ),
       );
     }
+  }
+
+  /** Uploads a draft's photos once (paths are remembered for retries). */
+  private readonly uploadedPaths = new Map<string, ChatPhoto[]>();
+  private async uploadPending(draft: Row): Promise<ChatPhoto[]> {
+    const id = draft.client_id!;
+    const done = this.uploadedPaths.get(id);
+    if (done) return done;
+    const photos = this.pendingPhotos.get(id) ?? [];
+    const me = this.myId();
+    if (!photos.length || !me) return [];
+    const out: ChatPhoto[] = [];
+    for (const p of photos) {
+      const path = await this.data.uploadPhoto(draft.club_id, draft.channel_id, me, p.blob, p.ext);
+      out.push({ path, w: p.width, h: p.height });
+    }
+    this.uploadedPaths.set(id, out);
+    return out;
   }
 
   protected retry(m: Row): void {
@@ -1106,7 +1319,7 @@ export class ChannelPage {
     if (this.stickToBottom) this.scrollToBottom(false);
   }
 
-  private nameOf(userId: string): string {
+  protected nameOf(userId: string): string {
     const m = this.members().get(userId);
     return m ? displayName(m.profile) : 'Former member';
   }
@@ -1207,6 +1420,72 @@ export class ChannelPage {
     this.pressAt = null;
   }
 
+  async onPhotosPicked(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    if (!files.length) return;
+    const room = 2 - this.picked().length;
+    if (files.length > room) this.notify.success('Up to 2 photos per message.');
+    this.preparing.set(true);
+    try {
+      for (const file of files.slice(0, Math.max(0, room))) {
+        const photo = await shrinkPhoto(file);
+        this.picked.update((list) => [...list, { url: URL.createObjectURL(photo.blob), photo }]);
+      }
+    } catch (err) {
+      this.notify.error(err, 'Could not use that photo.');
+    } finally {
+      this.preparing.set(false);
+    }
+  }
+
+  protected unpick(index: number): void {
+    const p = this.picked()[index];
+    if (p) URL.revokeObjectURL(p.url);
+    this.picked.update((list) => list.filter((_, i) => i !== index));
+  }
+
+  private clearPicked(): void {
+    for (const p of this.picked()) URL.revokeObjectURL(p.url);
+    this.picked.set([]);
+  }
+
+  /** Tell others I'm typing, at most every 2.5 s. */
+  protected onTyping(): void {
+    if (this.editing() || !this.form.controls.body.value.trim()) return;
+    const now = Date.now();
+    if (now - this.lastTypingSent < 2500) return;
+    this.lastTypingSent = now;
+    this.typingLink?.send();
+  }
+
+  /** Someone is typing: show them for 4 s after their last signal. */
+  private markTyping(uid: string): void {
+    clearTimeout(this.typingTimers.get(uid));
+    this.typingTimers.set(
+      uid,
+      setTimeout(() => this.stopTyping(uid), 4000),
+    );
+    if (!this.typingIds().includes(uid)) {
+      this.typingIds.update((ids) => [...ids, uid]);
+      if (this.stickToBottom) this.scrollToBottom(true);
+    }
+  }
+
+  private stopTyping(uid: string): void {
+    clearTimeout(this.typingTimers.get(uid));
+    this.typingTimers.delete(uid);
+    if (this.typingIds().includes(uid))
+      this.typingIds.update((ids) => ids.filter((x) => x !== uid));
+  }
+
+  private clearTyping(): void {
+    for (const t of this.typingTimers.values()) clearTimeout(t);
+    this.typingTimers.clear();
+    this.typingIds.set([]);
+  }
+
   protected startEdit(m: Row): void {
     this.editing.set(m);
     this.form.setValue({ body: m.body });
@@ -1234,9 +1513,12 @@ export class ChannelPage {
     if (!ok) return;
     try {
       await this.data.remove(m.id);
+      const paths = photosOf(m).map((p) => p.path);
+      if (paths.length && m.sender_id === this.myId())
+        void this.data.removePhotos(paths).catch((e) => console.warn('Photo cleanup failed', e));
       this.messages.update((list) =>
         list.map((x) =>
-          x.id === m.id ? { ...x, body: '', deleted_at: new Date().toISOString() } : x,
+          x.id === m.id ? { ...x, body: '', photos: [], deleted_at: new Date().toISOString() } : x,
         ),
       );
     } catch (e) {
@@ -1253,7 +1535,11 @@ export class ChannelPage {
     this.chat.setMutedLocally(channel.id, muted);
     try {
       await this.data.setMuted(channel.id, muted);
-      this.notify.success(muted ? 'Channel muted: no push notifications' : 'Channel unmuted');
+      this.notify.success(
+        muted
+          ? 'Muted: no notifications from this channel'
+          : 'Notifications are on for this channel',
+      );
     } catch (e) {
       this.chat.setMutedLocally(channel.id, !muted);
       this.notify.error(e);

@@ -223,7 +223,9 @@ export class ChatListPage {
     const m = c.last_message;
     if (!m) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
-    return m.kind === 'system' ? m.body : `${m.sender_first_name ?? 'Someone'}: ${m.body}`;
+    // Photo-only messages have no text.
+    const text = m.body || '📷 Photo';
+    return m.kind === 'system' ? text : `${m.sender_first_name ?? 'Someone'}: ${text}`;
   }
 
   protected time(iso: string): string {

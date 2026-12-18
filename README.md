@@ -1,7 +1,7 @@
 # GangGang
 
 Private social club app: weekly availability, mood, organizer rotation, events,
-pinned events, chat with emoji reactions, polls, member profiles with nicknames, and notifications. It replaces the club's Google Sheet.
+pinned events, chat with photos, typing indicators and emoji reactions, polls, member profiles with nicknames, and notifications. It replaces the club's Google Sheet.
 Mobile-first PWA, installable on Android, iOS and desktop.
 
 - **Frontend:** Angular 21 (standalone, signals, zoneless), Angular Material 3, SCSS, Angular service worker

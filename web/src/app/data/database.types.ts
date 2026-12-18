@@ -113,10 +113,12 @@ export type Database = {
           id: string;
           kind: string;
           payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
           sender_id: string | null;
           updated_at: string;
+          message_preview: string | null;
         };
-        ComputedFields: never;
+        ComputedFields: 'message_preview';
         Insert: {
           body: string;
           channel_id: string;
@@ -128,6 +130,7 @@ export type Database = {
           id?: string;
           kind?: string;
           payload?: NonNullable<Json>;
+          photos?: NonNullable<Json>;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -142,6 +145,7 @@ export type Database = {
           id?: string;
           kind?: string;
           payload?: NonNullable<Json>;
+          photos?: NonNullable<Json>;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -1399,6 +1403,7 @@ export type Database = {
         };
       };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
+      can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
       can_create_event: {
         Args: {
@@ -1418,6 +1423,7 @@ export type Database = {
         Returns: boolean;
       };
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
+      can_use_typing_topic: { Args: { p_topic: string }; Returns: boolean };
       cancel_event: {
         Args: { p_event_id: string; p_reason?: string };
         Returns: {
@@ -1604,6 +1610,7 @@ export type Database = {
           id: string;
           kind: string;
           payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
           sender_id: string | null;
           updated_at: string;
         };
@@ -1703,6 +1710,15 @@ export type Database = {
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
       member_short_name: { Args: { p_user_id: string }; Returns: string };
+      message_preview: {
+        Args: {
+          p_msg: Omit<
+            Database['public']['Tables']['chat_messages']['Row'],
+            Database['public']['Tables']['chat_messages']['ComputedFields']
+          >;
+        };
+        Returns: string;
+      };
       next_in_rotation: {
         Args: { p_after_position: number; p_club_id: string };
         Returns: {
@@ -1815,7 +1831,7 @@ export type Database = {
       schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
       send_message: {
-        Args: { p_body: string; p_channel_id: string; p_client_id?: string };
+        Args: { p_body: string; p_channel_id: string; p_client_id?: string; p_photos?: Json };
         Returns: {
           body: string;
           channel_id: string;
@@ -1827,6 +1843,7 @@ export type Database = {
           id: string;
           kind: string;
           payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
           sender_id: string | null;
           updated_at: string;
         };
