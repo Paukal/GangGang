@@ -1,12 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDialog } from '@angular/material/dialog';
-import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
 import { MatListModule } from '@angular/material/list';
 import { MatMenuModule } from '@angular/material/menu';
 import { ClubService, displayName } from '../../core/club.service';
@@ -21,13 +18,10 @@ import { MembersData, type MemberRow } from '../members/members.data';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    ReactiveFormsModule,
     MatButtonModule,
     MatCardModule,
     MatChipsModule,
-    MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
     MatListModule,
     MatMenuModule,
     Avatar,
@@ -45,16 +39,9 @@ export class AdminMembers {
 
   protected readonly members = signal<MemberRow[] | null>(null);
   protected readonly loadError = signal(false);
-  protected readonly inviting = signal(false);
   protected readonly busyId = signal<string | null>(null);
   protected readonly myUserId = computed(() => this.club.membership()?.user_id);
   protected readonly name = (m: MemberRow) => displayName(m.profile);
-
-  protected readonly inviteForm = inject(NonNullableFormBuilder).group({
-    email: ['', [Validators.required, Validators.email]],
-    firstName: ['', Validators.maxLength(60)],
-    lastName: ['', Validators.maxLength(60)],
-  });
 
   constructor() {
     void this.load();
@@ -69,33 +56,6 @@ export class AdminMembers {
     } catch {
       this.loadError.set(true);
     }
-  }
-
-  async invite(): Promise<void> {
-    if (this.inviteForm.invalid) {
-      this.inviteForm.markAllAsTouched();
-      return;
-    }
-    this.inviting.set(true);
-    try {
-      const result = await this.callInvite({ action: 'invite', ...this.inviteForm.getRawValue() });
-      this.notify.success(
-        result.status === 'reactivated' ? 'Former member re-activated' : 'Invitation sent',
-      );
-      this.inviteForm.reset();
-      await this.load();
-    } catch (e) {
-      this.notify.error(e, 'Invitation failed.');
-    } finally {
-      this.inviting.set(false);
-    }
-  }
-
-  async resend(m: MemberRow): Promise<void> {
-    await this.withBusy(m, async () => {
-      await this.callInvite({ action: 'resend', userId: m.user_id });
-      this.notify.success(`Invitation re-sent to ${m.profile.email}`);
-    });
   }
 
   async setRole(m: MemberRow, role: Enums<'member_role'>): Promise<void> {
@@ -143,19 +103,5 @@ export class AdminMembers {
     } finally {
       this.busyId.set(null);
     }
-  }
-
-  private async callInvite(body: object): Promise<{ status: string }> {
-    const { data, error } = await this.supabase.functions.invoke<{ status: string }>(
-      'invite-member',
-      { body },
-    );
-    if (error) {
-      // Surface the function's own error message when available.
-      const ctx = (error as { context?: Response }).context;
-      const payload = ctx ? await ctx.json().catch(() => null) : null;
-      throw new Error(payload?.error?.message ?? error.message);
-    }
-    return data!;
   }
 }

@@ -38,7 +38,7 @@ export class AvatarUrlService {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (src(); as url) {
-      <img [src]="url" [alt]="name()" (error)="src.set(null)" />
+      <img [src]="url" [alt]="name()" referrerpolicy="no-referrer" (error)="src.set(null)" />
     } @else {
       <span aria-hidden="true">{{ initials() }}</span>
     }
@@ -74,7 +74,10 @@ export class AvatarUrlService {
 export class Avatar {
   private readonly urls = inject(AvatarUrlService);
 
+  /** Storage path in the avatars bucket (uploaded photo), or a full https URL. */
   readonly path = input<string | null>(null);
+  /** External photo (e.g. Google account picture), used when there is no uploaded photo. */
+  readonly url = input<string | null>(null);
   readonly name = input('');
   readonly size = input(40);
 
@@ -92,11 +95,16 @@ export class Avatar {
   constructor() {
     effect(() => {
       const path = this.path();
-      this.src.set(null);
-      if (path) {
-        this.urls.url(path).then((url) => {
-          if (this.path() === path) this.src.set(url);
+      const external = this.url();
+      if (path?.startsWith('https://')) {
+        this.src.set(path);
+      } else if (path) {
+        this.src.set(null);
+        this.urls.url(path).then((signed) => {
+          if (this.path() === path) this.src.set(signed ?? external);
         });
+      } else {
+        this.src.set(external?.startsWith('https://') ? external : null);
       }
     });
   }

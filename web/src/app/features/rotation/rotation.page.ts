@@ -102,7 +102,8 @@ export class RotationPage {
   }
 
   protected memberAvatar(userId: string): string | null {
-    return this.members().find((x) => x.user_id === userId)?.profile.avatar_path ?? null;
+    const p = this.members().find((x) => x.user_id === userId)?.profile;
+    return p?.avatar_path ?? p?.avatar_url ?? null;
   }
 
   protected memberStatus(userId: string): string | undefined {

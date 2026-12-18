@@ -7,7 +7,8 @@ Mobile-first PWA, installable on Android, iOS and desktop.
 - **Frontend:** Angular 21 (standalone, signals, zoneless), Angular Material 3, SCSS, Angular service worker
 - **Backend:** Supabase (Postgres + RLS, Auth, Realtime, Storage, Edge Functions, Cron)
 - **Hosting:** Cloudflare Pages (frontend), Supabase (backend); free tiers
-- **Email:** Gmail SMTP (MVP)
+- **Sign-in:** Google only. Members join through single-use invitation links that any member
+  creates and sends from their own Gmail (or shares/copies). The app sends no email.
 
 Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [`CLAUDE.md`](CLAUDE.md).
 
@@ -15,7 +16,7 @@ Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [
 
 | Phase | Scope | State |
 |---|---|---|
-| 1 | Foundation: auth, invites, profiles, members, admin, shell, CI | ✅ done, verified locally |
+| 1 | Foundation: Google sign-in, invitation links, profiles, members, admin, shell, CI | ✅ done, verified locally |
 | 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally (notifications stored; delivery in Phase 4) |
 | 3 | Events, RSVP, Google Calendar links, Monthly Table | ⏳ |
 | 4 | Chat, in-app / push / email notifications | ⏳ |
@@ -48,13 +49,14 @@ cp supabase/functions/.env.example supabase/functions/.env
 ### Run
 
 ```bash
-npm run functions:serve        # terminal 1: Edge Functions
-npm --prefix web start         # terminal 2: app on http://localhost:4200
+npm --prefix web start         # app on http://localhost:4200
 ```
+(`npm run functions:serve` is only needed once Edge Functions exist again, in Phase 4.)
 
 ### Demo accounts (local seed)
 
-All passwords: `password123`
+Locally the sign-in page also shows a **dev-only email/password form** (hidden in
+production, where only Google is offered). All passwords: `password123`
 
 | Email | Role |
 |---|---|
@@ -63,8 +65,9 @@ All passwords: `password123`
 | `tomas@ganggang.local` | member |
 | `rasa@ganggang.local` | member (paused) |
 
-Invitation and password-reset emails land in the local mail catcher (link below). Open
-the link from there to finish signing up.
+To try an invitation locally: as any member, open **Profile → Members & invitations**,
+create a link, sign out, and open the link. Google isn't configured locally, so use
+`supabase/config.jsonc` → `auth.external.google` if you want to try the real Google flow.
 
 ### Local URLs
 
@@ -93,9 +96,8 @@ Everything also works against a free hosted Supabase **dev** project:
 1. Configure it like production (see Deployment), with Site URL `http://localhost:4200`.
 2. Point `.env` at it: project URL, publishable key, and `SUPABASE_DB_URL` = the
    "Session pooler" URI.
-3. Run `npx supabase link --project-ref <dev-ref>`, then `npm run db:push`,
-   `npm run functions:deploy` and `npm run db:test`.
-4. Test invitations with Gmail aliases (`you+name@gmail.com`).
+3. Run `npx supabase link --project-ref <dev-ref>`, then `npm run db:push` and `npm run db:test`.
+4. Test invitations with a second Google account.
 
 ---
 
@@ -104,25 +106,30 @@ Everything also works against a free hosted Supabase **dev** project:
 ### 1. Supabase (production)
 
 1. Create a project at [supabase.com](https://supabase.com) (region: EU Central/Frankfurt).
-2. **Auth → Sign In / Providers:** disable "Allow new users to sign up". Email provider stays on.
-3. **Auth → URL Configuration:** Site URL = your Cloudflare Pages URL; add
+2. **Google OAuth client** (Google Cloud Console → APIs & Services):
+   - OAuth consent screen: External, app name GangGang, scopes `email`, `profile`, `openid` only.
+     Publish it ("In production"); with only these basic scopes no Google review is needed.
+   - Credentials → Create OAuth client ID → *Web application*.
+     Authorized JavaScript origins: your Pages URL.
+     Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
+3. **Auth → Sign In / Providers:**
+   - **Google:** enable, paste the client ID and client secret.
+   - **Email:** disable (members only use Google).
+   - "Allow new users to sign up": **on**. Google needs it to create accounts; a new account
+     has no access to anything until it redeems an invitation link (enforced by RLS).
+4. **Auth → URL Configuration:** Site URL = your Cloudflare Pages URL; add
    `https://<your-pages-domain>/**` to Redirect URLs.
-4. **Auth → SMTP (Gmail):** enable custom SMTP. Host `smtp.gmail.com`, port `465`,
-   username = your Gmail address, password = a Gmail **app password** (Google Account →
-   Security → 2-Step Verification → App passwords). Sender = your Gmail address.
-5. Push schema and functions (or let the GitHub Action do it, see below):
+5. Push the schema (or let the GitHub Action do it, see below):
    ```bash
    npx supabase login
    npx supabase link --project-ref <project-ref>
-   npx supabase db push
-   npx supabase functions deploy
-   npx supabase secrets set APP_URL=https://<your-pages-domain>
+   npm run db:push
    ```
 6. **Bootstrap the club and first admin** (once):
-   - Auth → Users → *Add user → Create new user*, with your email and a password,
-     "Auto confirm" checked.
-   - SQL Editor: `select public.bootstrap_club('GangGang', 'you@gmail.com');`
-   - Sign in to the app. Invite everyone else from **Profile → Administration**.
+   - Open the app and **Continue with Google** with your own account. You'll land on
+     "No access"; that's expected.
+   - Supabase SQL Editor: `select public.bootstrap_club('GangGang', 'you@gmail.com');`
+   - Reload the app. Invite everyone else from **Profile → Members & invitations**.
 
 ### 2. Cloudflare Pages (frontend)
 
@@ -146,6 +153,7 @@ service-worker cache headers are in `web/public/_headers`.
 
 - **CI** (`.github/workflows/ci.yml`) on every push/PR: Prettier, unit tests, build,
   migrations + pgTAP tests on a throwaway Supabase stack, `deno check` for functions.
+  Cloudflare Pages builds and deploys the frontend on its own on every push to `main`.
 - **Deploy Supabase** (`.github/workflows/supabase-deploy.yml`) on `main` when
   `supabase/**` changes. Add repository secrets `SUPABASE_ACCESS_TOKEN`,
   `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`. Without them it skips.
@@ -157,7 +165,7 @@ service-worker cache headers are in `web/public/_headers`.
 | Supabase publishable/anon key | `.env`, Cloudflare env | (public by design) |
 | Supabase service-role / secret key | Supabase platform (auto-injected into functions) | frontend, git |
 | DB password, access token | GitHub Actions secrets | frontend, git |
-| Gmail app password | Supabase Auth SMTP settings, `supabase secrets` | frontend, git |
+| Google OAuth client secret | Supabase Auth → Providers → Google | frontend, git |
 | VAPID private key (Phase 4) | `supabase secrets` | frontend, git |
 
 ## Known limitations

@@ -13,8 +13,9 @@ export const SUPABASE = new InjectionToken<AppSupabaseClient>('SUPABASE', {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        // Invite and password-recovery links arrive with tokens in the URL.
+        // Google sign-in returns with ?code=… which supabase-js exchanges (PKCE).
         detectSessionInUrl: true,
+        flowType: 'pkce',
       },
     }),
 });

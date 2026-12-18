@@ -5,7 +5,12 @@
 <mat-card appearance="outlined">
   <mat-card-content>
     <div class="identity">
-      <app-avatar [path]="profile()?.avatar_path ?? null" [name]="name()" [size]="72" />
+      <app-avatar
+        [path]="profile()?.avatar_path ?? null"
+        [url]="profile()?.avatar_url ?? null"
+        [name]="name()"
+        [size]="72"
+      />
       <div>
         <div class="name">{{ name() }}</div>
         <div class="muted">{{ profile()?.email }}</div>
@@ -76,7 +81,7 @@
   <mat-nav-list>
     <a mat-list-item routerLink="/members">
       <mat-icon matListItemIcon>group</mat-icon>
-      <span matListItemTitle>Members</span>
+      <span matListItemTitle>Members &amp; invitations</span>
     </a>
     @if (club.isAdmin()) {
       <a mat-list-item routerLink="/admin">

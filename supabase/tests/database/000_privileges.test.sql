@@ -35,8 +35,8 @@ select is(
       and has_function_privilege('anon', p.oid, 'execute')
     order by 1
   ),
-  array[]::text[],
-  'no public function is executable by anon/PUBLIC'
+  array['get_invitation(text)'],
+  'only get_invitation is executable by anon (invite page before sign-in)'
 );
 
 -- Allow-list of RPCs/helpers callable by signed-in users. Extend deliberately.
@@ -48,16 +48,19 @@ select is(
     order by 1
   ),
   array[
-    'accept_invitation()',
+    'accept_invitation_token(text)',
     'can_access_week(uuid)',
     'can_read_avatar_folder(text)',
     'club_week_start(uuid,timestamp with time zone)',
+    'create_invitation(uuid,text,text)',
     'ensure_current_week(uuid)',
+    'get_invitation(text)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
     'request_organizer_replacement(uuid,text)',
+    'revoke_invitation(uuid)',
     'set_rotation_order(uuid,uuid[])',
     'shares_club_with(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',

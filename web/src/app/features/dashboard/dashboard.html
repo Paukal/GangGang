@@ -57,7 +57,12 @@
       <mat-card-content>
         @if (organizer(); as o) {
           <div class="person">
-            <app-avatar [path]="o.profile.avatar_path" [name]="name(o.profile)" [size]="40" />
+            <app-avatar
+              [path]="o.profile.avatar_path"
+              [url]="o.profile.avatar_url"
+              [name]="name(o.profile)"
+              [size]="40"
+            />
             <span>{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
           </div>
         } @else {

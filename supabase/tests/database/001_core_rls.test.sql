@@ -85,10 +85,8 @@ select pg_temp.login('00000000-0000-4000-8000-0000000000e1');
 select is((select count(*)::int from public.clubs), 0, 'former member cannot read club');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000000d1');
-select public.accept_invitation();
+select is((select count(*)::int from public.clubs), 0, 'invited (not yet joined) user cannot read club');
 reset role;
-select is((select status::text from public.club_members where user_id = '00000000-0000-4000-8000-0000000000d1'), 'active',
-  'accept_invitation activates invited membership');
 
 -- ---------------------------------------------------------------------------
 -- Admin

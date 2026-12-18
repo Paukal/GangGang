@@ -4,7 +4,12 @@
   <a routerLink="/" class="brand">{{ clubName() }}</a>
   <span class="spacer"></span>
   <a mat-icon-button routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
-    <app-avatar [path]="profile()?.avatar_path ?? null" [name]="userName()" [size]="32" />
+    <app-avatar
+      [path]="profile()?.avatar_path ?? null"
+      [url]="profile()?.avatar_url ?? null"
+      [name]="userName()"
+      [size]="32"
+    />
   </a>
 </mat-toolbar>
 

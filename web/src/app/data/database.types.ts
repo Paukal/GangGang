@@ -120,6 +120,74 @@ export type Database = {
         };
         Relationships: [];
       };
+      invitations: {
+        Row: {
+          accepted_at: string | null;
+          accepted_by: string | null;
+          club_id: string;
+          created_at: string;
+          email: string | null;
+          expires_at: string;
+          id: string;
+          invited_by: string | null;
+          invited_name: string | null;
+          revoked_at: string | null;
+          token: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          accepted_at?: string | null;
+          accepted_by?: string | null;
+          club_id: string;
+          created_at?: string;
+          email?: string | null;
+          expires_at?: string;
+          id?: string;
+          invited_by?: string | null;
+          invited_name?: string | null;
+          revoked_at?: string | null;
+          token?: string;
+          updated_at?: string;
+        };
+        Update: {
+          accepted_at?: string | null;
+          accepted_by?: string | null;
+          club_id?: string;
+          created_at?: string;
+          email?: string | null;
+          expires_at?: string;
+          id?: string;
+          invited_by?: string | null;
+          invited_name?: string | null;
+          revoked_at?: string | null;
+          token?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'invitations_accepted_by_fkey';
+            columns: ['accepted_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'invitations_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'invitations_invited_by_fkey';
+            columns: ['invited_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       notifications: {
         Row: {
           body: string;
@@ -303,6 +371,7 @@ export type Database = {
       profiles: {
         Row: {
           avatar_path: string | null;
+          avatar_url: string | null;
           birthday: string | null;
           created_at: string;
           email: string;
@@ -315,6 +384,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           avatar_path?: string | null;
+          avatar_url?: string | null;
           birthday?: string | null;
           created_at?: string;
           email: string;
@@ -326,6 +396,7 @@ export type Database = {
         };
         Update: {
           avatar_path?: string | null;
+          avatar_url?: string | null;
           birthday?: string | null;
           created_at?: string;
           email?: string;
@@ -506,7 +577,7 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      accept_invitation: { Args: Record<PropertyKey, never>; Returns: undefined };
+      accept_invitation_token: { Args: { p_token: string }; Returns: string };
       active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
       assign_organizer: {
         Args: { p_week_id: string };
@@ -540,6 +611,29 @@ export type Database = {
       };
       club_week_start: { Args: { p_at?: string; p_club_id: string }; Returns: string };
       compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
+      create_invitation: {
+        Args: { p_club_id: string; p_email?: string; p_name?: string };
+        Returns: {
+          accepted_at: string | null;
+          accepted_by: string | null;
+          club_id: string;
+          created_at: string;
+          email: string | null;
+          expires_at: string;
+          id: string;
+          invited_by: string | null;
+          invited_name: string | null;
+          revoked_at: string | null;
+          token: string;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'invitations';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       day_name: { Args: { p_day: number }; Returns: string };
       enqueue_notifications: {
         Args: {
@@ -591,6 +685,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      get_invitation: { Args: { p_token: string }; Returns: Json };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       next_in_rotation: {
@@ -654,6 +749,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };

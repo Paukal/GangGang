@@ -2,7 +2,10 @@ import { Injectable, inject } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
 import type { Tables } from '../../data/database.types';
 
-type ProfileBits = Pick<Tables<'profiles'>, 'first_name' | 'last_name' | 'email' | 'avatar_path'>;
+type ProfileBits = Pick<
+  Tables<'profiles'>,
+  'first_name' | 'last_name' | 'email' | 'avatar_path' | 'avatar_url'
+>;
 
 export type RotationEntry = Tables<'organizer_rotation'> & { profile: ProfileBits };
 export type Assignment = Tables<'organizer_assignments'> & {
@@ -15,7 +18,7 @@ export interface PreviewEntry {
   assigned: boolean;
 }
 
-const PROFILE = 'first_name, last_name, email, avatar_path';
+const PROFILE = 'first_name, last_name, email, avatar_path, avatar_url';
 
 @Injectable({ providedIn: 'root' })
 export class RotationData {

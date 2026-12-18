@@ -42,12 +42,12 @@ get pinned in `package.json` and recorded in `CLAUDE.md`.
                 │ push (VAPID)            │   ├─ pg_cron  ── hourly "scheduler tick"     │
                 ▼                         │   └─ pg_net   ── calls Edge Functions        │
         Browser push service              │  Edge Functions (Deno)                       │
-                ▲                         │   ├─ dispatch-notifications (push + email)   │
-                └─────────────────────────│   ├─ invite-member (service role)            │
-                                          │   └─ (removal: admin RLS update → 'former')  │
+                ▲                         │   ├─ dispatch-notifications (push)           │
+                └─────────────────────────│   └─ (invites: SQL RPCs, no function needed) │
+                                          │                                              │
                                           └───────────────┬─────────────────────────────┘
                                                           ▼
-                                                   Resend (email)
+                                          Google OAuth (sign-in only)
 ```
 
 ### Key design decisions
@@ -61,8 +61,7 @@ get pinned in `package.json` and recorded in `CLAUDE.md`.
      `SECURITY DEFINER` SQL functions, called over RPC or by cron. Unique constraints make
      them safe to retry.
    - Edge Functions handle anything that needs a secret or an outside call: Web Push (VAPID
-     private key), Resend email, and Auth admin calls such as inviting a user
-     (service-role key).
+     private key) and, later, email.
    - This is a deliberate adjustment to "business logic in Edge Functions": it is simpler,
      transactional, and testable with pgTAP.
 
@@ -205,9 +204,8 @@ GangGang/
 │  ├─ config.toml
 │  ├─ migrations/                    # timestamped SQL migrations
 │  ├─ functions/
-│  │  ├─ _shared/                    # cors, supabase admin client, web-push, resend helpers
+│  │  ├─ _shared/                    # cors, supabase admin client, web-push helpers
 │  │  ├─ dispatch-notifications/
-│  │  └─ invite-member/              # removal = admin sets status 'former' (RLS update)
 │  ├─ tests/                         # pgTAP: RLS + rotation + scheduling
 │  └─ seed.sql                       # dev seed: one club, channels, demo members
 ├─ .github/workflows/                # ci.yml (lint, test, build), supabase-deploy.yml
@@ -234,10 +232,11 @@ Each phase ends with a working, deployed increment and a short review checkpoint
 3. Supabase project link and config. Migration 001 adds the core tables (`clubs`,
    `profiles`, `club_members`, `club_settings`), the RLS helpers and policies, the profile
    trigger and the avatars bucket.
-4. Auth: login, logout, invite acceptance (set password), password reset, session
-   persistence, `authGuard` / `adminGuard`.
-5. `invite-member` Edge Function: admin-only, calls `auth.admin.inviteUserByEmail` and
-   creates a `club_members` row with status `invited`.
+4. Auth: **Google sign-in only** (PKCE), logout, session persistence, `authGuard` /
+   `adminGuard`. (Revised 2026-12-18: replaced email/password + invite emails.)
+5. Invitations: any active member creates a single-use link (`create_invitation`) and
+   sends it from their own Gmail / share sheet / copy. `/invite/:token` previews the
+   invitation anonymously and redeems it after Google sign-in (`accept_invitation_token`).
 6. Profile page (including avatar upload), member directory, app shell (bottom nav on
    mobile, side nav on desktop), dashboard skeleton.
 7. Generated DB types (`supabase gen types`), CI (lint, unit tests, build), Cloudflare
@@ -280,9 +279,9 @@ Each phase ends with a working, deployed increment and a short review checkpoint
 4. In-app notification centre (list, mark read, mark all read) and preferences UI per
    category and channel, plus per-channel mute.
 5. Web Push: generate VAPID keys, add a subscribe flow (explicit opt-in button required
-   for iOS), and store subscriptions. `dispatch-notifications` sends push and email, with
+   for iOS), and store subscriptions. `dispatch-notifications` sends push (email optional, see decision 2), with
    dedupe, cleanup of dead subscriptions and the retry sweep.
-6. Resend email templates (plain, short HTML).
+6. (Optional) email delivery, if ever needed: one sending account via SMTP or Resend.
 
 ### Phase 5 — Stabilization
 Broader unit tests (Angular, Vitest/Jasmine per CLI default) and an RLS test sweep; a
@@ -300,13 +299,13 @@ I'll prepare everything I can in code. These steps need your accounts:
 |---|---|---|
 | 1 | GitHub | Create a repository (private) and tell me its URL. |
 | 2 | Supabase | Create **two** free projects (`ganggang-dev`, `ganggang-prod`) in an EU region (Frankfurt). Send me the project refs, URL and publishable (anon) key. Keep the secret/service-role key and DB password for CI secrets only. |
-| 3 | Supabase | Dashboard → Auth: **disable public sign-ups**, set Site URL and redirect URLs (Pages URL + `http://localhost:4200`). |
+| 3 | Supabase | Dashboard → Auth: Google provider on (client ID/secret), Email provider off, sign-ups **on** (needed by Google; RLS keeps uninvited accounts out), Site URL and redirect URLs (Pages URL + `http://localhost:4200`). |
 | 4 | Supabase | Database → Extensions: enable `pg_cron` and `pg_net` (migrations will also try). |
-| 5 | Gmail | Enable 2-Step Verification, create an **app password**. Configure Supabase Auth → SMTP: host `smtp.gmail.com`, port 465, user = your Gmail, password = app password. (Supabase built-in mailer is rate-limited and not for real use.) |
+| 5 | Google Cloud | OAuth consent screen (basic scopes) + Web OAuth client; redirect URI `https://<ref>.supabase.co/auth/v1/callback`. |
 | 6 | VAPID | I generate the key pair (`npx web-push generate-vapid-keys`). The public key goes into frontend config; the private key goes into Supabase function secrets. |
 | 7 | Cloudflare | Create a Pages project connected to the GitHub repo. Build command, output dir and env vars will be documented in the README. |
 | 8 | GitHub Actions secrets | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_PROJECT_REF` (prod/dev). |
-| 9 | Supabase function secrets | `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), `EMAIL_FROM`, `APP_URL`. |
+| 9 | Supabase function secrets | `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `APP_URL`. |
 
 ### Known platform constraints
 - **iOS push** works only after the PWA is added to the Home Screen (iOS 16.4+), and
@@ -323,7 +322,7 @@ I'll prepare everything I can in code. These steps need your accounts:
 | # | Topic | Decision |
 |---|---|---|
 | 1 | Local dev | Docker Desktop + local Supabase stack (works after WSL2 install). pgTAP via `scripts/db-test.mjs` (Node `pg`) works locally or against a hosted dev project; CI runs a clean throwaway stack. Hosted *prod* project for deploys. |
-| 2 | Email | **Gmail SMTP for MVP** (owner's Gmail + app password), replacing Resend for now. Supabase Auth custom SMTP → `smtp.gmail.com`; Edge Functions send via SMTP port **465** (Edge Functions block 25/587). ~500/day limit. Email sending goes through one `sendEmail()` helper so Resend + own domain can replace it later. Local dev uses Supabase's mail catcher. |
+| 2 | Email / sign-in | **Google sign-in only; the app sends no email.** (Revised 2026-12-18, replacing Gmail SMTP.) Members invite people with single-use links (14 days) sent from their own Gmail, share sheet or copy. Reminders in Phase 4 go via push + in-app; email can be added later with one sending account. Supabase's built-in mailer is not used. |
 | — | Angular version | **Angular 21** (LTS) because local Node is 22.16 and Angular 22 needs ≥ 22.22.3. Upgrade with `ng update` once Node is updated. |
 | 3 | Overridden turns | Rotation pointer follows rotation-sourced assignments only; overridden member does **not** get a make-up turn. |
 | 4 | Replacement | Any active member can "take over" a replacement-requested week; admins can always reassign. |
@@ -337,3 +336,5 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 12 | Notifications table | Created in Phase 2 so scheduled steps can queue rows now (dedupe on `(user_id, dedupe_key)`); in-app UI, push and email delivery arrive in Phase 4. |
 | 13 | Availability writes | Only via `submit_week` RPC (full 7 days + optional mood, atomic). Editable until the week ends; deadline drives reminders only. |
 | 14 | Scheduler cadence | pg_cron every 15 min → `run_scheduled_jobs()`; steps idempotent via `scheduled_job_runs`; reminders skipped once the deadline has passed. |
+| 15 | Who can invite | Any **active** member (max 20 open links each); inviter or admin can revoke. Admins still remove members. |
+| 16 | Sign-ups | Auth sign-ups on (Google creates accounts). Accounts without a membership see "No access" and RLS returns nothing. Local dev keeps seeded email/password demo accounts; the form is hidden unless `APP_ENV=local`. |

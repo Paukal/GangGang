@@ -8,10 +8,10 @@
     "db:reset": "supabase db reset",
     "db:test": "node scripts/db-test.mjs",
     "db:types": "node scripts/gen-types.mjs --local",
-    "db:types:linked": "node scripts/gen-types.mjs --linked",
-    "db:push": "supabase db push",
+    "db:types:linked": "node scripts/gen-types.mjs --remote",
+    "db:push": "supabase db push --remote",
     "functions:serve": "supabase functions serve --env-file supabase/functions/.env",
-    "functions:deploy": "supabase functions deploy --use-api"
+    "functions:deploy": "supabase functions deploy --use-api --remote"
   },
   "devDependencies": {
     "pg": "^8.23.1",

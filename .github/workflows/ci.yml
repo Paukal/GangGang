@@ -54,4 +54,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check */index.ts
+      - name: deno check
+        run: |
+          files=$(ls _shared/*.ts */index.ts 2>/dev/null || true)
+          if [ -n "$files" ]; then deno check $files; else echo "No functions."; fi

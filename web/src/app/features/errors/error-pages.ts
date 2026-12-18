@@ -26,10 +26,10 @@ export class NotFound {}
       <div class="auth-card">
         <h1>No access</h1>
         <p class="lead">
-          {{ auth.user()?.email }} isn't an active member of a club. If you think this is a mistake,
-          contact a club administrator.
+          {{ auth.user()?.email }} isn't a member of the club yet. To join, open the invitation link
+          a member sent you, using this Google account.
         </p>
-        <button mat-flat-button type="button" (click)="signOut()">Sign out</button>
+        <button mat-flat-button type="button" (click)="signOut()">Use another account</button>
       </div>
     </main>
   `,

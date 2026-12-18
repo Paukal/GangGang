@@ -20,7 +20,12 @@
       <mat-card-content>
         @if (current(); as a) {
           <div class="organizer">
-            <app-avatar [path]="a.profile.avatar_path" [name]="name(a.profile)" [size]="56" />
+            <app-avatar
+              [path]="a.profile.avatar_path"
+              [url]="a.profile.avatar_url"
+              [name]="name(a.profile)"
+              [size]="56"
+            />
             <div>
               <div class="big-name">
                 {{ iAmOrganizer() ? 'You' : name(a.profile) }}
@@ -146,7 +151,12 @@
                 <mat-icon cdkDragHandle class="handle" aria-hidden="true">drag_indicator</mat-icon>
               }
               <span class="pos">{{ i + 1 }}</span>
-              <app-avatar [path]="r.profile.avatar_path" [name]="name(r.profile)" [size]="32" />
+              <app-avatar
+                [path]="r.profile.avatar_path"
+                [url]="r.profile.avatar_url"
+                [name]="name(r.profile)"
+                [size]="32"
+              />
               <span class="grow">
                 {{ name(r.profile) }}
                 @if (memberStatus(r.user_id) === 'paused') {
@@ -187,7 +197,12 @@
       <mat-list>
         @for (a of pastHistory(); track a.id) {
           <mat-list-item>
-            <app-avatar matListItemAvatar [path]="a.profile.avatar_path" [name]="name(a.profile)" />
+            <app-avatar
+              matListItemAvatar
+              [path]="a.profile.avatar_path"
+              [url]="a.profile.avatar_url"
+              [name]="name(a.profile)"
+            />
             <span matListItemTitle>{{ name(a.profile) }}</span>
             <span matListItemLine class="muted">
               {{ range(a.week.week_start) }}

@@ -4,11 +4,12 @@ import { MatListModule } from '@angular/material/list';
 import { ClubService, displayName } from '../../core/club.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
+import { InvitePanel } from '../invitations/invite-panel';
 import { MembersData, type MemberRow } from './members.data';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatCardModule, MatListModule, Avatar, PageState],
+  imports: [MatCardModule, MatListModule, Avatar, PageState, InvitePanel],
   template: `
     <header class="page-header">
       <h1>Members</h1>
@@ -26,7 +27,12 @@ import { MembersData, type MemberRow } from './members.data';
         <mat-list>
           @for (m of list; track m.id) {
             <mat-list-item>
-              <app-avatar matListItemAvatar [path]="m.profile.avatar_path" [name]="name(m)" />
+              <app-avatar
+                matListItemAvatar
+                [path]="m.profile.avatar_path"
+                [url]="m.profile.avatar_url"
+                [name]="name(m)"
+              />
               <span matListItemTitle>{{ name(m) }}</span>
               <span matListItemLine class="muted">
                 {{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}
@@ -40,6 +46,14 @@ import { MembersData, type MemberRow } from './members.data';
       </mat-card>
     } @else {
       <app-page-state kind="loading" />
+    }
+
+    <app-invite-panel />
+  `,
+  styles: `
+    app-invite-panel {
+      display: block;
+      margin-block-start: 16px;
     }
   `,
 })

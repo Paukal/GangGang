@@ -11,7 +11,7 @@ export class AuthService {
   readonly user = computed(() => this.session()?.user ?? null);
   readonly isAuthenticated = computed(() => this.session() !== null);
 
-  /** Resolves once the stored session (or a session from an invite/recovery link) is known. */
+  /** Resolves once the stored session (or one returned from Google) is known. */
   readonly ready: Promise<void>;
 
   constructor() {
@@ -24,7 +24,21 @@ export class AuthService {
     });
   }
 
-  async signIn(email: string, password: string): Promise<void> {
+  /** Redirects to Google; comes back to `returnPath` (same origin) signed in. */
+  async signInWithGoogle(returnPath = '/'): Promise<void> {
+    const safePath = returnPath.startsWith('/') && !returnPath.startsWith('//') ? returnPath : '/';
+    const { error } = await this.supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${location.origin}${safePath}`,
+        queryParams: { prompt: 'select_account' },
+      },
+    });
+    if (error) throw error;
+  }
+
+  /** Local development only: demo accounts from supabase/seed.sql. */
+  async signInWithPassword(email: string, password: string): Promise<void> {
     const { error } = await this.supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
@@ -34,20 +48,5 @@ export class AuthService {
 
   async signOut(): Promise<void> {
     await this.supabase.auth.signOut();
-  }
-
-  async sendPasswordReset(email: string): Promise<void> {
-    const { error } = await this.supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${location.origin}/auth/set-password`,
-    });
-    if (error) throw error;
-  }
-
-  /** Sets a new password and activates a pending invitation, if any. */
-  async setPassword(password: string): Promise<void> {
-    const { error } = await this.supabase.auth.updateUser({ password });
-    if (error) throw error;
-    const { error: rpcError } = await this.supabase.rpc('accept_invitation');
-    if (rpcError) throw rpcError;
   }
 }

@@ -6,7 +6,10 @@ export type MemberRow = Pick<
   Tables<'club_members'>,
   'id' | 'user_id' | 'role' | 'status' | 'member_since'
 > & {
-  profile: Pick<Tables<'profiles'>, 'first_name' | 'last_name' | 'email' | 'avatar_path'>;
+  profile: Pick<
+    Tables<'profiles'>,
+    'first_name' | 'last_name' | 'email' | 'avatar_path' | 'avatar_url'
+  >;
 };
 
 /** Club roster queries (RLS limits results to the caller's club). */
@@ -18,7 +21,7 @@ export class MembersData {
     const { data, error } = await this.supabase
       .from('club_members')
       .select(
-        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, email, avatar_path)',
+        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, email, avatar_path, avatar_url)',
       )
       .eq('club_id', clubId)
       .in('status', statuses);

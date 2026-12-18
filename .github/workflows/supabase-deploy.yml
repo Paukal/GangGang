@@ -42,7 +42,13 @@ jobs:
           version: 3.7.0
       - if: steps.configured.outputs.ok == 'true'
         run: supabase link --project-ref "$PROJECT_REF"
+      # CLI v3 targets the LOCAL database unless --remote is given.
       - if: steps.configured.outputs.ok == 'true'
-        run: supabase db push
+        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD"
       - if: steps.configured.outputs.ok == 'true'
-        run: supabase functions deploy --use-api --project-ref "$PROJECT_REF"
+        run: |
+          if ls supabase/functions/*/index.ts >/dev/null 2>&1; then
+            supabase functions deploy --use-api --remote="$PROJECT_REF"
+          else
+            echo "No Edge Functions to deploy."
+          fi

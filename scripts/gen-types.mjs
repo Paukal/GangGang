@@ -2,7 +2,7 @@
 // Writes to a temp file, formats it, then swaps it in atomically, so a running
 // `ng serve` never sees an empty or half-written file.
 //
-// Usage: node scripts/gen-types.mjs --local | --linked
+// Usage: node scripts/gen-types.mjs --local | --remote (linked project)
 import { execSync } from 'node:child_process';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = resolve(root, 'web/src/app/data/database.types.ts');
 const tmp = `${target}.tmp`;
-const source = process.argv.includes('--linked') ? '--linked' : '--local';
+const source = process.argv.includes('--remote') ? '--remote' : '--local';
 
 try {
   const types = execSync(`npx supabase gen types typescript ${source} --schema public`, {

@@ -18,9 +18,7 @@ export const memberGuard: CanActivateFn = async () => {
   const club = inject(ClubService);
   const router = inject(Router);
   await club.ensureLoaded();
-  if (club.hasAccess()) return true;
-  if (club.membership()?.status === 'invited') return router.createUrlTree(['/auth/set-password']);
-  return router.createUrlTree(['/no-access']);
+  return club.hasAccess() ? true : router.createUrlTree(['/no-access']);
 };
 
 export const adminGuard: CanActivateFn = async () => {
@@ -38,7 +36,7 @@ export const guestGuard: CanActivateFn = async () => {
   return auth.isAuthenticated() ? router.createUrlTree(['/']) : true;
 };
 
-/** Waits for the session from an invite/recovery link before rendering. */
+/** Waits for the stored session (or one returned from Google) before rendering. */
 export const authReadyGuard: CanActivateFn = async () => {
   await inject(AuthService).ready;
   return true;

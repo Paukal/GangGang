@@ -203,7 +203,9 @@
     // Requires enable_refresh_token_rotation = true.
     "refresh_token_reuse_interval": 10,
     // Allow/disallow new user signups to your project. Existing users can still sign in.
-    "enable_signup": false,
+    // On, as in production: Google sign-in creates the account. An account has no access until
+    // it redeems an invitation link (RLS), so open sign-up is safe.
+    "enable_signup": true,
     // Allow/disallow anonymous sign-ins to your project.
     "enable_anonymous_sign_ins": false,
     // Allow/disallow testing manual linking of accounts
@@ -393,6 +395,15 @@
         "skip_nonce_check": false,
         // If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
         "email_optional": false
+      },
+      // Optional locally (the dev login uses the seeded email/password accounts). To try Google here,
+      // add http://127.0.0.1:54321/auth/v1/callback to the OAuth client's redirect URIs, set
+      // enabled + client_id, and put the secret in .env as SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET.
+      "google": {
+        "enabled": false,
+        "client_id": "",
+        "secret": "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)",
+        "skip_nonce_check": true
       }
     },
 

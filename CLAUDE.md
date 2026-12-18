@@ -57,7 +57,7 @@ table up to date). Setup and deploy: `README.md`.
 
 ## Security
 - Frontend uses only the publishable (anon) key. Never put service-role keys, VAPID
-  private keys or SMTP passwords in `web/` or in git.
+  private keys or OAuth client secrets in `web/` or in git.
 - Authorization is enforced by RLS and in Edge Functions; frontend checks are UX only.
 - Don't claim messages are end-to-end encrypted.
 

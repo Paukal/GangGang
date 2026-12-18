@@ -11,20 +11,14 @@ export const routes: Routes = [
         title: 'Sign in · GangGang',
         loadComponent: () => import('./features/auth/login').then((m) => m.Login),
       },
-      {
-        path: 'forgot-password',
-        title: 'Reset password · GangGang',
-        loadComponent: () =>
-          import('./features/auth/forgot-password').then((m) => m.ForgotPassword),
-      },
-      {
-        path: 'set-password',
-        canActivate: [authReadyGuard],
-        title: 'Choose password · GangGang',
-        loadComponent: () => import('./features/auth/set-password').then((m) => m.SetPassword),
-      },
       { path: '', pathMatch: 'full', redirectTo: 'login' },
     ],
+  },
+  {
+    path: 'invite/:token',
+    canActivate: [authReadyGuard],
+    title: 'Invitation · GangGang',
+    loadComponent: () => import('./features/invitations/invite.page').then((m) => m.InvitePage),
   },
   {
     path: 'no-access',
