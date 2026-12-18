@@ -1,0 +1,139 @@
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { SUPABASE } from '../../core/supabase';
+import type { Tables } from '../../data/database.types';
+
+export type AppNotification = Tables<'notifications'>;
+export type NotificationPreference = Tables<'notification_preferences'>;
+
+/** Categories users can switch, grouped for the settings page. */
+export const CATEGORY_GROUPS: { title: string; items: { key: string; label: string }[] }[] = [
+  {
+    title: 'Weekly',
+    items: [
+      { key: 'availability_open', label: 'Availability opens' },
+      { key: 'availability_reminder', label: 'Availability reminders' },
+      { key: 'organizer_assigned', label: "You're the organizer" },
+      { key: 'organizer_summary', label: 'Organizer summary and nudges' },
+      { key: 'organizer_replacement', label: 'Replacement requests' },
+    ],
+  },
+  {
+    title: 'Events',
+    items: [
+      { key: 'event_created', label: 'New events' },
+      { key: 'event_updated', label: 'Event changes' },
+      { key: 'event_cancelled', label: 'Cancellations' },
+      { key: 'event_reminder', label: 'Event reminders' },
+      { key: 'monthly_table_reminder', label: 'Monthly Table topics' },
+    ],
+  },
+  {
+    title: 'Chat',
+    items: [
+      { key: 'chat_message', label: 'New chat messages' },
+      { key: 'announcement', label: 'Announcements' },
+    ],
+  },
+];
+
+export const CATEGORY_ICON: Record<string, string> = {
+  availability_open: 'event_available',
+  availability_reminder: 'alarm',
+  organizer_assigned: 'star',
+  organizer_summary: 'insights',
+  organizer_replacement: 'swap_horiz',
+  event_created: 'celebration',
+  event_updated: 'edit_calendar',
+  event_cancelled: 'event_busy',
+  event_reminder: 'schedule',
+  monthly_table_reminder: 'restaurant',
+  chat_message: 'chat_bubble',
+  announcement: 'campaign',
+};
+
+@Injectable({ providedIn: 'root' })
+export class NotificationsData {
+  private readonly supabase = inject(SUPABASE);
+
+  async list(limit = 50, before?: string): Promise<AppNotification[]> {
+    let q = this.supabase
+      .from('notifications')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) q = q.lt('created_at', before);
+    const { data, error } = await q;
+    if (error) throw error;
+    return data;
+  }
+
+  async unreadCount(): Promise<number> {
+    const { count, error } = await this.supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .is('read_at', null);
+    if (error) throw error;
+    return count ?? 0;
+  }
+
+  /** Marks the given notifications (or all, when omitted) as read. */
+  async markRead(ids?: string[]): Promise<void> {
+    let q = this.supabase
+      .from('notifications')
+      .update({ read_at: new Date().toISOString() })
+      .is('read_at', null);
+    if (ids) q = q.in('id', ids);
+    const { error } = await q;
+    if (error) throw error;
+  }
+
+  async preferences(): Promise<NotificationPreference[]> {
+    const { data, error } = await this.supabase.from('notification_preferences').select('*');
+    if (error) throw error;
+    return data;
+  }
+
+  async setPreference(category: string, inApp: boolean, push: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_notification_preference', {
+      p_category: category,
+      p_in_app: inApp,
+      p_push: push,
+    });
+    if (error) throw error;
+  }
+
+  async saveSubscription(sub: PushSubscriptionJSON): Promise<void> {
+    const { error } = await this.supabase.rpc('save_push_subscription', {
+      p_endpoint: sub.endpoint!,
+      p_p256dh: sub.keys!['p256dh'],
+      p_auth: sub.keys!['auth'],
+      p_user_agent: navigator.userAgent.slice(0, 300),
+    });
+    if (error) throw error;
+  }
+
+  async deleteSubscription(endpoint: string): Promise<void> {
+    const { error } = await this.supabase.rpc('delete_push_subscription', {
+      p_endpoint: endpoint,
+    });
+    if (error) throw error;
+  }
+
+  /** Emits on any change to the user's notifications (RLS limits rows to their own). */
+  changes(userId: string): Observable<void> {
+    return new Observable<void>((subscriber) => {
+      const channel = this.supabase
+        .channel(`notifications:${userId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+          () => subscriber.next(),
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') subscriber.next();
+        });
+      return () => void this.supabase.removeChannel(channel);
+    });
+  }
+}

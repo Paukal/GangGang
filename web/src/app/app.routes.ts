@@ -80,12 +80,24 @@ export const routes: Routes = [
       {
         path: 'chat',
         title: 'Chat · GangGang',
-        loadComponent: () => import('./features/placeholder/coming-soon').then((m) => m.ComingSoon),
-        data: {
-          title: 'Chat',
-          icon: 'chat_bubble',
-          description: 'Club chat channels are on the way.',
-        },
+        loadComponent: () => import('./features/chat/chat-list.page').then((m) => m.ChatListPage),
+      },
+      {
+        path: 'chat/:slug',
+        title: 'Chat · GangGang',
+        loadComponent: () => import('./features/chat/channel.page').then((m) => m.ChannelPage),
+      },
+      {
+        path: 'notifications',
+        title: 'Notifications · GangGang',
+        loadComponent: () =>
+          import('./features/notifications/notifications.page').then((m) => m.NotificationsPage),
+      },
+      {
+        path: 'settings',
+        title: 'Notification settings · GangGang',
+        loadComponent: () =>
+          import('./features/notifications/settings.page').then((m) => m.SettingsPage),
       },
       {
         path: 'profile',

@@ -1,6 +1,6 @@
 # GangGang — Architecture & Implementation Plan
 
-Status: **Approved 2026-12-18. Phases 1–3 implemented and verified locally**
+Status: **Approved 2026-12-18. Phases 1–4 implemented and verified locally**
 Date: 2026-12-18
 
 GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
@@ -343,3 +343,9 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 19 | Event rights | Admins: anything. Week organizer: non-Monthly-Table events starting in their week; organizer attends by default. Monthly Table host can edit it and select topics. Paused members can RSVP. |
 | 20 | Event notifications | New → all active members except creator; time/place change and cancellation → active members except creator and those who declined; reminder ~24 h before → attending/maybe; Monthly Table topic call ~3 days before; organizer nudge at summary time when the week has no event. |
 | 21 | Topics | Up to 5 suggestions per member per Monthly Table; suggesting counts as a vote; voting closes when the event starts; host/admin selects topics (archive shows selected ones). |
+| 22 | Chat channels | All channels are club-wide (no per-channel membership yet); `chat_channel_members` only stores mute. Defaults: General, Weekly gatherings, Monthly Table, Trips & activities, Announcements (admin-only posting). Admins create/archive others. Deleting keeps a "Message deleted" stub. Messages are not end-to-end encrypted. |
+| 23 | System posts | Event created/cancelled/moved → the category's channel; organizer assigned/replaced/needs replacement → Weekly gatherings; availability deadline → Weekly gatherings. Written by triggers, so they happen whatever path changed the data. |
+| 24 | Push delivery | Outbox table `notification_deliveries`, one row per user per notification or chat message, filled by triggers. A statement trigger pokes the `dispatch-push` Edge Function via `pg_net`, plus a once-a-minute cron sweep for retries. The function claims rows with a Vault secret (it holds no DB credentials beyond the platform's service key), sends Web Push (VAPID, `@negrel/webpush`), removes subscriptions that return 404/410, and retries others up to 5 times. |
+| 25 | Chat push rules | Only user messages (not system posts); not to the sender, muted channels, paused members, or people who read the channel in the last 2 min; at most one push per channel per user per 3 min. Announcements notify via the notification list (and push from there). Chat messages are not copied into the notification list; chat unread counts live in the Chat tab. |
+| 26 | Notification preferences | Per category: in-app and push switches (default both on). Both off → not stored; in-app off → stored already read (still pushed if push is on). |
+| 27 | Email | Not sent. Supabase's built-in SMTP is left for auth only; members get push + in-app. Can be added later via an SMTP sender in the dispatcher. |

@@ -17,9 +17,9 @@ Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Foundation: Google sign-in, invitation links, profiles, members, admin, shell, CI | ✅ done, verified locally |
-| 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally (notifications stored; delivery in Phase 4) |
+| 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally |
 | 3 | Events, RSVP, Google Calendar links, Monthly Table | ✅ done, verified locally |
-| 4 | Chat, in-app / push / email notifications | ⏳ |
+| 4 | Chat, in-app notifications, Web Push | ✅ done, verified locally (no email: members use push + in-app) |
 | 5 | Stabilization, security review, device testing | ⏳ |
 
 ---
@@ -50,8 +50,12 @@ cp supabase/functions/.env.example supabase/functions/.env
 
 ```bash
 npm --prefix web start         # app on http://localhost:4200
+npm run functions:serve        # Edge Functions (push dispatcher), separate terminal
 ```
-(`npm run functions:serve` is only needed once Edge Functions exist again, in Phase 4.)
+Local push needs `supabase/functions/.env` (copy `.env.example`, fill `VAPID_KEYS` from
+`node scripts/gen-vapid.mjs`) and the matching `VAPID_PUBLIC_KEY` in the root `.env`.
+The service worker (and so push) only runs in production builds: test push with
+`npm --prefix web run build` and a static server, or on the deployed site.
 
 ### Demo accounts (local seed)
 
@@ -130,6 +134,14 @@ Everything also works against a free hosted Supabase **dev** project:
      "No access"; that's expected.
    - Supabase SQL Editor: `select public.bootstrap_club('GangGang', 'you@gmail.com');`
    - Reload the app. Invite everyone else from **Profile → Members & invitations**.
+7. **Push notifications** (once):
+   - Generate keys locally: `node scripts/gen-vapid.mjs`. It prints `VAPID_PUBLIC_KEY` and
+     `VAPID_KEYS`. Keep `VAPID_KEYS` private (it contains the private key).
+   - **Edge Functions → Secrets:** add `VAPID_KEYS` (the whole JSON line) and
+     `VAPID_SUBJECT` (`mailto:you@gmail.com`).
+   - **SQL Editor**, so the database knows where to call the dispatcher:
+     `select vault.create_secret('https://<project-ref>.supabase.co', 'project_url');`
+   - Add `VAPID_PUBLIC_KEY` as a Cloudflare **build** variable (below) and redeploy.
 
 ### 2. Cloudflare Workers (frontend)
 
@@ -146,6 +158,7 @@ import the GitHub repo, then in the Worker's **Settings → Build**:
 | Build variable `APP_ENV` | `production` |
 | Build variable `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
 | Build variable `SUPABASE_PUBLISHABLE_KEY` | project's publishable key |
+| Build variable `VAPID_PUBLIC_KEY` | public key from `scripts/gen-vapid.mjs` (push) |
 
 The Supabase values must be **build** variables (they're baked in at build time), not
 runtime Variables. The Worker name must match `"name"` in `web/wrangler.jsonc`.
@@ -158,7 +171,8 @@ Security and service-worker cache headers are in `web/public/_headers`.
   Cloudflare Workers Builds deploys the frontend on its own on every push to `main`.
 - **Deploy Supabase** (`.github/workflows/supabase-deploy.yml`) on `main` when
   `supabase/**` changes. Add repository secrets `SUPABASE_ACCESS_TOKEN`,
-  `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`. Without them it skips.
+  `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`. Without them it skips. It also deploys
+  the Edge Functions (`dispatch-push`).
 
 ### Secrets: where each lives
 
@@ -168,7 +182,8 @@ Security and service-worker cache headers are in `web/public/_headers`.
 | Supabase service-role / secret key | Supabase platform (auto-injected into functions) | frontend, git |
 | DB password, access token | GitHub Actions secrets | frontend, git |
 | Google OAuth client secret | Supabase Auth → Providers → Google | frontend, git |
-| VAPID private key (Phase 4) | `supabase secrets` | frontend, git |
+| VAPID private key (`VAPID_KEYS`) | Supabase → Edge Functions → Secrets | frontend, git |
+| Push dispatch secret | Supabase Vault (created by the migration) | anywhere else |
 
 ## Known limitations
 

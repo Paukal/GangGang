@@ -1,0 +1,128 @@
+// dispatch-push: sends queued Web Push messages (the notification_deliveries outbox).
+//
+// Called by Postgres (pg_net trigger + a once-a-minute cron sweep) with the
+// x-dispatch-secret header. The secret lives in Vault; the database checks it in
+// claim/complete, so this function holds no copy of it. Deployed with
+// verify_jwt = false (see supabase/config.jsonc); a caller without the secret
+// can't claim anything.
+//
+// Secrets: VAPID_KEYS (JSON from scripts/gen-vapid.mjs), VAPID_SUBJECT (mailto: or https: contact).
+import * as webpush from 'jsr:@negrel/webpush@0.5.0';
+import { HttpError, handler, json } from '../_shared/http.ts';
+import { adminClient } from '../_shared/supabase.ts';
+
+interface Subscription {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+interface Delivery {
+  id: string;
+  title: string;
+  body: string;
+  url: string | null;
+  collapse_key: string | null;
+  subscriptions: Subscription[];
+}
+interface Result {
+  id: string;
+  sent: string[];
+  gone: string[];
+  error: string | null;
+}
+
+let appServer: Promise<webpush.ApplicationServer> | null = null;
+
+function server(): Promise<webpush.ApplicationServer> {
+  appServer ??= (async () => {
+    const raw = Deno.env.get('VAPID_KEYS');
+    if (!raw) throw new HttpError(500, 'not_configured', 'VAPID_KEYS is not set');
+    const vapidKeys = await webpush.importVapidKeys(JSON.parse(raw));
+    return await webpush.ApplicationServer.new({
+      contactInformation: Deno.env.get('VAPID_SUBJECT') ?? 'mailto:admin@example.com',
+      vapidKeys,
+    });
+  })();
+  return appServer;
+}
+
+/** Web Push "Topic" header: max 32 URL-safe base64 characters. */
+function topic(key: string | null): string | undefined {
+  if (!key) return undefined;
+  const t = key.replace(/[^A-Za-z0-9_-]/g, '').slice(-32);
+  return t || undefined;
+}
+
+/** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
+function payload(d: Delivery): string {
+  return JSON.stringify({
+    notification: {
+      title: d.title,
+      body: d.body,
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/icon-72x72.png',
+      tag: d.collapse_key ?? d.id,
+      renotify: true,
+      data: {
+        url: d.url ?? '/',
+        onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: d.url ?? '/' } },
+      },
+    },
+  });
+}
+
+async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result> {
+  const result: Result = { id: d.id, sent: [], gone: [], error: null };
+  const errors: string[] = [];
+  await Promise.all(
+    d.subscriptions.map(async (s) => {
+      try {
+        await as
+          .subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
+          .pushTextMessage(payload(d), {
+            urgency: webpush.Urgency.High,
+            ttl: 24 * 3600,
+            topic: topic(d.collapse_key),
+          });
+        result.sent.push(s.endpoint);
+      } catch (e) {
+        if (e instanceof webpush.PushMessageError) {
+          const status = e.response.status;
+          // 404/410: the browser dropped this subscription. 400/403: unusable keys.
+          if (status === 404 || status === 410) result.gone.push(s.endpoint);
+          errors.push(`${status} ${await e.response.text().catch(() => '')}`.slice(0, 200));
+        } else {
+          errors.push(String(e).slice(0, 200));
+        }
+      }
+    }),
+  );
+  result.error = errors.length ? errors.join('; ') : null;
+  return result;
+}
+
+Deno.serve(
+  handler(async (req) => {
+    const secret = req.headers.get('x-dispatch-secret');
+    if (!secret) throw new HttpError(401, 'unauthenticated', 'Missing dispatch secret');
+    const db = adminClient();
+    const as = await server();
+
+    let total = 0;
+    // A few batches per call; anything left is picked up by the next kick or sweep.
+    for (let round = 0; round < 5; round++) {
+      const { data, error } = await db.rpc('claim_push_deliveries', { p_secret: secret, p_limit: 100 });
+      if (error) {
+        if (error.code === '42501') throw new HttpError(403, 'forbidden', 'Invalid dispatch secret');
+        throw error;
+      }
+      const batch = (data ?? []) as Delivery[];
+      if (!batch.length) break;
+      const results = await Promise.all(batch.map((d) => send(as, d)));
+      const done = await db.rpc('complete_push_deliveries', { p_secret: secret, p_results: results });
+      if (done.error) throw done.error;
+      total += batch.length;
+    }
+    return json({ processed: total });
+  }),
+);

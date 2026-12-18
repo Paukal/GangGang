@@ -476,6 +476,14 @@
     // },
   },
 
+  // Per-function settings. dispatch-push is called by Postgres (pg_net) with a Vault
+  // secret instead of a user JWT; the database rejects calls without it.
+  "functions": {
+    "dispatch-push": {
+      "verify_jwt": false
+    }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,

@@ -6,12 +6,15 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { ClubService, displayName } from '../club.service';
 import { ThemeService } from '../theme.service';
 import { Avatar } from '../../shared/ui/avatar';
+import { ChatService } from '../../features/chat/chat.service';
+import { NotificationService } from '../../features/notifications/notification.service';
 
 interface NavItem {
   path: string;
   label: string;
   icon: string;
   exact?: boolean;
+  badge?: 'chat';
 }
 
 @Component({
@@ -32,6 +35,8 @@ interface NavItem {
 export class Shell {
   private readonly clubService = inject(ClubService);
   private readonly theme = inject(ThemeService);
+  protected readonly chat = inject(ChatService);
+  protected readonly notifications = inject(NotificationService);
 
   protected readonly clubName = computed(() => this.clubService.club()?.name ?? 'GangGang');
   protected readonly profile = this.clubService.profile;
@@ -41,7 +46,7 @@ export class Shell {
     { path: '/', label: 'Home', icon: 'home', exact: true },
     { path: '/availability', label: 'Availability', icon: 'event_available' },
     { path: '/events', label: 'Events', icon: 'celebration' },
-    { path: '/chat', label: 'Chat', icon: 'chat_bubble' },
+    { path: '/chat', label: 'Chat', icon: 'chat_bubble', badge: 'chat' },
     { path: '/profile', label: 'Profile', icon: 'person' },
   ];
 

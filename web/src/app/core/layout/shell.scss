@@ -5,6 +5,10 @@
   grid-template-areas: 'top' 'main' 'nav';
   grid-template-rows: auto 1fr auto;
   min-block-size: 100dvh;
+  // Height taken by the bars + content padding; full-height pages (chat) use it.
+  --app-chrome-block-size: calc(
+    56px + env(safe-area-inset-top) + 70px + env(safe-area-inset-bottom) + 32px
+  );
 }
 
 .top-bar {
@@ -67,6 +71,7 @@
 }
 
 .indicator {
+  position: relative;
   display: grid;
   place-items: center;
   inline-size: 56px;
@@ -99,6 +104,7 @@
 
 @media (min-width: 840px) {
   :host {
+    --app-chrome-block-size: calc(56px + env(safe-area-inset-top) + 32px);
     grid-template-areas: 'nav top' 'nav main';
     grid-template-columns: 88px 1fr;
     grid-template-rows: auto 1fr;
@@ -117,4 +123,35 @@
   .nav-item {
     flex: none;
   }
+}
+
+// Unread counters on the bell and the Chat tab.
+a[mat-icon-button] {
+  position: relative;
+}
+
+.badge {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 6px;
+  min-inline-size: 16px;
+  block-size: 16px;
+  padding-inline: 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  font: var(--mat-sys-label-small);
+  line-height: 16px;
+  text-align: center;
+  background: var(--mat-sys-error);
+  color: var(--mat-sys-on-error);
+  pointer-events: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

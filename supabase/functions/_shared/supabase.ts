@@ -9,8 +9,21 @@ function env(name: string): string {
   return value;
 }
 
+/** Service key: the legacy service-role JWT, or the default key of the newer secret keys. */
+function serviceKey(): string {
+  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (legacy) return legacy;
+  const keys = Deno.env.get('SUPABASE_SECRET_KEYS');
+  if (keys) {
+    const parsed = JSON.parse(keys) as Record<string, string>;
+    const key = parsed['default'] ?? Object.values(parsed)[0];
+    if (key) return key;
+  }
+  throw new Error('Missing env SUPABASE_SERVICE_ROLE_KEY / SUPABASE_SECRET_KEYS');
+}
+
 export function adminClient(): SupabaseClient {
-  return createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
+  return createClient(env('SUPABASE_URL'), serviceKey(), {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

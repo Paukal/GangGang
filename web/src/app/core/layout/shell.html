@@ -3,6 +3,20 @@
 <mat-toolbar class="top-bar">
   <a routerLink="/" class="brand">{{ clubName() }}</a>
   <span class="spacer"></span>
+  <a
+    mat-icon-button
+    routerLink="/notifications"
+    [attr.aria-label]="
+      notifications.unread()
+        ? 'Notifications, ' + notifications.unread() + ' unread'
+        : 'Notifications'
+    "
+  >
+    <mat-icon>notifications</mat-icon>
+    @if (notifications.unread(); as n) {
+      <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
+    }
+  </a>
   <a mat-icon-button routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
     <app-avatar
       [path]="profile()?.avatar_path ?? null"
@@ -25,8 +39,18 @@
     >
       <span class="indicator">
         <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
+        @if (item.badge === 'chat' && chat.unreadTotal()) {
+          <span class="badge" aria-hidden="true">
+            {{ chat.unreadTotal() > 99 ? '99+' : chat.unreadTotal() }}
+          </span>
+        }
       </span>
-      <span class="label">{{ item.label }}</span>
+      <span class="label">
+        {{ item.label }}
+        @if (item.badge === 'chat' && chat.unreadTotal()) {
+          <span class="visually-hidden">, {{ chat.unreadTotal() }} unread</span>
+        }
+      </span>
     </a>
   }
 </nav>

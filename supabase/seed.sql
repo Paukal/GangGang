@@ -161,3 +161,42 @@ begin
     (v_t1, v_tomas), (v_t1, v_aiste), (v_t2, v_aiste), (v_t3, v_admin), (v_t3, v_tomas);
 end
 $$;
+
+-- -----------------------------------------------------------------------------
+-- Phase 4: local push dispatch. Postgres (in Docker) reaches the API gateway by
+-- container name. Production sets project_url once by hand (see README).
+-- -----------------------------------------------------------------------------
+select vault.create_secret('http://supabase_kong_ganggang:8000', 'project_url', 'Base URL for pg_net calls to Edge Functions');
+
+-- Demo chat: a short conversation in General (sent through the RPC so read states
+-- and system behaviour match real use).
+do $$
+declare
+  v_general uuid;
+begin
+  select id into v_general from public.chat_channels
+   where club_id = '11111111-1111-4111-8111-111111111111' and slug = 'general';
+  perform set_config('request.jwt.claims', json_build_object('sub', 'aaaaaaaa-0000-4000-8000-000000000003', 'role', 'authenticated')::text, true);
+  perform public.send_message(v_general, 'Anyone up for bowling this week?');
+  perform set_config('request.jwt.claims', json_build_object('sub', 'aaaaaaaa-0000-4000-8000-000000000002', 'role', 'authenticated')::text, true);
+  perform public.send_message(v_general, 'Yes! Thursday works for me 🎳');
+  perform set_config('request.jwt.claims', json_build_object('sub', 'aaaaaaaa-0000-4000-8000-000000000001', 'role', 'authenticated')::text, true);
+  perform public.send_message(v_general, 'Count me in. Aistė, you''re organizing this week, right?');
+  perform set_config('request.jwt.claims', '', true);
+end $$;
+
+-- The seed runs in one transaction, so everything above shares one timestamp.
+-- Spread the demo conversation out and date memberships back, so unread counts
+-- and ordering look like real use.
+update public.club_members set created_at = now() - interval '60 days'
+ where club_id = '11111111-1111-4111-8111-111111111111';
+update public.chat_messages m
+   set created_at = now() - x.ago, updated_at = now() - x.ago
+  from (values ('Anyone up for bowling this week?', interval '3 hours'),
+               ('Yes! Thursday works for me 🎳', interval '2 hours'),
+               ('Count me in. Aistė, you''re organizing this week, right?', interval '1 hour')) as x(body, ago)
+ where m.body = x.body;
+update public.chat_read_states r
+   set last_read_at = m.created_at
+  from public.chat_messages m
+ where m.sender_id = r.user_id and m.channel_id = r.channel_id and m.kind = 'user';

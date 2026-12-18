@@ -21,6 +21,7 @@ import { NotifyService } from '../../core/notify.service';
 import { SUPABASE } from '../../core/supabase';
 import { ThemeService, type ThemePref } from '../../core/theme.service';
 import { Avatar } from '../../shared/ui/avatar';
+import { NotificationService } from '../notifications/notification.service';
 import { resizeImage } from './resize-image';
 
 @Component({
@@ -41,6 +42,7 @@ import { resizeImage } from './resize-image';
   styleUrl: './profile.scss',
 })
 export class ProfilePage {
+  private readonly notifications = inject(NotificationService);
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
@@ -132,6 +134,8 @@ export class ProfilePage {
   }
 
   async signOut(): Promise<void> {
+    // Stop this device getting the signed-out user's pushes.
+    await this.notifications.forgetDevice();
     await this.auth.signOut();
     await this.router.navigateByUrl('/auth/login');
   }
