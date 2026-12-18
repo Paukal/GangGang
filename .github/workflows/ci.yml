@@ -34,19 +34,39 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
 
   database:
-    name: Database (migrations + pgTAP RLS tests)
+    name: Database (migrations, pgTAP RLS tests, API end-to-end)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
       - uses: supabase/setup-cli@v1
         with:
           version: 3.7.0
+      # Throwaway VAPID keys so the local push dispatcher can sign (e2e push suite).
+      - name: Edge Function secrets
+        run: |
+          node scripts/gen-vapid.mjs | grep '^VAPID_KEYS=' > supabase/functions/.env
+          echo 'VAPID_SUBJECT=mailto:ci@example.com' >> supabase/functions/.env
       - name: Start Supabase
         run: supabase start
       - name: Apply migrations + seed
         run: supabase db reset
       - name: Run pgTAP tests
         run: supabase test db
+      # The API end-to-end suites need fresh seed data.
+      - name: Reset for end-to-end
+        run: supabase db reset
+      - name: End-to-end tests (API, realtime, push)
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY|DB_URL)=')"
+          export SUPABASE_URL="$API_URL" SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" SUPABASE_DB_URL="$DB_URL"
+          # Containers reach the runner's fake push service through the Docker network gateway.
+          export PUSH_MOCK_HOST="$(docker network inspect supabase_network_ganggang -f '{{(index .IPAM.Config 0).Gateway}}')"
+          npm run test:e2e
 
   functions:
     name: Edge Functions (deno check)

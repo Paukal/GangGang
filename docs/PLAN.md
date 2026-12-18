@@ -1,6 +1,6 @@
 # GangGang — Architecture & Implementation Plan
 
-Status: **Approved 2026-12-18. Phases 1–4 implemented and verified locally**
+Status: **Approved 2026-12-18. Phases 1–5 implemented; real-device checks in docs/DEVICE-TESTING.md**
 Date: 2026-12-18
 
 GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
@@ -349,3 +349,7 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 25 | Chat push rules | Only user messages (not system posts); not to the sender, muted channels, paused members, or people who read the channel in the last 2 min; at most one push per channel per user per 3 min. Announcements notify via the notification list (and push from there). Chat messages are not copied into the notification list; chat unread counts live in the Chat tab. |
 | 26 | Notification preferences | Per category: in-app and push switches (default both on). Both off → not stored; in-app off → stored already read (still pushed if push is on). |
 | 27 | Email | Not sent. Supabase's built-in SMTP is left for auth only; members get push + in-app. Can be added later via an SMTP sender in the dispatcher. |
+| 28 | Security headers | Strict CSP: scripts only from the site; styles also inline (Angular Material); connections only to Supabase and Google Fonts; images also from Google profile photos. Critical-CSS inlining is off because its `onload` handler is an inline script. |
+| 29 | Admin safety | A club always keeps at least one active admin (trigger). Schedule settings are validated server-side. Profile photo paths must point into the member's own folder. |
+| 30 | App updates | The app checks for a new deployment when it comes to the foreground and every 30 min, and offers "Reload"; no forced reloads. |
+| 31 | Test layers | pgTAP for rules and permissions; API end-to-end suites (`tests/e2e/`) for the pages' queries, realtime and push; Vitest for pure helpers. All run in CI. Browser UI tests weren't added (they'd need a browser dependency); layout was checked manually at 320–1280 px. |

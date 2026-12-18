@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatIconRegistry } from '@angular/material/icon';
 import { RouterOutlet } from '@angular/router';
+import { AppUpdateService } from './core/app-update.service';
 import { ThemeService } from './core/theme.service';
 
 @Component({
@@ -15,5 +16,6 @@ export class App {
 
   constructor() {
     inject(MatIconRegistry).setDefaultFontSetClass('material-symbols-outlined');
+    inject(AppUpdateService).start();
   }
 }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- GangGang app icon. Rounded square, violet gradient (Material violet palette), "GG" monogram.
+       Regenerate PNGs: see README → "App icons". -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c5fd6"/>
+      <stop offset="1" stop-color="#4a2c9f"/>
+    </linearGradient>
+  </defs>
+  <rect id="shape" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g id="mark" transform="translate(256 256)">
+    <!-- two overlapping rings: the group -->
+    <circle cx="-58" cy="0" r="118" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="22"/>
+    <circle cx="58" cy="0" r="118" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="22"/>
+    <text x="0" y="62" text-anchor="middle" font-family="'Segoe UI', Roboto, Arial, sans-serif"
+          font-weight="800" font-size="190" letter-spacing="-8" fill="#ffffff">GG</text>
+  </g>
+</svg>

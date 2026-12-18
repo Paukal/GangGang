@@ -1598,6 +1598,7 @@ export type Database = {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
         Returns: undefined;
       };
+      schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
       select_topic: { Args: { p_selected: boolean; p_topic_id: string }; Returns: undefined };
       send_message: {
@@ -1730,6 +1731,8 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      valid_schedule: { Args: { p: Json }; Returns: boolean };
+      valid_schedule_slot: { Args: { p: Json }; Returns: boolean };
       validate_event_host: { Args: { p_club_id: string; p_host_id: string }; Returns: undefined };
       wants_push: { Args: { p_category: string; p_user_id: string }; Returns: boolean };
       week_summary: { Args: { p_week_id: string }; Returns: Json };

@@ -40,6 +40,8 @@ table up to date). Setup and deploy: `README.md`.
 - Business rules that must be atomic/idempotent go in SQL functions (RPC/cron). Use unique
   constraints + `on conflict do nothing` for idempotency. Edge Functions only for secrets
   and external I/O (auth admin, push, email).
+- A CHECK constraint runs with the *writing user's* privileges, so it can't call a function
+  that's revoked from clients. Validate with a `security definer` BEFORE trigger instead.
 - Never edit an applied migration; add a new one. After schema changes: `npm run db:types`,
   add/extend pgTAP tests in `supabase/tests/database/`.
 
@@ -53,6 +55,10 @@ table up to date). Setup and deploy: `README.md`.
 - Dates: use `shared/time/club-time.ts` (Vilnius-aware), never raw `new Date()` math
   for club days.
 - Material 3 tokens (`var(--mat-sys-*)`) for colours/typography; no hard-coded colours.
+- Layout: grids that hold cards/tables use `minmax(0, 1fr)` columns so wide content scrolls
+  inside its box instead of widening the page (phones zoom out otherwise).
+- No inline scripts or `on*=` attributes: the CSP (`web/public/_headers`) blocks them. New
+  external origins (images, APIs, fonts) must be added to the CSP.
   Icons: Material Symbols Outlined.
 - UI text is English; keep strings simple so i18n can be added later.
 - Prettier is the formatter (`npm --prefix web run format`).
@@ -66,4 +72,5 @@ table up to date). Setup and deploy: `README.md`.
 ## Verification before declaring done
 - `npm --prefix web run lint && npm --prefix web test -- --watch=false && npm --prefix web run build`
 - `npm run db:reset && npm run db:test` (local stack), then `npm run db:types` if the schema changed
+- `npm run db:reset && npm run test:e2e` (API end-to-end suites in `tests/e2e/`; they need fresh seed data)
 - `cd supabase/functions && npx -y deno@2 check */index.ts` (run from that folder; from the repo root Deno resolves npm: imports against the root node_modules and fails)

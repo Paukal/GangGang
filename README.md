@@ -20,7 +20,7 @@ Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [
 | 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally |
 | 3 | Events, RSVP, Google Calendar links, Monthly Table | ✅ done, verified locally |
 | 4 | Chat, in-app notifications, Web Push | ✅ done, verified locally (no email: members use push + in-app) |
-| 5 | Stabilization, security review, device testing | ⏳ |
+| 5 | Stabilization: security review, CI end-to-end tests, update prompt, icons | ✅ done; real-device checks: [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) |
 
 ---
 
@@ -89,9 +89,29 @@ create a link, sign out, and open the link. Google isn't configured locally, so 
 | `npm run db:start` / `db:stop` | start / stop the local stack |
 | `npm run db:reset` | rebuild local DB from migrations + seed |
 | `npm run db:test` | pgTAP tests (each file is a rolled-back transaction) |
+| `npm run test:e2e` | API end-to-end suites (`tests/e2e/`); run right after `db:reset` |
 | `npm run db:types` | regenerate `web/src/app/data/database.types.ts` from the local DB |
 | `npx supabase migration new <name>` | create a migration file |
 | `npm --prefix web test` / `run lint` / `run format` | unit tests / Prettier check / fix |
+
+### Tests
+
+- **Database (pgTAP)**, `supabase/tests/database/`: permissions, rules and the scheduler,
+  each file in a rolled-back transaction.
+- **End-to-end**, `tests/e2e/`: the queries the pages make, through the real API,
+  realtime and the push dispatcher (with a fake push service that decrypts what it
+  receives). The suites expect fresh seed data: `npm run db:reset && npm run test:e2e`.
+  Run one suite with e.g. `npm run test:e2e -- chat`.
+- **Unit (Vitest)**: `npm --prefix web test`.
+
+CI runs all three on every push.
+
+### App icons
+
+The source is `web/icon-source/icon.svg`. The PNGs in `web/public/icons/` and
+`web/public/favicon.ico` are rendered from it at 72–512 px, plus full-bleed `maskable-*`
+and `apple-touch-icon.png` variants with the mark inside the safe zone. After changing
+the SVG, re-render them with any SVG → PNG tool (e.g. a headless browser screenshot).
 
 ### Without Docker: hosted dev project
 
@@ -162,7 +182,9 @@ import the GitHub repo, then in the Worker's **Settings → Build**:
 
 The Supabase values must be **build** variables (they're baked in at build time), not
 runtime Variables. The Worker name must match `"name"` in `web/wrangler.jsonc`.
-Security and service-worker cache headers are in `web/public/_headers`.
+Security headers (including the Content-Security-Policy) and service-worker cache
+headers are in `web/public/_headers`. If you add a new external service (fonts, images,
+APIs), add its origin to the CSP there, or the browser will block it.
 
 ### 3. GitHub Actions
 

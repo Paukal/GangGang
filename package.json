@@ -11,9 +11,11 @@
     "db:types:linked": "node scripts/gen-types.mjs --remote",
     "db:push": "supabase db push --remote",
     "functions:serve": "supabase functions serve --env-file supabase/functions/.env",
-    "functions:deploy": "supabase functions deploy --use-api --remote"
+    "functions:deploy": "supabase functions deploy --use-api --remote",
+    "test:e2e": "node tests/e2e/run.mjs"
   },
   "devDependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "pg": "^8.23.1",
     "supabase": "^3.7.0"
   }
