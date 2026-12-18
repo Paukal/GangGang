@@ -1,6 +1,6 @@
 <header class="page-header">
   <h1>Organizer rotation</h1>
-  <p class="muted">Each week one member organizes the gathering. Turns rotate automatically.</p>
+  <p class="muted">Each week one member organizes the meet. Turns rotate automatically.</p>
 </header>
 
 @if (loading() && !week()) {
@@ -56,7 +56,7 @@
             <p class="muted">
               You're organizing this week. Check
               <a routerLink="/availability">availability</a>
-              and plan the gathering.
+              and plan the meet.
             </p>
             <div class="request">
               <mat-form-field subscriptSizing="dynamic" class="grow">
@@ -119,9 +119,7 @@
               [path]="memberAvatar(p.user_id)"
               [name]="memberName(p.user_id)"
             />
-            <span matListItemTitle>
-              {{ p.user_id === myId() ? 'You' : memberName(p.user_id) }}
-            </span>
+            <span matListItemTitle>{{ p.user_id === myId() ? 'You' : memberName(p.user_id) }}</span>
             <span matListItemLine class="muted">{{ range(p.week_start) }}</span>
           </mat-list-item>
         } @empty {
@@ -204,12 +202,8 @@
               [name]="name(a.profile)"
             />
             <span matListItemTitle>{{ name(a.profile) }}</span>
-            <span matListItemLine class="muted">
-              {{ range(a.week.week_start) }}
-              @if (sourceLabel(a)) {
-                · {{ sourceLabel(a) }}
-              }
-            </span>
+            <!-- prettier-ignore -->
+            <span matListItemLine class="muted">{{ range(a.week.week_start) }}{{ sourceLabel(a) ? ' · ' + sourceLabel(a) : '' }}</span>
           </mat-list-item>
         } @empty {
           <app-page-state>No past organizers yet.</app-page-state>

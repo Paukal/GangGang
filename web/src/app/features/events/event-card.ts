@@ -26,6 +26,9 @@ import {
         <span class="title">
           <mat-icon class="cat" [attr.aria-label]="meta().label">{{ meta().icon }}</mat-icon>
           <strong>{{ e.title }}</strong>
+          @if (e.pinned) {
+            <mat-icon class="pin" aria-label="Pinned">push_pin</mat-icon>
+          }
           @if (e.status === 'cancelled') {
             <span class="badge warn">Cancelled</span>
           }
@@ -67,6 +70,12 @@ import {
     }
     .card:focus-visible {
       outline: 2px solid var(--mat-sys-primary);
+    }
+    .pin {
+      font-size: 18px;
+      inline-size: 18px;
+      block-size: 18px;
+      color: var(--mat-sys-primary);
     }
     .cancelled .title strong {
       text-decoration: line-through;

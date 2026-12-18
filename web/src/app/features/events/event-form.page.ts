@@ -4,11 +4,12 @@ import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angula
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
-import { ClubService, displayName } from '../../core/club.service';
+import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import {
   addDays,
@@ -20,7 +21,6 @@ import {
 import { PageState } from '../../shared/ui/page-state';
 import { AvailabilityData } from '../availability/availability.data';
 import { DAY_LONG } from '../availability/availability.model';
-import { MembersData, type MemberRow } from '../members/members.data';
 import { EventAccess, type CreateScope } from './event-access';
 import { EventsData, type EventInput } from './events.data';
 import { CATEGORIES, CATEGORY_META, type EventCategory, type EventView } from './events.model';
@@ -38,6 +38,7 @@ interface Suggestion {
     RouterLink,
     MatButtonModule,
     MatCardModule,
+    MatCheckboxModule,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
@@ -75,7 +76,7 @@ interface Suggestion {
               <input matInput formControlName="title" maxlength="120" required />
             </mat-form-field>
 
-            @if (suggestions().length && category() !== 'monthly_table') {
+            @if (suggestions().length) {
               <div class="suggest" role="group" aria-label="Suggested days">
                 <span class="muted">Most available:</span>
                 @for (s of suggestions(); track s.date) {
@@ -124,18 +125,6 @@ interface Suggestion {
               <input matInput formControlName="location" maxlength="200" />
             </mat-form-field>
 
-            @if (category() === 'monthly_table') {
-              <mat-form-field>
-                <mat-label>Host / moderator</mat-label>
-                <mat-select formControlName="hostId">
-                  <mat-option [value]="null">No host yet</mat-option>
-                  @for (m of members(); track m.user_id) {
-                    <mat-option [value]="m.user_id">{{ name(m) }}</mat-option>
-                  }
-                </mat-select>
-              </mat-form-field>
-            }
-
             <mat-form-field>
               <mat-label>Description</mat-label>
               <textarea matInput formControlName="description" rows="4" maxlength="4000"></textarea>
@@ -148,6 +137,15 @@ interface Suggestion {
                 <mat-error>Start the link with https://</mat-error>
               }
             </mat-form-field>
+
+            @if (scope()?.admin) {
+              <div class="pin">
+                <mat-checkbox formControlName="pinned">Pinned event</mat-checkbox>
+                <span class="muted small">
+                  Shown at the top of everyone's Home screen under Upcoming events.
+                </span>
+              </div>
+            }
 
             <div class="actions">
               <a mat-button [routerLink]="id() ? ['/events', id()] : ['/events']">Cancel</a>
@@ -191,6 +189,14 @@ interface Suggestion {
       color: var(--mat-sys-on-secondary-container);
       border-color: transparent;
     }
+    .pin {
+      display: grid;
+      margin-block: 0 12px;
+    }
+    .pin .small {
+      padding-inline-start: 44px;
+      font: var(--mat-sys-body-small);
+    }
     .actions {
       display: flex;
       justify-content: flex-end;
@@ -203,7 +209,6 @@ export class EventFormPage {
   private readonly access = inject(EventAccess);
   private readonly club = inject(ClubService);
   private readonly availability = inject(AvailabilityData);
-  private readonly membersData = inject(MembersData);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
 
@@ -213,11 +218,9 @@ export class EventFormPage {
   readonly category$ = input<string>(undefined, { alias: 'category' });
 
   protected readonly meta = CATEGORY_META;
-  protected readonly name = (m: MemberRow) => displayName(m.profile);
   protected readonly state = signal<'loading' | 'ready' | 'denied' | 'error'>('loading');
   protected readonly saving = signal(false);
   protected readonly scope = signal<CreateScope | null>(null);
-  protected readonly members = signal<MemberRow[]>([]);
   protected readonly suggestions = signal<Suggestion[]>([]);
   private readonly editing = signal<EventView | null>(null);
   // One idempotency key per form: a double tap or retried request creates one event.
@@ -234,7 +237,7 @@ export class EventFormPage {
       location: [''],
       description: [''],
       externalUrl: ['', Validators.pattern(/^https?:\/\/\S+$/)],
-      hostId: this.fb.control<string | null>(null),
+      pinned: [false],
     },
     {
       validators: (g) => {
@@ -250,30 +253,16 @@ export class EventFormPage {
     initialValue: 'weekly' as EventCategory,
   });
 
-  protected readonly categories = computed(() => {
-    const s = this.scope();
-    const current = this.editing()?.category;
-    if (s?.admin) return CATEGORIES;
-    // Non-admins can't switch to/from Monthly Table.
-    if (current === 'monthly_table') return ['monthly_table'] as EventCategory[];
-    return CATEGORIES.filter((c) => c !== 'monthly_table');
-  });
+  protected readonly categories = computed(() => CATEGORIES);
   protected readonly minDate = computed(() => {
     const s = this.scope();
     const today = localDate();
-    if (s && !s.admin && s.organizerWeek && !this.isHost())
-      return s.organizerWeek > today ? s.organizerWeek : today;
+    if (s && !s.admin && s.organizerWeek) return s.organizerWeek > today ? s.organizerWeek : today;
     return this.editing() ? '' : today;
   });
   protected readonly maxDate = computed(() => {
     const s = this.scope();
-    return s && !s.admin && s.organizerWeek && !this.isHost() ? addDays(s.organizerWeek, 6) : '';
-  });
-  private readonly isHost = computed(() => {
-    const e = this.editing();
-    return (
-      !!e && this.access.canManage(e) && !this.club.isAdmin() && e.category === 'monthly_table'
-    );
+    return s && !s.admin && s.organizerWeek ? addDays(s.organizerWeek, 6) : '';
   });
 
   constructor() {
@@ -285,12 +274,8 @@ export class EventFormPage {
     if (!clubId) return;
     this.state.set('loading');
     try {
-      const [scope, members] = await Promise.all([
-        this.access.createScope(),
-        this.membersData.list(clubId, ['active', 'paused']),
-      ]);
+      const scope = await this.access.createScope();
       this.scope.set(scope);
-      this.members.set(members);
 
       const id = this.id();
       if (id) {
@@ -302,7 +287,7 @@ export class EventFormPage {
         this.editing.set(event);
         const start = clubLocalParts(event.starts_at);
         this.form.setValue({
-          category: event.category,
+          category: event.category === 'monthly_table' ? 'other' : event.category,
           title: event.title,
           date: start.date,
           start: start.time,
@@ -310,7 +295,7 @@ export class EventFormPage {
           location: event.location,
           description: event.description,
           externalUrl: event.external_url ?? '',
-          hostId: event.host_id,
+          pinned: event.pinned,
         });
       } else {
         if (!scope.admin && !scope.organizerWeek) {
@@ -320,7 +305,6 @@ export class EventFormPage {
         const preset = this.category$();
         if (preset && (this.categories() as string[]).includes(preset))
           this.form.controls.category.setValue(preset as EventCategory);
-        if (preset === 'monthly_table') this.form.controls.title.setValue('Monthly Table');
       }
       await this.loadSuggestions(clubId);
       this.state.set('ready');
@@ -373,7 +357,6 @@ export class EventFormPage {
       endsAt,
       location: v.location.trim(),
       externalUrl: v.externalUrl.trim() || null,
-      hostId: v.category === 'monthly_table' ? v.hostId : null,
     };
 
     this.saving.set(true);
@@ -382,6 +365,10 @@ export class EventFormPage {
       const saved = id
         ? await this.data.update(id, input)
         : await this.data.create(clubId, this.requestId, input);
+      // Pinning is a separate admin-only call; skip it when nothing changed.
+      if (this.club.isAdmin() && v.pinned !== saved.pinned) {
+        await this.data.setPinned(saved.id, v.pinned);
+      }
       this.notify.success(id ? 'Event updated' : 'Event created');
       await this.router.navigate(['/events', saved.id], { replaceUrl: true });
     } catch (e) {

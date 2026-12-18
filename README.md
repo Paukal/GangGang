@@ -1,7 +1,7 @@
 # GangGang
 
 Private social club app: weekly availability, mood, organizer rotation, events,
-Monthly Table, chat and notifications. It replaces the club's Google Sheet.
+pinned events, chat and notifications. It replaces the club's Google Sheet.
 Mobile-first PWA, installable on Android, iOS and desktop.
 
 - **Frontend:** Angular 21 (standalone, signals, zoneless), Angular Material 3, SCSS, Angular service worker
@@ -18,7 +18,7 @@ Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [
 |---|---|---|
 | 1 | Foundation: Google sign-in, invitation links, profiles, members, admin, shell, CI | ✅ done, verified locally |
 | 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally |
-| 3 | Events, RSVP, Google Calendar links, Monthly Table | ✅ done, verified locally |
+| 3 | Events, RSVP, Google Calendar links (Monthly Table later removed; pinned events added) | ✅ done, verified locally |
 | 4 | Chat, in-app notifications, Web Push | ✅ done, verified locally (no email: members use push + in-app) |
 | 5 | Stabilization: security review, CI end-to-end tests, update prompt, icons | ✅ done; real-device checks: [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) |
 

@@ -32,6 +32,8 @@
   align-items: center;
   gap: 4px;
   color: var(--mat-sys-primary);
+  font: var(--mat-sys-body-small);
+  white-space: nowrap;
 }
 
 .quick {
@@ -102,6 +104,8 @@ mat-button-toggle-group {
 
 .mood {
   margin-block-start: 24px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--mat-sys-outline-variant);
 
   h3 {
     font: var(--mat-sys-title-small);
@@ -159,12 +163,12 @@ mat-button-toggle-group {
 
 .comment {
   inline-size: 100%;
-  margin-block-end: 8px;
+  margin-block-end: 12px;
 }
 
 .hint {
   font: var(--mat-sys-body-small);
-  margin: 4px 0 0;
+  margin: 8px 0 0;
 }
 
 .pad {
@@ -177,7 +181,7 @@ mat-button-toggle-group {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin: 0 0 12px;
+  margin: 0 0 16px;
 
   mat-icon {
     color: var(--mat-sys-primary);
@@ -185,14 +189,16 @@ mat-button-toggle-group {
 }
 
 .missing {
-  margin: 12px 0 0;
+  margin: 16px 0 0;
 }
 
 .mood-avg {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-block-end: 12px;
+  padding-block-end: 16px;
+  margin-block-end: 16px;
+  border-block-end: 1px solid var(--mat-sys-outline-variant);
 }
 
 .mood-list {
@@ -200,11 +206,18 @@ mat-button-toggle-group {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 16px;
 
   li {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
+    gap: 12px;
+    line-height: 1.4;
   }
+}
+
+// Angular drops the whitespace between the name and the comment.
+.comment-text,
+.mood-list .muted {
+  margin-inline-start: 4px;
 }

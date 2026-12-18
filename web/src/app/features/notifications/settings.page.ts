@@ -168,7 +168,8 @@ interface Pref {
     }
     .prefs th,
     .prefs td {
-      padding: 2px 4px;
+      padding: 6px 4px;
+      line-height: 1.3;
       text-align: start;
       font: var(--mat-sys-body-medium);
     }

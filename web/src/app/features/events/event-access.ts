@@ -9,7 +9,7 @@ import type { ClubEvent } from './events.model';
 export interface CreateScope {
   /** Admins: any category, any date. */
   admin: boolean;
-  /** Monday of the week the user organizes (non-Monthly-Table events only), if any. */
+  /** Monday of the week the user organizes, if any. */
   organizerWeek: string | null;
 }
 
@@ -31,8 +31,8 @@ export class EventAccess {
     return { admin, organizerWeek: mine ? week.week_start : null };
   }
 
-  canManage(e: Pick<ClubEvent, 'organizer_id' | 'host_id'>): boolean {
+  canManage(e: Pick<ClubEvent, 'organizer_id'>): boolean {
     const me = this.auth.user()?.id;
-    return this.club.isAdmin() || (!!me && (e.organizer_id === me || e.host_id === me));
+    return this.club.isAdmin() || (!!me && e.organizer_id === me);
   }
 }

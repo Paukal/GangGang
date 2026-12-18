@@ -58,10 +58,6 @@ export class AdminMembers {
     }
   }
 
-  async setRole(m: MemberRow, role: Enums<'member_role'>): Promise<void> {
-    await this.update(m, { role }, role === 'admin' ? 'Now an administrator' : 'Now a member');
-  }
-
   async setStatus(m: MemberRow, status: Enums<'member_status'>): Promise<void> {
     if (status === 'former') {
       const ok = await confirmAction(this.dialog, {
@@ -83,7 +79,7 @@ export class AdminMembers {
 
   private async update(
     m: MemberRow,
-    patch: { role?: Enums<'member_role'>; status?: Enums<'member_status'> },
+    patch: { status: Enums<'member_status'> },
     message: string,
   ): Promise<void> {
     await this.withBusy(m, async () => {

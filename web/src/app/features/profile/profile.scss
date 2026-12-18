@@ -20,3 +20,8 @@
   gap: 4px;
   max-inline-size: 420px;
 }
+
+.signout {
+  padding-block-start: 0;
+  border-block-start: 1px solid var(--mat-sys-outline-variant);
+}

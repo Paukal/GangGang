@@ -1,12 +1,12 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
-import type { ClubEvent, EventCategory, EventView, RsvpState, Topic } from './events.model';
+import type { ClubEvent, EventCategory, EventView, RsvpState } from './events.model';
 
 const PROFILE = 'first_name, last_name, email, avatar_path, avatar_url';
 const EVENT_SELECT =
   `*, organizer:profiles!events_organizer_id_fkey(${PROFILE}), ` +
-  `host:profiles!events_host_id_fkey(${PROFILE}), attendance:event_attendance(user_id, rsvp)`;
+  `attendance:event_attendance(user_id, rsvp)`;
 
 /** Events still "current" for this long after they start when they have no end time. */
 const ONGOING_MS = 4 * 3_600_000;
@@ -19,7 +19,6 @@ export interface EventInput {
   endsAt: string | null;
   location: string;
   externalUrl: string | null;
-  hostId: string | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -52,22 +51,18 @@ export class EventsData {
     return data as unknown as EventView[];
   }
 
-  /** Monthly Tables (newest first) with their topics, for the archive. */
-  async monthlyTables(
-    clubId: string,
-    limit = 24,
-  ): Promise<(EventView & { topics: Pick<Topic, 'id' | 'title' | 'selected'>[] })[]> {
+  /** Pinned events that haven't finished yet, soonest first (Home screen). */
+  async pinned(clubId: string): Promise<EventView[]> {
     const { data, error } = await this.supabase
       .from('events')
-      .select(`${EVENT_SELECT}, topics:discussion_topics(id, title, selected)`)
+      .select(EVENT_SELECT)
       .eq('club_id', clubId)
-      .eq('category', 'monthly_table')
-      .order('starts_at', { ascending: false })
-      .limit(limit);
+      .eq('pinned', true)
+      .eq('status', 'scheduled')
+      .gte('starts_at', new Date(Date.now() - ONGOING_MS).toISOString())
+      .order('starts_at');
     if (error) throw error;
-    return data as unknown as (EventView & {
-      topics: Pick<Topic, 'id' | 'title' | 'selected'>[];
-    })[];
+    return data as unknown as EventView[];
   }
 
   async get(id: string): Promise<EventView | null> {
@@ -104,7 +99,7 @@ export class EventsData {
       p_ends_at: input.endsAt as string,
       p_location: input.location,
       p_external_url: input.externalUrl as string,
-      p_host_id: input.hostId as string,
+      p_host_id: null as unknown as string,
     });
     if (error) throw error;
     return data as ClubEvent;
@@ -120,7 +115,7 @@ export class EventsData {
       p_ends_at: input.endsAt as string,
       p_location: input.location,
       p_external_url: input.externalUrl as string,
-      p_host_id: input.hostId as string,
+      p_host_id: null as unknown as string,
     });
     if (error) throw error;
     return data as ClubEvent;
@@ -139,51 +134,16 @@ export class EventsData {
     if (error) throw error;
   }
 
-  // ------------------------------------------------------------- topics
-
-  async topics(eventId: string): Promise<Topic[]> {
-    const { data, error } = await this.supabase
-      .from('discussion_topics')
-      .select(
-        `*, proposer:profiles!discussion_topics_proposed_by_fkey(${PROFILE}), votes:discussion_topic_votes(user_id)`,
-      )
-      .eq('event_id', eventId)
-      .order('created_at');
-    if (error) throw error;
-    return data as unknown as Topic[];
-  }
-
-  async proposeTopic(eventId: string, title: string, details: string): Promise<void> {
-    const { error } = await this.supabase.rpc('propose_topic', {
-      p_event_id: eventId,
-      p_title: title,
-      p_details: details,
+  /** Admins only (enforced by the database). */
+  async setPinned(id: string, pinned: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_event_pinned', {
+      p_event_id: id,
+      p_pinned: pinned,
     });
     if (error) throw error;
   }
 
-  async vote(topicId: string, vote: boolean): Promise<void> {
-    const { error } = await this.supabase.rpc('set_topic_vote', {
-      p_topic_id: topicId,
-      p_vote: vote,
-    });
-    if (error) throw error;
-  }
-
-  async select(topicId: string, selected: boolean): Promise<void> {
-    const { error } = await this.supabase.rpc('select_topic', {
-      p_topic_id: topicId,
-      p_selected: selected,
-    });
-    if (error) throw error;
-  }
-
-  async deleteTopic(topicId: string): Promise<void> {
-    const { error } = await this.supabase.rpc('delete_topic', { p_topic_id: topicId });
-    if (error) throw error;
-  }
-
-  /** Emits when the event, its RSVPs or its topics/votes change (and after reconnecting). */
+  /** Emits when the event or its RSVPs change (and after reconnecting). */
   changes(eventId: string): Observable<void> {
     return new Observable<void>((subscriber) => {
       const byEvent = `event_id=eq.${eventId}`;
@@ -199,17 +159,6 @@ export class EventsData {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'event_attendance', filter: byEvent },
-          next,
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'discussion_topics', filter: byEvent },
-          next,
-        )
-        // Votes have no event_id; RLS limits them to the club, and clubs are small.
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'discussion_topic_votes' },
           next,
         )
         .subscribe((status) => {

@@ -38,13 +38,15 @@ import {
           @for (m of members(); track m.user_id) {
             <tr [class.me]="m.user_id === myUserId()">
               <th scope="row" class="member">
-                <app-avatar
-                  [path]="m.profile.avatar_path"
-                  [url]="m.profile.avatar_url"
-                  [name]="name(m)"
-                  [size]="28"
-                />
-                <span class="name">{{ m.profile.first_name || name(m) }}</span>
+                <span class="who">
+                  <app-avatar
+                    [path]="m.profile.avatar_path"
+                    [url]="m.profile.avatar_url"
+                    [name]="name(m)"
+                    [size]="28"
+                  />
+                  <span class="name">{{ m.profile.first_name || name(m) }}</span>
+                </span>
               </th>
               @for (d of days; track d) {
                 @let state = grid().get(m.user_id)?.[d];

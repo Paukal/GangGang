@@ -25,7 +25,6 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'event_updated', label: 'Event changes' },
       { key: 'event_cancelled', label: 'Cancellations' },
       { key: 'event_reminder', label: 'Event reminders' },
-      { key: 'monthly_table_reminder', label: 'Monthly Table topics' },
     ],
   },
   {

@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(16);
+select plan(17);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as superuser). Two clubs so cross-club isolation is tested.
@@ -54,7 +54,10 @@ select is(
 );
 
 update public.profiles set first_name = 'Hacked' where id = '00000000-0000-4000-8000-0000000000a1';
-update public.club_members set role = 'admin' where user_id = '00000000-0000-4000-8000-0000000000b1';
+select throws_ok(
+  $$ update public.club_members set role = 'admin' where user_id = '00000000-0000-4000-8000-0000000000b1' $$,
+  '42501', null, 'member cannot change roles'
+);
 update public.profiles set first_name = 'Me' where id = '00000000-0000-4000-8000-0000000000b1';
 
 select throws_ok(
@@ -95,7 +98,7 @@ select pg_temp.login('00000000-0000-4000-8000-0000000000a1');
 update public.club_members set status = 'paused' where user_id = '00000000-0000-4000-8000-0000000000b1';
 select throws_ok(
   $$ update public.club_members set role = 'member' where user_id = '00000000-0000-4000-8000-0000000000a1' $$,
-  'P0001', null, 'last active admin cannot demote themselves'
+  '42501', null, 'admins cannot change roles either (roles are fixed)'
 );
 reset role;
 select is((select status::text from public.club_members where user_id = '00000000-0000-4000-8000-0000000000b1'), 'paused',

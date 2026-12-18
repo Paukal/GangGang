@@ -30,25 +30,30 @@ thead th {
   font: var(--mat-sys-label-small);
 }
 
+// Sticky name column: an opaque cell (same colour as the card) with a divider, so
+// days scrolled underneath are fully hidden.
 .member {
   position: sticky;
   inset-inline-start: 0;
-  z-index: 1;
-  background: var(--mat-sys-surface);
+  z-index: 2;
+  background-color: var(--mat-card-outlined-container-color, var(--mat-sys-surface));
+  background-clip: padding-box;
+  box-shadow: inset -1px 0 0 var(--mat-sys-outline-variant);
   text-align: start;
   font-weight: normal;
   white-space: nowrap;
-  padding-inline-end: 8px;
+  padding-inline: 0 12px;
 }
 
-th.member {
+.who {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-thead th.member {
-  display: table-cell;
+td:nth-child(2),
+th:nth-child(2) {
+  padding-inline-start: 8px;
 }
 
 tbody tr {

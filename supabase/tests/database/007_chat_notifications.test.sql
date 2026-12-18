@@ -40,7 +40,7 @@ grant execute on function pg_temp.ch(text) to authenticated;
 
 select is((select array_agg(slug order by position) from public.chat_channels
            where club_id = '00000000-0000-4000-8000-00000000c0a1'),
-  array['general', 'weekly', 'monthly-table', 'trips', 'announcements'], 'new clubs get the default channels');
+  array['general', 'weekly', 'trips', 'announcements'], 'new clubs get the default channels');
 
 -- Only C has a push subscription.
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -157,7 +157,7 @@ select ok((select body like 'New event: Kayaking%' and payload ? 'url' and sende
 select public.assign_organizer((public.ensure_week('00000000-0000-4000-8000-00000000c0a1',
   public.club_week_start('00000000-0000-4000-8000-00000000c0a1'))).id);
 select is((select count(*)::int from public.chat_messages where channel_id = pg_temp.ch('weekly') and body like '%is organizing%'),
-  1, 'organizer assignment is posted in Weekly gatherings');
+  1, 'organizer assignment is posted in the Meet channel');
 select is((select count(*)::int from public.notification_deliveries d join public.chat_messages m on m.id = d.chat_message_id
            where m.kind = 'system'), 0, 'system posts are not pushed as chat');
 

@@ -35,9 +35,7 @@ import {
   mapsUrl,
   type EventView,
   type RsvpState,
-  type Topic,
 } from './events.model';
-import { TopicsPanel } from './topics-panel';
 
 interface Group {
   key: RsvpState | 'none';
@@ -55,7 +53,6 @@ interface Group {
     MatIconModule,
     Avatar,
     PageState,
-    TopicsPanel,
   ],
   template: `
     @if (error()) {
@@ -108,17 +105,6 @@ interface Group {
                 [size]="24"
               />
               <span>Organized by {{ name(o) }}</span>
-            </span>
-          }
-          @if (e.host; as h) {
-            <span class="fact">
-              <app-avatar
-                [path]="h.avatar_path"
-                [url]="h.avatar_url"
-                [name]="name(h)"
-                [size]="24"
-              />
-              <span>Hosted by {{ name(h) }}</span>
             </span>
           }
           @if (e.external_url) {
@@ -199,17 +185,6 @@ interface Group {
           }
         </mat-card-content>
       </mat-card>
-
-      @if (e.category === 'monthly_table') {
-        <app-topics-panel
-          [eventId]="e.id"
-          [topics]="topics()"
-          [open]="topicsOpen()"
-          [canManage]="canManage()"
-          [myId]="myId()"
-          (changed)="load()"
-        />
-      }
     } @else {
       <app-page-state kind="loading" />
     }
@@ -317,7 +292,6 @@ export class EventDetailPage {
   protected readonly maps = mapsUrl;
 
   protected readonly event = signal<EventView | null>(null);
-  protected readonly topics = signal<Topic[]>([]);
   protected readonly members = signal<MemberRow[]>([]);
   protected readonly error = signal(false);
   protected readonly notFound = signal(false);
@@ -335,10 +309,6 @@ export class EventDetailPage {
   protected readonly rsvpOpen = computed(() => {
     const e = this.event();
     return !!e && !this.cancelled() && !isOver(e, this.now());
-  });
-  protected readonly topicsOpen = computed(() => {
-    const e = this.event();
-    return !!e && !this.cancelled() && Date.parse(e.starts_at) > this.now();
   });
   protected readonly myRsvp = computed(
     () => this.event()?.attendance.find((a) => a.user_id === this.myId())?.rsvp ?? null,
@@ -376,7 +346,6 @@ export class EventDetailPage {
       const id = this.id();
       untracked(() => {
         this.event.set(null);
-        this.topics.set([]);
         this.notFound.set(false);
         void this.load();
       });
@@ -409,7 +378,6 @@ export class EventDetailPage {
         return;
       }
       this.event.set(event);
-      if (event.category === 'monthly_table') this.topics.set(await this.data.topics(event.id));
     } catch (e) {
       console.error(e);
       if (!this.event()) this.error.set(true);

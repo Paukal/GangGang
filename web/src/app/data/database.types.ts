@@ -326,102 +326,6 @@ export type Database = {
         };
         Relationships: [];
       };
-      discussion_topic_votes: {
-        Row: {
-          created_at: string;
-          topic_id: string;
-          updated_at: string;
-          user_id: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          created_at?: string;
-          topic_id: string;
-          updated_at?: string;
-          user_id: string;
-        };
-        Update: {
-          created_at?: string;
-          topic_id?: string;
-          updated_at?: string;
-          user_id?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: 'discussion_topic_votes_topic_id_fkey';
-            columns: ['topic_id'];
-            isOneToOne: false;
-            referencedRelation: 'discussion_topics';
-            referencedColumns: ['id'];
-          },
-          {
-            foreignKeyName: 'discussion_topic_votes_user_id_fkey';
-            columns: ['user_id'];
-            isOneToOne: false;
-            referencedRelation: 'profiles';
-            referencedColumns: ['id'];
-          },
-        ];
-      };
-      discussion_topics: {
-        Row: {
-          club_id: string;
-          created_at: string;
-          details: string;
-          event_id: string;
-          id: string;
-          proposed_by: string | null;
-          selected: boolean;
-          title: string;
-          updated_at: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          club_id: string;
-          created_at?: string;
-          details?: string;
-          event_id: string;
-          id?: string;
-          proposed_by?: string | null;
-          selected?: boolean;
-          title: string;
-          updated_at?: string;
-        };
-        Update: {
-          club_id?: string;
-          created_at?: string;
-          details?: string;
-          event_id?: string;
-          id?: string;
-          proposed_by?: string | null;
-          selected?: boolean;
-          title?: string;
-          updated_at?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: 'discussion_topics_club_id_fkey';
-            columns: ['club_id'];
-            isOneToOne: false;
-            referencedRelation: 'clubs';
-            referencedColumns: ['id'];
-          },
-          {
-            foreignKeyName: 'discussion_topics_event_id_fkey';
-            columns: ['event_id'];
-            isOneToOne: false;
-            referencedRelation: 'events';
-            referencedColumns: ['id'];
-          },
-          {
-            foreignKeyName: 'discussion_topics_proposed_by_fkey';
-            columns: ['proposed_by'];
-            isOneToOne: false;
-            referencedRelation: 'profiles';
-            referencedColumns: ['id'];
-          },
-        ];
-      };
       event_attendance: {
         Row: {
           created_at: string;
@@ -477,6 +381,7 @@ export type Database = {
           id: string;
           location: string;
           organizer_id: string | null;
+          pinned: boolean;
           request_id: string;
           starts_at: string;
           status: Database['public']['Enums']['event_status'];
@@ -503,6 +408,7 @@ export type Database = {
           id?: string;
           location?: string;
           organizer_id?: string | null;
+          pinned?: boolean;
           request_id: string;
           starts_at: string;
           status?: Database['public']['Enums']['event_status'];
@@ -524,6 +430,7 @@ export type Database = {
           id?: string;
           location?: string;
           organizer_id?: string | null;
+          pinned?: boolean;
           request_id?: string;
           starts_at?: string;
           status?: Database['public']['Enums']['event_status'];
@@ -1248,6 +1155,7 @@ export type Database = {
           id: string;
           location: string;
           organizer_id: string | null;
+          pinned: boolean;
           request_id: string;
           starts_at: string;
           status: Database['public']['Enums']['event_status'];
@@ -1321,6 +1229,7 @@ export type Database = {
           id: string;
           location: string;
           organizer_id: string | null;
+          pinned: boolean;
           request_id: string;
           starts_at: string;
           status: Database['public']['Enums']['event_status'];
@@ -1361,7 +1270,6 @@ export type Database = {
       day_name: { Args: { p_day: number }; Returns: string };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
       delete_push_subscription: { Args: { p_endpoint: string }; Returns: undefined };
-      delete_topic: { Args: { p_topic_id: string }; Returns: undefined };
       edit_message: {
         Args: { p_body: string; p_message_id: string };
         Returns: {
@@ -1479,36 +1387,6 @@ export type Database = {
           user_id: string;
         }[];
       };
-      open_topic_event: {
-        Args: { p_event_id: string };
-        Returns: {
-          cancel_reason: string | null;
-          cancelled_at: string | null;
-          category: Database['public']['Enums']['event_category'];
-          club_id: string;
-          created_at: string;
-          created_by: string | null;
-          description: string;
-          ends_at: string | null;
-          external_url: string | null;
-          host_id: string | null;
-          id: string;
-          location: string;
-          organizer_id: string | null;
-          request_id: string;
-          starts_at: string;
-          status: Database['public']['Enums']['event_status'];
-          title: string;
-          updated_at: string;
-          week_start: string;
-        };
-        SetofOptions: {
-          from: '*';
-          to: 'events';
-          isOneToOne: true;
-          isSetofReturn: false;
-        };
-      };
       override_organizer: {
         Args: { p_user_id: string; p_week_id: string };
         Returns: {
@@ -1543,26 +1421,6 @@ export type Database = {
           user_id: string;
           week_start: string;
         }[];
-      };
-      propose_topic: {
-        Args: { p_details?: string; p_event_id: string; p_title: string };
-        Returns: {
-          club_id: string;
-          created_at: string;
-          details: string;
-          event_id: string;
-          id: string;
-          proposed_by: string | null;
-          selected: boolean;
-          title: string;
-          updated_at: string;
-        };
-        SetofOptions: {
-          from: '*';
-          to: 'discussion_topics';
-          isOneToOne: true;
-          isSetofReturn: false;
-        };
       };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       request_organizer_replacement: {
@@ -1600,7 +1458,6 @@ export type Database = {
       };
       schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
-      select_topic: { Args: { p_selected: boolean; p_topic_id: string }; Returns: undefined };
       send_message: {
         Args: { p_body: string; p_channel_id: string; p_client_id?: string };
         Returns: {
@@ -1625,6 +1482,37 @@ export type Database = {
         };
       };
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
+      set_event_pinned: {
+        Args: { p_event_id: string; p_pinned: boolean };
+        Returns: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          pinned: boolean;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       set_notification_preference: {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
@@ -1634,7 +1522,6 @@ export type Database = {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };
         Returns: undefined;
       };
-      set_topic_vote: { Args: { p_topic_id: string; p_vote: boolean }; Returns: undefined };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       submit_week: {
         Args: {
@@ -1717,6 +1604,7 @@ export type Database = {
           id: string;
           location: string;
           organizer_id: string | null;
+          pinned: boolean;
           request_id: string;
           starts_at: string;
           status: Database['public']['Enums']['event_status'];

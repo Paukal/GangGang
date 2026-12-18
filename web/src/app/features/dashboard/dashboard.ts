@@ -57,7 +57,9 @@ export class Dashboard {
   protected readonly summary = signal<WeekSummary | null>(null);
   protected readonly organizer = signal<Assignment | null>(null);
   protected readonly submitted = signal(false);
-  protected readonly upcoming = signal<EventView[]>([]);
+  /** Admin-pinned events that haven't finished (top of Home). */
+  protected readonly pinned = signal<EventView[]>([]);
+  private readonly hasWeekEvent = signal(false);
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly iAmOrganizer = computed(() => this.organizer()?.user_id === this.myId());
@@ -78,17 +80,9 @@ export class Dashboard {
       count: this.summary()!.days[d - 1].available,
     })),
   );
-  /** Organizer without a gathering planned for their week yet. */
+  /** Organizer without a meet planned for their week yet. */
   protected readonly needsEvent = computed(
-    () =>
-      this.iAmOrganizer() &&
-      this.organizer()?.status === 'assigned' &&
-      !this.upcoming().some(
-        (e) =>
-          e.week_start === this.monday &&
-          e.status === 'scheduled' &&
-          e.category !== 'monthly_table',
-      ),
+    () => this.iAmOrganizer() && this.organizer()?.status === 'assigned' && !this.hasWeekEvent(),
   );
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
@@ -104,13 +98,15 @@ export class Dashboard {
     this.loadError.set(false);
     try {
       const week = await this.availability.ensureCurrentWeek(clubId);
-      const [summary, organizer, rows, upcoming] = await Promise.all([
+      const [summary, organizer, rows, pinned, weekEvents] = await Promise.all([
         this.availability.getSummary(week.id),
         this.rotation.assignmentForWeek(week.id),
         this.availability.getAvailability(week.id),
-        this.events.upcoming(clubId, 5),
+        this.events.pinned(clubId),
+        this.events.forWeek(clubId, week.week_start),
       ]);
-      this.upcoming.set(upcoming);
+      this.pinned.set(pinned);
+      this.hasWeekEvent.set(weekEvents.length > 0);
       this.week.set(week);
       this.summary.set(summary);
       this.organizer.set(organizer);

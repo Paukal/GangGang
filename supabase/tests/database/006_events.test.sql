@@ -1,9 +1,9 @@
--- pgTAP: events, RSVPs, Monthly Table topics, event notifications and reminders.
+-- pgTAP: events, RSVPs, pinned events, event notifications and reminders.
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(34);
+select plan(32);
 
 -- Club: B (member, first in rotation → organizer), A (admin), C (member), D (paused).
 -- E belongs to another club.
@@ -58,7 +58,7 @@ select is((select rsvp::text from public.event_attendance
   'attending', 'organizer is attending by default');
 select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
   'monthly_table', 'MT', '', now() + interval '1 day', null, '', null, null) $$,
-  '42501', null, 'organizer cannot create a Monthly Table');
+  'P0001', null, 'the Monthly Table category is no longer accepted');
 select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
   'weekly', 'Later', '', now() + interval '15 days', null, '', null, null) $$,
   '42501', null, 'organizer cannot create events outside their week');
@@ -78,18 +78,15 @@ select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000
   '42501', null, 'regular member cannot create events');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000006a1');
-insert into t (k, id) select 'mt', (public.create_event(
-  '00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(), 'monthly_table',
-  'Monthly Table', '', now() + interval '40 days', now() + interval '40 days 3 hours', 'Cafe', null,
+insert into t (k, id) select 'big', (public.create_event(
+  '00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(), 'other',
+  'Summer party', '', now() + interval '40 days', now() + interval '40 days 3 hours', 'Cafe', null,
   '00000000-0000-4000-8000-0000000006c1')).id;
-select is((select host_id from public.events where id = (select id from t where k = 'mt')),
-  '00000000-0000-4000-8000-0000000006c1'::uuid, 'admin creates a Monthly Table with a host');
+select is((select host_id from public.events where id = (select id from t where k = 'big')),
+  null, 'admin creates any event; the old host argument is ignored');
 select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
   'trip', 'Old', '', now() - interval '2 days', null, '', null, null) $$,
   'P0001', null, 'events cannot start in the past');
-select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
-  'trip', 'Hosted', '', now() + interval '3 days', null, '', null, '00000000-0000-4000-8000-0000000006e1') $$,
-  'P0001', null, 'host must be a club member');
 
 -- ---------------------------------------------------------------- RSVP
 select pg_temp.login('00000000-0000-4000-8000-0000000006c1');
@@ -126,33 +123,26 @@ select is((select week_start from public.events where id = (select id from t whe
   public.club_week_start('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'soon')),
   'week_start follows the start time');
 
--- ---------------------------------------------------------------- topics
-select pg_temp.login('00000000-0000-4000-8000-0000000006c1');
-insert into t (k, id) select 'topic', (public.propose_topic((select id from t where k = 'mt'), 'AI and jobs', 'Will it?')).id;
-select is((select count(*)::int from public.discussion_topic_votes where topic_id = (select id from t where k = 'topic')),
-  1, 'proposing a topic counts as a vote');
-select throws_ok($$ select public.propose_topic((select id from t where k = 'ev'), 'Off topic') $$,
-  'P0001', null, 'topics are only for Monthly Table events');
-
+-- ---------------------------------------------------------------- pinned
+select is((select pinned from public.events where id = (select id from t where k = 'big')), false, 'events start unpinned');
 select pg_temp.login('00000000-0000-4000-8000-0000000006b1');
-select public.set_topic_vote((select id from t where k = 'topic'), true);
-select public.set_topic_vote((select id from t where k = 'topic'), true);
-select is((select count(*)::int from public.discussion_topic_votes where topic_id = (select id from t where k = 'topic')),
-  2, 'voting is idempotent');
-select public.set_topic_vote((select id from t where k = 'topic'), false);
-select is((select count(*)::int from public.discussion_topic_votes where topic_id = (select id from t where k = 'topic')),
-  1, 'votes can be withdrawn');
-select throws_ok($$ select public.select_topic((select id from t where k = 'topic'), true) $$,
-  '42501', null, 'members cannot select topics');
-select throws_ok($$ select public.delete_topic((select id from t where k = 'topic')) $$,
-  '42501', null, 'members cannot delete others'' topics');
-
+select throws_ok($$ select public.set_event_pinned((select id from t where k = 'ev'), true) $$,
+  '42501', null, 'the organizer cannot pin, even their own event');
+select throws_ok($$ update public.events set pinned = true where id = (select id from t where k = 'ev') $$,
+  '42501', null, 'events cannot be pinned with a direct update');
+select pg_temp.login('00000000-0000-4000-8000-0000000006e1');
+select throws_ok($$ select public.set_event_pinned((select id from t where k = 'big'), true) $$,
+  '42501', null, 'admins of other clubs cannot pin');
+select pg_temp.login('00000000-0000-4000-8000-0000000006a1');
+select ok((public.set_event_pinned((select id from t where k = 'big'), true)).pinned, 'the admin pins an event');
 select pg_temp.login('00000000-0000-4000-8000-0000000006c1');
-select public.select_topic((select id from t where k = 'topic'), true);
-select ok((select selected from public.discussion_topics where id = (select id from t where k = 'topic')),
-  'the host selects a topic');
+select is((select count(*)::int from public.events where club_id = '00000000-0000-4000-8000-00000000a0f1' and pinned),
+  1, 'members see which events are pinned');
+select pg_temp.login('00000000-0000-4000-8000-0000000006a1');
+select ok(not (public.set_event_pinned((select id from t where k = 'big'), false)).pinned, 'the admin unpins it');
 
 -- ---------------------------------------------------------------- cancel
+select pg_temp.login('00000000-0000-4000-8000-0000000006c1');
 select throws_ok($$ select public.cancel_event((select id from t where k = 'ev'), 'nope') $$,
   '42501', null, 'members cannot cancel others'' events');
 select pg_temp.login('00000000-0000-4000-8000-0000000006b1');
@@ -176,7 +166,7 @@ select pg_temp.login('00000000-0000-4000-8000-0000000006c1');
 select public.set_rsvp((select id from t where k = 'trip'), 'attending');
 reset role;
 update public.events set created_at = now() - interval '7 days'
- where id in ((select id from t where k = 'trip'), (select id from t where k = 'mt'));
+ where id = (select id from t where k = 'trip');
 
 select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '20 hours');
 select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '19 hours');
@@ -185,11 +175,6 @@ select is((select array_agg(split_part(p.email, '@', 1)) from public.notificatio
            where n.dedupe_key = 'event_reminder:' || (select id from t where k = 'trip')),
   array['c'], 'reminder goes once, only to people attending');
 
-select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1',
-  (select starts_at from public.events where id = (select id from t where k = 'mt')) - interval '2 days');
-select is((select count(*)::int from public.notifications
-           where dedupe_key = 'monthly_table_topics:' || (select id from t where k = 'mt')),
-  3, 'Monthly Table topic call goes to all active members');
 
 -- Organizer nudge: B's week now has no scheduled event (it was cancelled).
 select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1',

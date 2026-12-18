@@ -34,12 +34,8 @@ import { MembersData, type MemberRow } from './members.data';
                 [name]="name(m)"
               />
               <span matListItemTitle>{{ name(m) }}</span>
-              <span matListItemLine class="muted">
-                {{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}
-                @if (m.status === 'paused') {
-                  · paused
-                }
-              </span>
+              <!-- prettier-ignore -->
+              <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
             </mat-list-item>
           }
         </mat-list>

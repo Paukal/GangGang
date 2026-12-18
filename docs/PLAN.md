@@ -5,7 +5,7 @@ Date: 2026-12-18
 
 GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
 replacing a Google Sheets workflow: weekly availability, mood, organizer rotation, events,
-Monthly Table, chat and notifications.
+pinned events, chat and notifications.
 
 ---
 
@@ -350,6 +350,10 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 26 | Notification preferences | Per category: in-app and push switches (default both on). Both off → not stored; in-app off → stored already read (still pushed if push is on). |
 | 27 | Email | Not sent. Supabase's built-in SMTP is left for auth only; members get push + in-app. Can be added later via an SMTP sender in the dispatcher. |
 | 28 | Security headers | Strict CSP: scripts only from the site; styles also inline (Angular Material); connections only to Supabase and Google Fonts; images also from Google profile photos. Critical-CSS inlining is off because its `onload` handler is an inline script. |
-| 29 | Admin safety | A club always keeps at least one active admin (trigger). Schedule settings are validated server-side. Profile photo paths must point into the member's own folder. |
+| 29 | Admin safety | A club always keeps at least one active admin (trigger). Schedule settings are validated server-side. Profile photo paths must point into the member's own folder. Roles are fixed: nobody can change a role through the app or API (see 32). |
 | 30 | App updates | The app checks for a new deployment when it comes to the foreground and every 30 min, and offers "Reload"; no forced reloads. |
 | 31 | Test layers | pgTAP for rules and permissions; API end-to-end suites (`tests/e2e/`) for the pages' queries, realtime and push; Vitest for pure helpers. All run in CI. Browser UI tests weren't added (they'd need a browser dependency); layout was checked manually at 320–1280 px. |
+| 32 | One admin | The club has a single admin (set by `bootstrap_club`). The app has no "make admin" option and `club_members.role` isn't writable through the API. A second admin, if ever needed, is made in the Supabase SQL Editor: `update public.club_members set role = 'admin' where user_id = (select id from public.profiles where email = '…');` |
+| 33 | Naming | The weekly get-together is called a **meet** ("Weekly meet" event type, "Meet" chat channel). |
+| 34 | Monthly Table removed | Replaces the Monthly Table parts of 8, 17 (topic RPCs), 19 (host part), 20 (topic call), 21 and the Monthly Table channel in 22. No Monthly Table category, hosts, discussion topics or archive. Existing Monthly Table events became "Other" events; the channel was deleted if it had only automatic posts, otherwise archived. The `monthly_table` enum value and `host_id` column remain (constraints keep them unused) to avoid rebuilding dependent functions. |
+| 35 | Pinned events | Admins tick "Pinned event" when creating or editing an event. Pinned events that haven't finished appear at the top of Home under "Upcoming events" (that section shows only pinned events). Pinning goes through the admin-only `set_event_pinned` RPC; `pinned` isn't writable directly. |

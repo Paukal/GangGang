@@ -94,11 +94,25 @@ mat-icon[matCardAvatar] {
   margin-block-start: 24px;
 }
 
-.events {
-  grid-column: 1 / -1;
+.pinned {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin-block-end: 20px;
 
-  mat-card-content {
-    display: grid;
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+  }
+
+  h2 {
+    margin: 0;
+    font: var(--mat-sys-title-large);
+  }
+
+  p {
+    margin: 0;
   }
 }

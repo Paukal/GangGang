@@ -88,7 +88,7 @@ begin
 
   insert into public.weekly_moods (week_id, user_id, score, comment, is_visible) values
     (v_prev.id, v_admin, 4, null, true),
-    (v_prev.id, v_aiste, 5, 'Great gathering!', true),
+    (v_prev.id, v_aiste, 5, 'Great meet!', true),
     (v_cur.id,  v_aiste, 4, 'Looking forward to the weekend', true),
     (v_cur.id,  v_tomas, 2, 'Busy week at work', false)
   on conflict do nothing;
@@ -96,9 +96,8 @@ end
 $$;
 
 -- -----------------------------------------------------------------------------
--- Phase 3 demo: events. This week has no gathering yet, so this week's organizer
--- (Aistė) sees "create the event". Upcoming trip + Monthly Table, and a past
--- Monthly Table with selected topics for the archive.
+-- Phase 3 demo: events. This week has no meet yet, so this week's organizer
+-- (Aistė) sees "create the event". An upcoming trip and dinner, and last week's meet.
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -110,13 +109,9 @@ declare
   v_at    timestamptz;
   v_past  uuid := gen_random_uuid();
   v_trip  uuid := gen_random_uuid();
-  v_mt    uuid := gen_random_uuid();
-  v_oldmt uuid := gen_random_uuid();
-  v_t1    uuid := gen_random_uuid();
-  v_t2    uuid := gen_random_uuid();
-  v_t3    uuid := gen_random_uuid();
+  v_dinner uuid := gen_random_uuid();
 begin
-  -- Last week's gathering (Friday 19:00 local).
+  -- Last week's meet (Friday 19:00 local).
   v_at := ((v_ws - 3)::timestamp + time '19:00') at time zone 'Europe/Vilnius';
   insert into public.events (id, club_id, request_id, week_start, category, title, description, starts_at, ends_at,
                              location, organizer_id, created_by)
@@ -130,35 +125,17 @@ begin
   values (v_trip, v_club, gen_random_uuid(), v_ws + 7, 'trip', 'Hike in Trakai', 'Easy 12 km loop around the lakes, lunch after.',
           v_at, v_at + interval '7 hours', 'Trakai Island Castle', 'https://www.trakaipilis.lt', v_admin, v_admin);
 
-  -- Next Monthly Table in ~3 weeks (Thursday 18:30), hosted by Tomas.
+  -- Dinner in ~3 weeks (Thursday 18:30).
   v_at := ((v_ws + 24)::timestamp + time '18:30') at time zone 'Europe/Vilnius';
   insert into public.events (id, club_id, request_id, week_start, category, title, description, starts_at, ends_at,
-                             location, organizer_id, host_id, created_by)
-  values (v_mt, v_club, gen_random_uuid(), v_ws + 21, 'monthly_table', 'Monthly Table', 'Dinner and three topics.',
-          v_at, v_at + interval '3 hours', 'Lokys restaurant', v_admin, v_tomas, v_admin);
-
-  -- Last month's Monthly Table (archive).
-  v_at := ((v_ws - 25)::timestamp + time '18:30') at time zone 'Europe/Vilnius';
-  insert into public.events (id, club_id, request_id, week_start, category, title, starts_at, ends_at,
-                             location, organizer_id, host_id, created_by)
-  values (v_oldmt, v_club, gen_random_uuid(), v_ws - 28, 'monthly_table', 'Monthly Table: November',
-          v_at, v_at + interval '3 hours', 'Cafe Neringa', v_admin, v_aiste, v_admin);
+                             location, organizer_id, created_by)
+  values (v_dinner, v_club, gen_random_uuid(), v_ws + 21, 'other', 'Dinner at Lokys', 'Traditional Lithuanian food.',
+          v_at, v_at + interval '3 hours', 'Lokys restaurant', v_admin, v_admin);
 
   insert into public.event_attendance (event_id, user_id, rsvp) values
     (v_past, v_admin, 'attending'), (v_past, v_aiste, 'attending'), (v_past, v_tomas, 'maybe'),
     (v_trip, v_admin, 'attending'), (v_trip, v_tomas, 'maybe'),
-    (v_mt, v_admin, 'attending'), (v_mt, v_tomas, 'attending'), (v_mt, v_aiste, 'maybe'),
-    (v_oldmt, v_admin, 'attending'), (v_oldmt, v_aiste, 'attending'), (v_oldmt, v_tomas, 'attending');
-
-  insert into public.discussion_topics (id, event_id, club_id, proposed_by, title, details, selected) values
-    (v_t1, v_mt, v_club, v_tomas, 'Should we all quit social media?', 'A month-long experiment?', false),
-    (v_t2, v_mt, v_club, v_aiste, 'Best book of the year', '', false),
-    (v_t3, v_mt, v_club, v_admin, 'Plans for a summer trip', 'Where and when.', false),
-    (gen_random_uuid(), v_oldmt, v_club, v_aiste, 'Working from home: good or bad?', '', true),
-    (gen_random_uuid(), v_oldmt, v_club, v_tomas, 'Favourite childhood games', '', true);
-
-  insert into public.discussion_topic_votes (topic_id, user_id) values
-    (v_t1, v_tomas), (v_t1, v_aiste), (v_t2, v_aiste), (v_t3, v_admin), (v_t3, v_tomas);
+    (v_dinner, v_admin, 'attending'), (v_dinner, v_tomas, 'attending'), (v_dinner, v_aiste, 'maybe');
 end
 $$;
 

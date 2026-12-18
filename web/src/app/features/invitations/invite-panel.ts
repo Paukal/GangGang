@@ -96,9 +96,8 @@ import {
             <mat-list-item>
               <mat-icon matListItemIcon>{{ icons[status] }}</mat-icon>
               <span matListItemTitle>{{ inv.invited_name || inv.email || 'Invitation' }}</span>
-              <span matListItemLine class="muted">
-                {{ labels[status] }} · created {{ date(inv.created_at) }}
-              </span>
+              <!-- prettier-ignore -->
+              <span matListItemLine class="muted">{{ labels[status] }} · created {{ date(inv.created_at) }}</span>
               @if (status === 'valid') {
                 <button
                   matListItemMeta

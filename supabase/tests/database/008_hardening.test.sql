@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(12);
+select plan(11);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000008a1', 'a@hard.test', '{"full_name":"Ann Admin"}'),
@@ -23,7 +23,7 @@ $$;
 select pg_temp.login('00000000-0000-4000-8000-0000000008a1');
 select throws_ok($$ update public.club_members set role = 'member'
                      where user_id = '00000000-0000-4000-8000-0000000008a1' $$,
-  'P0001', null, 'the only admin cannot step down');
+  '42501', null, 'roles cannot be changed through the API');
 select throws_ok($$ update public.club_members set status = 'paused'
                      where user_id = '00000000-0000-4000-8000-0000000008a1' $$,
   'P0001', null, 'the only admin cannot pause themselves');
@@ -31,12 +31,15 @@ select throws_ok($$ update public.club_members set status = 'former'
                      where user_id = '00000000-0000-4000-8000-0000000008a1' $$,
   'P0001', null, 'the only admin cannot remove themselves');
 
-select lives_ok($$ update public.club_members set role = 'admin'
-                    where user_id = '00000000-0000-4000-8000-0000000008b1' $$,
-  'admin promotes a second admin');
-select lives_ok($$ update public.club_members set role = 'member'
+-- A second admin can only be made in SQL (as the database owner).
+reset role;
+update public.club_members set role = 'admin' where user_id = '00000000-0000-4000-8000-0000000008b1';
+select pg_temp.login('00000000-0000-4000-8000-0000000008a1');
+select lives_ok($$ update public.club_members set status = 'paused'
                     where user_id = '00000000-0000-4000-8000-0000000008a1' $$,
-  'with another admin, stepping down works');
+  'with another admin, an admin can pause themselves');
+reset role;
+update public.club_members set role = 'member', status = 'active' where user_id = '00000000-0000-4000-8000-0000000008a1';
 select pg_temp.login('00000000-0000-4000-8000-0000000008b1');
 select throws_ok($$ update public.club_members set status = 'paused'
                      where user_id = '00000000-0000-4000-8000-0000000008b1' $$,

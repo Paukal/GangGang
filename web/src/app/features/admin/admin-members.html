@@ -1,6 +1,6 @@
 <header class="page-header">
   <h1>Administration</h1>
-  <p class="muted">Roles and membership. Invite people from the Members page.</p>
+  <p class="muted">Pause, re-activate or remove members. Invite people from the Members page.</p>
 </header>
 
 <mat-card appearance="outlined">
@@ -17,15 +17,8 @@
             [url]="m.profile.avatar_url"
             [name]="name(m)"
           />
-          <span matListItemTitle>
-            {{ name(m) }}
-            @if (m.role === 'admin') {
-              <span class="badge">Admin</span>
-            }
-            @if (m.status !== 'active') {
-              <span class="badge" [class.warn]="m.status === 'invited'">{{ m.status }}</span>
-            }
-          </span>
+          <!-- prettier-ignore -->
+          <span matListItemTitle>{{ name(m) }}@if (m.role === 'admin') {<span class="badge">Admin</span>}@if (m.status !== 'active') {<span class="badge" [class.warn]="m.status === 'invited'">{{ m.status }}</span>}</span>
           <span matListItemLine class="muted">{{ m.profile.email }}</span>
           <button
             matListItemMeta
@@ -38,17 +31,6 @@
           </button>
           <mat-menu #menu="matMenu">
             @if (m.status !== 'invited') {
-              @if (m.role === 'member') {
-                <button mat-menu-item (click)="setRole(m, 'admin')">
-                  <mat-icon>shield_person</mat-icon>
-                  Make administrator
-                </button>
-              } @else if (m.user_id !== myUserId()) {
-                <button mat-menu-item (click)="setRole(m, 'member')">
-                  <mat-icon>person</mat-icon>
-                  Make regular member
-                </button>
-              }
               @if (m.status === 'active') {
                 <button mat-menu-item (click)="setStatus(m, 'paused')">
                   <mat-icon>pause_circle</mat-icon>

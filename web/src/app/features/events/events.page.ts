@@ -18,7 +18,7 @@ import type { EventView } from './events.model';
     <header class="page-header row">
       <div>
         <h1>Events</h1>
-        <p class="muted">Gatherings, trips and Monthly Tables</p>
+        <p class="muted">Meets, trips and more</p>
       </div>
       @if (canCreate()) {
         <a mat-flat-button routerLink="/events/new">
@@ -27,11 +27,6 @@ import type { EventView } from './events.model';
         </a>
       }
     </header>
-
-    <a class="mt-link" mat-stroked-button routerLink="/monthly-table">
-      <mat-icon>restaurant</mat-icon>
-      Monthly Table and archive
-    </a>
 
     <mat-tab-group mat-stretch-tabs="false" (selectedIndexChange)="onTab($event)">
       <mat-tab label="Upcoming">
@@ -46,7 +41,7 @@ import type { EventView } from './events.model';
                 @if (canCreate()) {
                   You can create this week's event.
                 } @else {
-                  The week's organizer will post the next gathering here.
+                  The week's organizer will post the next meet here.
                 }
               </app-page-state>
             }
@@ -81,9 +76,6 @@ import type { EventView } from './events.model';
       align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
-    }
-    .mt-link {
-      margin-block-end: 8px;
     }
     .list {
       display: grid;

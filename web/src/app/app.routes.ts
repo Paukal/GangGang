@@ -72,12 +72,6 @@ export const routes: Routes = [
           import('./features/events/event-form.page').then((m) => m.EventFormPage),
       },
       {
-        path: 'monthly-table',
-        title: 'Monthly Table · GangGang',
-        loadComponent: () =>
-          import('./features/events/monthly-table.page').then((m) => m.MonthlyTablePage),
-      },
-      {
         path: 'chat',
         title: 'Chat · GangGang',
         loadComponent: () => import('./features/chat/chat-list.page').then((m) => m.ChatListPage),

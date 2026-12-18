@@ -59,7 +59,7 @@ select is(
     'create_invitation(uuid,text,text)',
     'delete_message(uuid)',
     'delete_push_subscription(text)',
-    'delete_topic(uuid)',
+    
     'edit_message(uuid,text)',
     'ensure_current_week(uuid)',
     'get_invitation(text)',
@@ -68,17 +68,17 @@ select is(
     'mark_channel_read(uuid,timestamp with time zone)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
-    'propose_topic(uuid,text,text)',
+    
     'request_organizer_replacement(uuid,text)',
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
-    'select_topic(uuid,boolean)',
+    
     'send_message(uuid,text,uuid)',
-    'set_channel_muted(uuid,boolean)',
+    'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)',
     'set_notification_preference(text,boolean,boolean)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
-    'set_topic_vote(uuid,boolean)',
+    
     'shares_club_with(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)',

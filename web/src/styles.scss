@@ -53,6 +53,32 @@ h3 {
   min-inline-size: 0;
 }
 
+// Breathing room between a card's title/subtitle and its content (forms, toggles, lists).
+// (Doubled class: Material's own card styles load later with the same specificity.)
+.mat-mdc-card .mat-mdc-card-header.mat-mdc-card-header {
+  padding-block-end: 16px;
+}
+.mat-mdc-card .mat-mdc-card-subtitle {
+  margin-block-start: 2px;
+}
+// A paragraph opening a card's content shouldn't add its default top margin on top.
+.mat-mdc-card-content > p:first-child,
+.mat-mdc-card-content > .mat-mdc-list-base:first-child,
+.mat-mdc-card-header + .mat-mdc-list-base {
+  margin-block-start: 0;
+  padding-block-start: 0;
+}
+// The header's icon avatar has its own bottom margin; the header padding above covers it.
+.mat-mdc-card .mat-mdc-card-header .mat-mdc-card-avatar {
+  margin-block-end: 0;
+}
+
+// Buttons next to a page title never wrap their label ("New event", "Mark all read").
+.page-header .mat-mdc-button-base {
+  flex: none;
+  white-space: nowrap;
+}
+
 // Button-toggle group that fills its row and shrinks with it (RSVP, availability).
 .toggle-fill.mat-button-toggle-group {
   display: flex;

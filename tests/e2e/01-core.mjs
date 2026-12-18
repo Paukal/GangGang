@@ -64,8 +64,10 @@ const settings = await aiste.from('club_settings').update({ schedule: {} }).eq('
 ok(!!settings.error || settings.data?.length === 0, 'member cannot change club settings');
 
 // Hardening (Phase 5)
-const stepDown = await admin.from('club_members').update({ role: 'member' }).eq('user_id', ADMIN);
-ok(stepDown.error?.message?.includes('at least one active admin'), 'the only admin cannot step down');
+const makeAdmin = await admin.from('club_members').update({ role: 'admin' }).eq('user_id', TOMAS);
+ok(!!makeAdmin.error, 'roles are fixed: even the admin cannot make someone an admin');
+const leave = await admin.from('club_members').update({ status: 'former' }).eq('user_id', ADMIN);
+ok(leave.error?.message?.includes('at least one active admin'), 'the only admin cannot remove themselves');
 const badSchedule = await admin.from('club_settings').update({ schedule: { availability_open: { dow: 9, time: 'x' } } }).eq('club_id', CLUB);
 ok(!!badSchedule.error, 'invalid schedule is refused');
 const foreignAvatar = await aiste.from('profiles').update({ avatar_path: `${TOMAS}/x.jpg` }).eq('id', AISTE);

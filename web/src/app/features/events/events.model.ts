@@ -20,23 +20,18 @@ export interface Attendance {
   rsvp: RsvpState;
 }
 
-/** Event with organizer, host and RSVPs (list + detail). */
+/** Event with organizer and RSVPs (list + detail). */
 export type EventView = ClubEvent & {
   organizer: ProfileBits | null;
-  host: ProfileBits | null;
   attendance: Attendance[];
 };
 
-export type Topic = Tables<'discussion_topics'> & {
-  proposer: ProfileBits | null;
-  votes: { user_id: string }[];
-};
-
-export const CATEGORIES: EventCategory[] = ['weekly', 'monthly_table', 'trip', 'other'];
+/** Categories offered when creating events ('monthly_table' is retired). */
+export const CATEGORIES: EventCategory[] = ['weekly', 'trip', 'other'];
 
 export const CATEGORY_META: Record<EventCategory, { label: string; icon: string }> = {
-  weekly: { label: 'Weekly gathering', icon: 'celebration' },
-  monthly_table: { label: 'Monthly Table', icon: 'restaurant' },
+  weekly: { label: 'Weekly meet', icon: 'celebration' },
+  monthly_table: { label: 'Other', icon: 'event' },
   trip: { label: 'Trip or activity', icon: 'hiking' },
   other: { label: 'Other', icon: 'event' },
 };
