@@ -45,9 +45,11 @@ export class ClubService {
   }
 
   /** Loads profile + membership once per signed-in user. */
-  ensureLoaded(): Promise<void> {
+  async ensureLoaded(): Promise<void> {
+    // Route guards run concurrently: the session may still be loading from storage.
+    await this.auth.ready;
     const uid = this.auth.user()?.id;
-    if (!uid) return Promise.resolve();
+    if (!uid) return;
     if (this.loadedFor === uid && this.loading) return this.loading;
     this.loadedFor = uid;
     this.loading = this.load(uid).catch((e) => {

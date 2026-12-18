@@ -25,6 +25,8 @@ body {
   color: var(--mat-sys-on-surface);
   font: var(--mat-sys-body-medium);
   -webkit-tap-highlight-color: transparent;
+  // Long emails, links and names wrap instead of widening the page.
+  overflow-wrap: break-word;
 }
 
 h1,
@@ -43,6 +45,33 @@ h3 {
 
 .muted {
   color: var(--mat-sys-on-surface-variant);
+}
+
+// Cards sit in grids and flex rows; let them shrink to the screen instead of
+// growing to their widest content (tables scroll inside their own box).
+.mat-mdc-card {
+  min-inline-size: 0;
+}
+
+// Button-toggle group that fills its row and shrinks with it (RSVP, availability).
+.toggle-fill.mat-button-toggle-group {
+  display: flex;
+  inline-size: 100%;
+
+  .mat-button-toggle {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .mat-button-toggle-label-content {
+    padding-inline: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mat-icon {
+    vertical-align: middle;
+  }
 }
 
 // Shared centered layout for sign-in and error pages.

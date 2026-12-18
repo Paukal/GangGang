@@ -4,6 +4,9 @@
   display: grid;
   grid-template-areas: 'top' 'main' 'nav';
   grid-template-rows: auto 1fr auto;
+  // minmax(0, …): a wide child (table, long word) must scroll inside its own box,
+  // not stretch the page past the screen (phones would zoom out to fit).
+  grid-template-columns: minmax(0, 1fr);
   min-block-size: 100dvh;
   // Height taken by the bars + content padding; full-height pages (chat) use it.
   --app-chrome-block-size: calc(
@@ -36,6 +39,7 @@
   inline-size: 100%;
   max-inline-size: 960px;
   margin-inline: auto;
+  min-inline-size: 0;
   padding: 16px;
   box-sizing: border-box;
   outline: none;
@@ -106,7 +110,7 @@
   :host {
     --app-chrome-block-size: calc(56px + env(safe-area-inset-top) + 32px);
     grid-template-areas: 'nav top' 'nav main';
-    grid-template-columns: 88px 1fr;
+    grid-template-columns: 88px minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
 

@@ -85,6 +85,7 @@
                 (change)="setDay(d, $event.value)"
                 [disabled]="phase() !== 'open'"
                 hideSingleSelectionIndicator
+                class="toggle-fill"
               >
                 @for (s of states; track s) {
                   <mat-button-toggle

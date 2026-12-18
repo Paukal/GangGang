@@ -161,7 +161,8 @@ interface Group {
         </mat-card-header>
         <mat-card-content>
           <mat-button-toggle-group
-            class="rsvp"
+            class="rsvp toggle-fill"
+            hideSingleSelectionIndicator
             [value]="myRsvp()"
             (change)="rsvp($event.value)"
             [disabled]="!rsvpOpen() || busy()"
@@ -281,12 +282,6 @@ interface Group {
     }
     .wrap {
       flex-wrap: wrap;
-    }
-    .rsvp {
-      inline-size: 100%;
-    }
-    .rsvp mat-button-toggle {
-      flex: 1;
     }
     .sub {
       font: var(--mat-sys-title-small);
