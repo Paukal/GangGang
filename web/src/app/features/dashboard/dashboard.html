@@ -1,0 +1,155 @@
+<header class="page-header">
+  <h1>Hi, {{ firstName() }}</h1>
+  <p class="muted">{{ weekLabel }}</p>
+</header>
+
+@if (club.membership()?.status === 'paused') {
+  <div class="banner" role="status">
+    <mat-icon>pause_circle</mat-icon>
+    Your membership is paused. You won't be picked as organizer or get weekly reminders.
+  </div>
+}
+
+@if (loading()) {
+  <app-page-state kind="loading" />
+} @else if (loadError()) {
+  <app-page-state kind="error" title="Couldn't load this week" (retry)="load()" />
+} @else {
+  <!-- Needs attention first -->
+  @if (weekOpen() && !submitted()) {
+    <a class="attention" routerLink="/availability">
+      <mat-icon>event_available</mat-icon>
+      <span class="grow">
+        <strong>Share your availability</strong>
+        <span class="muted">Deadline {{ deadline() }}</span>
+      </span>
+      <mat-icon>chevron_right</mat-icon>
+    </a>
+  }
+  @if (needsReplacement()) {
+    <a class="attention warn" routerLink="/rotation">
+      <mat-icon>sos</mat-icon>
+      <span class="grow">
+        <strong>This week's organizer needs a replacement</strong>
+        <span>Can you take over?</span>
+      </span>
+      <mat-icon>chevron_right</mat-icon>
+    </a>
+  }
+  @if (iAmOrganizer() && organizer()?.status === 'assigned') {
+    <a class="attention" routerLink="/availability">
+      <mat-icon>star</mat-icon>
+      <span class="grow">
+        <strong>You're organizing this week</strong>
+        <span class="muted">Check the best days and plan the gathering.</span>
+      </span>
+      <mat-icon>chevron_right</mat-icon>
+    </a>
+  }
+
+  <section class="grid" aria-label="This week">
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-icon matCardAvatar aria-hidden="true">star</mat-icon>
+        <mat-card-title>Organizer</mat-card-title>
+        <mat-card-subtitle>This week</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        @if (organizer(); as o) {
+          <div class="person">
+            <app-avatar [path]="o.profile.avatar_path" [name]="name(o.profile)" [size]="40" />
+            <span>{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
+          </div>
+        } @else {
+          <span class="muted">Not assigned yet</span>
+        }
+      </mat-card-content>
+      <mat-card-actions>
+        <a mat-button routerLink="/rotation">Rotation</a>
+      </mat-card-actions>
+    </mat-card>
+
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-icon matCardAvatar aria-hidden="true">groups</mat-icon>
+        <mat-card-title>Group availability</mat-card-title>
+        @if (summary(); as s) {
+          <mat-card-subtitle>
+            {{ s.submitted_count }} of {{ s.member_count }} responded
+          </mat-card-subtitle>
+        }
+      </mat-card-header>
+      <mat-card-content>
+        @if (bestDays().length) {
+          <p class="muted label">Most popular</p>
+          <div class="chips">
+            @for (d of bestDays(); track d.name) {
+              <span class="chip">{{ d.name }} · {{ d.count }}</span>
+            }
+          </div>
+        } @else {
+          <span class="muted">No answers yet.</span>
+        }
+        @if (submitted()) {
+          <p class="ok">
+            <mat-icon inline>check_circle</mat-icon>
+            You've submitted
+          </p>
+        }
+      </mat-card-content>
+      <mat-card-actions>
+        <a mat-button routerLink="/availability">{{ submitted() ? 'View' : 'Submit' }}</a>
+      </mat-card-actions>
+    </mat-card>
+
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-icon matCardAvatar aria-hidden="true">mood</mat-icon>
+        <mat-card-title>Group mood</mat-card-title>
+      </mat-card-header>
+      <mat-card-content>
+        @if (summary()?.mood; as m) {
+          @if (m.count) {
+            <div class="person">
+              <span class="emoji" aria-hidden="true">{{ moodEmoji(m.average) }}</span>
+              <span>
+                <strong>{{ m.average }}</strong>
+                / 5
+                <span class="muted">
+                  · {{ m.count }} {{ m.count === 1 ? 'answer' : 'answers' }}
+                </span>
+              </span>
+            </div>
+          } @else {
+            <span class="muted">No moods yet this week.</span>
+          }
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-icon matCardAvatar aria-hidden="true">celebration</mat-icon>
+        <mat-card-title>Upcoming events</mat-card-title>
+      </mat-card-header>
+      <mat-card-content class="muted">Events arrive in the next update.</mat-card-content>
+    </mat-card>
+  </section>
+
+  <section aria-label="Quick actions" class="actions">
+    <a mat-stroked-button routerLink="/members">
+      <mat-icon>group</mat-icon>
+      Members
+    </a>
+    <a mat-stroked-button routerLink="/rotation">
+      <mat-icon>autorenew</mat-icon>
+      Rotation
+    </a>
+    @if (club.isAdmin()) {
+      <a mat-stroked-button routerLink="/admin">
+        <mat-icon>admin_panel_settings</mat-icon>
+        Administration
+      </a>
+    }
+  </section>
+}

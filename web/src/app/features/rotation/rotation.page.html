@@ -1,0 +1,205 @@
+<header class="page-header">
+  <h1>Organizer rotation</h1>
+  <p class="muted">Each week one member organizes the gathering. Turns rotate automatically.</p>
+</header>
+
+@if (loading() && !week()) {
+  <app-page-state kind="loading" />
+} @else if (loadError()) {
+  <app-page-state kind="error" title="Couldn't load the rotation" (retry)="load()" />
+} @else {
+  <div class="layout">
+    <!-- This week -->
+    <mat-card appearance="outlined" class="current">
+      <mat-card-header>
+        <mat-card-title>This week</mat-card-title>
+        @if (week(); as w) {
+          <mat-card-subtitle>{{ range(w.week_start) }}</mat-card-subtitle>
+        }
+      </mat-card-header>
+      <mat-card-content>
+        @if (current(); as a) {
+          <div class="organizer">
+            <app-avatar [path]="a.profile.avatar_path" [name]="name(a.profile)" [size]="56" />
+            <div>
+              <div class="big-name">
+                {{ iAmOrganizer() ? 'You' : name(a.profile) }}
+              </div>
+              @if (sourceLabel(a)) {
+                <div class="muted">{{ sourceLabel(a) }}</div>
+              }
+            </div>
+          </div>
+
+          @if (a.status === 'replacement_requested') {
+            <div class="alert" role="status">
+              <mat-icon>sos</mat-icon>
+              <div>
+                <strong>Replacement needed.</strong>
+                @if (a.note) {
+                  <span>"{{ a.note }}"</span>
+                }
+              </div>
+            </div>
+            @if (!iAmOrganizer() && iAmActive()) {
+              <button mat-flat-button type="button" (click)="takeOver()" [disabled]="busy()">
+                <mat-icon>volunteer_activism</mat-icon>
+                I'll take over
+              </button>
+            }
+          } @else if (iAmOrganizer()) {
+            <p class="muted">
+              You're organizing this week. Check
+              <a routerLink="/availability">availability</a>
+              and plan the gathering.
+            </p>
+            <div class="request">
+              <mat-form-field subscriptSizing="dynamic" class="grow">
+                <mat-label>Reason (optional)</mat-label>
+                <input
+                  matInput
+                  maxlength="280"
+                  [ngModel]="replacementNote()"
+                  (ngModelChange)="replacementNote.set($event)"
+                />
+              </mat-form-field>
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="requestReplacement()"
+                [disabled]="busy()"
+              >
+                Can't make it?
+              </button>
+            </div>
+          }
+        } @else {
+          <p class="muted">No organizer yet. Everyone is paused or skipped.</p>
+        }
+
+        @if (club.isAdmin()) {
+          <div class="admin-override">
+            <mat-form-field subscriptSizing="dynamic" class="grow">
+              <mat-label>Change organizer (admin)</mat-label>
+              <mat-select [value]="overrideTo()" (valueChange)="overrideTo.set($event)">
+                @for (m of activeMembers(); track m.user_id) {
+                  <mat-option [value]="m.user_id">{{ name(m.profile) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="override()"
+              [disabled]="!overrideTo() || busy()"
+            >
+              Assign
+            </button>
+          </div>
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Upcoming -->
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>Coming up</mat-card-title>
+        <mat-card-subtitle>Planned by the rotation; may change</mat-card-subtitle>
+      </mat-card-header>
+      <mat-list>
+        @for (p of preview(); track p.week_start) {
+          <mat-list-item>
+            <app-avatar
+              matListItemAvatar
+              [path]="memberAvatar(p.user_id)"
+              [name]="memberName(p.user_id)"
+            />
+            <span matListItemTitle>
+              {{ p.user_id === myId() ? 'You' : memberName(p.user_id) }}
+            </span>
+            <span matListItemLine class="muted">{{ range(p.week_start) }}</span>
+          </mat-list-item>
+        } @empty {
+          <app-page-state>No eligible members in the rotation.</app-page-state>
+        }
+      </mat-list>
+    </mat-card>
+
+    <!-- Rotation order -->
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>Rotation order</mat-card-title>
+        @if (club.isAdmin()) {
+          <mat-card-subtitle>Drag to reorder. Switch off to skip someone.</mat-card-subtitle>
+        }
+      </mat-card-header>
+      <mat-card-content>
+        <ol
+          class="order"
+          cdkDropList
+          [cdkDropListDisabled]="!club.isAdmin() || busy()"
+          (cdkDropListDropped)="drop($event)"
+        >
+          @for (r of rotation(); track r.user_id; let i = $index) {
+            <li cdkDrag [class.skipped]="!r.eligible || memberStatus(r.user_id) !== 'active'">
+              @if (club.isAdmin()) {
+                <mat-icon cdkDragHandle class="handle" aria-hidden="true">drag_indicator</mat-icon>
+              }
+              <span class="pos">{{ i + 1 }}</span>
+              <app-avatar [path]="r.profile.avatar_path" [name]="name(r.profile)" [size]="32" />
+              <span class="grow">
+                {{ name(r.profile) }}
+                @if (memberStatus(r.user_id) === 'paused') {
+                  <span class="muted">· paused</span>
+                } @else if (memberStatus(r.user_id) === 'former') {
+                  <span class="muted">· former member</span>
+                } @else if (!r.eligible) {
+                  <span class="muted">· skipped</span>
+                }
+              </span>
+              @if (club.isAdmin()) {
+                <mat-slide-toggle
+                  [checked]="r.eligible"
+                  (change)="setEligible(r, $event.checked)"
+                  [disabled]="busy()"
+                  [attr.aria-label]="'Include ' + name(r.profile) + ' in rotation'"
+                />
+              }
+            </li>
+          }
+        </ol>
+        @if (orderChanged()) {
+          <div class="order-actions">
+            <button mat-button type="button" (click)="load()">Cancel</button>
+            <button mat-flat-button type="button" (click)="saveOrder()" [disabled]="busy()">
+              Save order
+            </button>
+          </div>
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <!-- History -->
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>History</mat-card-title>
+      </mat-card-header>
+      <mat-list>
+        @for (a of pastHistory(); track a.id) {
+          <mat-list-item>
+            <app-avatar matListItemAvatar [path]="a.profile.avatar_path" [name]="name(a.profile)" />
+            <span matListItemTitle>{{ name(a.profile) }}</span>
+            <span matListItemLine class="muted">
+              {{ range(a.week.week_start) }}
+              @if (sourceLabel(a)) {
+                · {{ sourceLabel(a) }}
+              }
+            </span>
+          </mat-list-item>
+        } @empty {
+          <app-page-state>No past organizers yet.</app-page-state>
+        }
+      </mat-list>
+    </mat-card>
+  </div>
+}

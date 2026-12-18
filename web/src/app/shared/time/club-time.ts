@@ -59,3 +59,23 @@ function toUtc(date: string): Date {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d));
 }
+
+/** Formats an instant (ISO string) in the club's time zone, e.g. "Tue 20:00". */
+export function formatClubInstant(
+  iso: string,
+  opts: Intl.DateTimeFormatOptions = { weekday: 'short', hour: '2-digit', minute: '2-digit' },
+  locale = 'en-GB',
+): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: CLUB_TIME_ZONE, ...opts }).format(
+    new Date(iso),
+  );
+}
+
+/** Formats a calendar date ('YYYY-MM-DD'), e.g. "14 Dec". */
+export function formatDate(
+  date: string,
+  opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' },
+  locale = 'en-GB',
+): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...opts }).format(toUtc(date));
+}

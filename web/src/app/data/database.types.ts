@@ -120,6 +120,186 @@ export type Database = {
         };
         Relationships: [];
       };
+      notifications: {
+        Row: {
+          body: string;
+          category: string;
+          club_id: string;
+          created_at: string;
+          dedupe_key: string;
+          id: string;
+          read_at: string | null;
+          title: string;
+          url: string | null;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          body?: string;
+          category: string;
+          club_id: string;
+          created_at?: string;
+          dedupe_key: string;
+          id?: string;
+          read_at?: string | null;
+          title: string;
+          url?: string | null;
+          user_id: string;
+        };
+        Update: {
+          body?: string;
+          category?: string;
+          club_id?: string;
+          created_at?: string;
+          dedupe_key?: string;
+          id?: string;
+          read_at?: string | null;
+          title?: string;
+          url?: string | null;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'notifications_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'notifications_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      organizer_assignments: {
+        Row: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          id: string;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status: Database['public']['Enums']['assignment_status'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          assigned_by?: string | null;
+          club_id: string;
+          created_at?: string;
+          id?: string;
+          note?: string | null;
+          rotation_position?: number | null;
+          rotation_user_id?: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status?: Database['public']['Enums']['assignment_status'];
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          assigned_by?: string | null;
+          club_id?: string;
+          created_at?: string;
+          id?: string;
+          note?: string | null;
+          rotation_position?: number | null;
+          rotation_user_id?: string | null;
+          source?: Database['public']['Enums']['assignment_source'];
+          status?: Database['public']['Enums']['assignment_status'];
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'organizer_assignments_assigned_by_fkey';
+            columns: ['assigned_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_assignments_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_assignments_rotation_user_id_fkey';
+            columns: ['rotation_user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_assignments_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_assignments_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: true;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      organizer_rotation: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          eligible: boolean;
+          position: number;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          eligible?: boolean;
+          position: number;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          eligible?: boolean;
+          position?: number;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'organizer_rotation_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_rotation_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       profiles: {
         Row: {
           avatar_path: string | null;
@@ -157,19 +337,368 @@ export type Database = {
         };
         Relationships: [];
       };
+      scheduled_job_runs: {
+        Row: {
+          club_id: string;
+          job_key: string;
+          period_key: string;
+          ran_at: string;
+          result: Json | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          job_key: string;
+          period_key: string;
+          ran_at?: string;
+          result?: Json | null;
+        };
+        Update: {
+          club_id?: string;
+          job_key?: string;
+          period_key?: string;
+          ran_at?: string;
+          result?: Json | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'scheduled_job_runs_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      weekly_availability: {
+        Row: {
+          created_at: string;
+          day: number;
+          state: Database['public']['Enums']['availability_state'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          day: number;
+          state: Database['public']['Enums']['availability_state'];
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          created_at?: string;
+          day?: number;
+          state?: Database['public']['Enums']['availability_state'];
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'weekly_availability_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'weekly_availability_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      weekly_moods: {
+        Row: {
+          comment: string | null;
+          created_at: string;
+          is_visible: boolean;
+          score: number;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          comment?: string | null;
+          created_at?: string;
+          is_visible?: boolean;
+          score: number;
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          comment?: string | null;
+          created_at?: string;
+          is_visible?: boolean;
+          score?: number;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'weekly_moods_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'weekly_moods_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      weeks: {
+        Row: {
+          closes_at: string;
+          club_id: string;
+          created_at: string;
+          deadline_at: string;
+          id: string;
+          opens_at: string;
+          updated_at: string;
+          week_start: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          closes_at: string;
+          club_id: string;
+          created_at?: string;
+          deadline_at: string;
+          id?: string;
+          opens_at: string;
+          updated_at?: string;
+          week_start: string;
+        };
+        Update: {
+          closes_at?: string;
+          club_id?: string;
+          created_at?: string;
+          deadline_at?: string;
+          id?: string;
+          opens_at?: string;
+          updated_at?: string;
+          week_start?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'weeks_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
       accept_invitation: { Args: Record<PropertyKey, never>; Returns: undefined };
+      active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
+      assign_organizer: {
+        Args: { p_week_id: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          id: string;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status: Database['public']['Enums']['assignment_status'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
+      can_access_week: { Args: { p_week_id: string }; Returns: boolean };
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
+      claim_job: {
+        Args: { p_club_id: string; p_job_key: string; p_period_key: string };
+        Returns: boolean;
+      };
+      club_week_start: { Args: { p_at?: string; p_club_id: string }; Returns: string };
+      compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
+      day_name: { Args: { p_day: number }; Returns: string };
+      enqueue_notifications: {
+        Args: {
+          p_body: string;
+          p_category: string;
+          p_club_id: string;
+          p_dedupe_key: string;
+          p_title: string;
+          p_url: string;
+          p_user_ids: string[];
+        };
+        Returns: number;
+      };
+      ensure_current_week: {
+        Args: { p_club_id: string };
+        Returns: {
+          closes_at: string;
+          club_id: string;
+          created_at: string;
+          deadline_at: string;
+          id: string;
+          opens_at: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'weeks';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      ensure_week: {
+        Args: { p_club_id: string; p_week_start: string };
+        Returns: {
+          closes_at: string;
+          club_id: string;
+          created_at: string;
+          deadline_at: string;
+          id: string;
+          opens_at: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'weeks';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
+      next_in_rotation: {
+        Args: { p_after_position: number; p_club_id: string };
+        Returns: {
+          rotation_position: number;
+          user_id: string;
+        }[];
+      };
+      override_organizer: {
+        Args: { p_user_id: string; p_week_id: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          id: string;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status: Database['public']['Enums']['assignment_status'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      preview_rotation: {
+        Args: { p_club_id: string; p_count?: number };
+        Returns: {
+          assigned: boolean;
+          user_id: string;
+          week_start: string;
+        }[];
+      };
+      request_organizer_replacement: {
+        Args: { p_note?: string; p_week_id: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          id: string;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status: Database['public']['Enums']['assignment_status'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
+      run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
+      run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
+      schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
+      set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
+      submit_week: {
+        Args: {
+          p_days: Json;
+          p_mood?: number;
+          p_mood_comment?: string;
+          p_mood_visible?: boolean;
+          p_week_id: string;
+        };
+        Returns: undefined;
+      };
+      take_over_organizer: {
+        Args: { p_week_id: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          id: string;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          status: Database['public']['Enums']['assignment_status'];
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      week_summary: { Args: { p_week_id: string }; Returns: Json };
     };
     Enums: {
+      assignment_source: 'rotation' | 'override' | 'swap';
+      assignment_status: 'assigned' | 'replacement_requested';
+      availability_state: 'available' | 'maybe' | 'unavailable';
       member_role: 'admin' | 'member';
       member_status: 'invited' | 'active' | 'paused' | 'former';
     };
@@ -283,6 +812,9 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      assignment_source: ['rotation', 'override', 'swap'],
+      assignment_status: ['assigned', 'replacement_requested'],
+      availability_state: ['available', 'maybe', 'unavailable'],
       member_role: ['admin', 'member'],
       member_status: ['invited', 'active', 'paused', 'former'],
     },

@@ -1,6 +1,6 @@
 # GangGang — Architecture & Implementation Plan
 
-Status: **Approved 2026-12-18 — Phase 1 implemented and verified locally**
+Status: **Approved 2026-12-18. Phases 1–2 implemented and verified locally**
 Date: 2026-12-18
 
 GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
@@ -333,3 +333,7 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 8 | Event creation | Current week's organizer creates weekly events; admins create anything and assign Monthly Table hosts. |
 | 9 | Statuses | `invited` / `active` / `paused` (no rotation, no reminders) / `former` (soft-removed; history kept). |
 | 10 | Mood visibility | Visible by default; member can toggle per submission; default stored on membership. |
+| 11 | Upcoming organizers | Persisted only when a week opens; "coming up" is a projection (`preview_rotation`), so overrides/pauses are reflected automatically. |
+| 12 | Notifications table | Created in Phase 2 so scheduled steps can queue rows now (dedupe on `(user_id, dedupe_key)`); in-app UI, push and email delivery arrive in Phase 4. |
+| 13 | Availability writes | Only via `submit_week` RPC (full 7 days + optional mood, atomic). Editable until the week ends; deadline drives reminders only. |
+| 14 | Scheduler cadence | pg_cron every 15 min → `run_scheduled_jobs()`; steps idempotent via `scheduled_job_runs`; reminders skipped once the deadline has passed. |

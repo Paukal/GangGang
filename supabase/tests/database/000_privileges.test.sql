@@ -49,10 +49,20 @@ select is(
   ),
   array[
     'accept_invitation()',
+    'can_access_week(uuid)',
     'can_read_avatar_folder(text)',
+    'club_week_start(uuid,timestamp with time zone)',
+    'ensure_current_week(uuid)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)',
-    'shares_club_with(uuid)'
+    'override_organizer(uuid,uuid)',
+    'preview_rotation(uuid,integer)',
+    'request_organizer_replacement(uuid,text)',
+    'set_rotation_order(uuid,uuid[])',
+    'shares_club_with(uuid)',
+    'submit_week(uuid,jsonb,smallint,text,boolean)',
+    'take_over_organizer(uuid)',
+    'week_summary(uuid)'
   ],
   'only allow-listed functions are executable by authenticated'
 );

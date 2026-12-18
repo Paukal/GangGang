@@ -1,0 +1,250 @@
+<header class="page-header week-header">
+  <div>
+    <h1>Availability</h1>
+    <p class="muted">{{ title() }}</p>
+  </div>
+  <nav class="week-nav" aria-label="Choose week">
+    <button mat-icon-button type="button" (click)="goTo(-1)" aria-label="Previous week">
+      <mat-icon>chevron_left</mat-icon>
+    </button>
+    @if (!isCurrent()) {
+      <a mat-button routerLink="/availability">This week</a>
+    }
+    <button
+      mat-icon-button
+      type="button"
+      (click)="goTo(1)"
+      [disabled]="!canGoNext()"
+      aria-label="Next week"
+    >
+      <mat-icon>chevron_right</mat-icon>
+    </button>
+  </nav>
+</header>
+
+@if (loading()) {
+  <app-page-state kind="loading" />
+} @else if (loadError()) {
+  <app-page-state kind="error" title="Couldn't load this week" (retry)="load(ws())">
+    Check your connection and try again.
+  </app-page-state>
+} @else if (!weekRec()) {
+  <app-page-state icon="event_busy" title="No record for this week">
+    Weekly records are created automatically when a week opens.
+  </app-page-state>
+} @else {
+  <div class="layout">
+    <!-- My submission -->
+    <mat-card appearance="outlined" class="mine">
+      <mat-card-header>
+        <mat-card-title>Your week</mat-card-title>
+        <mat-card-subtitle>
+          @switch (phase()) {
+            @case ('open') {
+              @if (submitted()) {
+                <span class="ok">
+                  <mat-icon inline>check_circle</mat-icon>
+                  Submitted. You can still make changes.
+                </span>
+              } @else if (pastDeadline()) {
+                Deadline passed ({{ deadline() }}), but late answers still help.
+              } @else {
+                Deadline {{ deadline() }}
+              }
+            }
+            @case ('upcoming') {
+              Opens Monday 00:00
+            }
+            @case ('closed') {
+              This week is over.
+            }
+          }
+        </mat-card-subtitle>
+      </mat-card-header>
+
+      <mat-card-content>
+        @if (phase() === 'open') {
+          <div class="quick">
+            <button mat-stroked-button type="button" (click)="setAll('available')">
+              All available
+            </button>
+            <button mat-stroked-button type="button" (click)="setAll('unavailable')">None</button>
+          </div>
+        }
+
+        <ul class="days" aria-label="Your availability per day">
+          @for (d of days; track d) {
+            <li>
+              <span class="day-label" [id]="'day-' + d">
+                <strong>{{ dayShort[d - 1] }}</strong>
+                <span class="muted">{{ dayDate(d) }}</span>
+              </span>
+              <mat-button-toggle-group
+                [attr.aria-labelledby]="'day-' + d"
+                [value]="draft()[d]"
+                (change)="setDay(d, $event.value)"
+                [disabled]="phase() !== 'open'"
+                hideSingleSelectionIndicator
+              >
+                @for (s of states; track s) {
+                  <mat-button-toggle
+                    [value]="s"
+                    [class]="'state-' + s"
+                    [attr.aria-label]="stateMeta[s].label"
+                  >
+                    <mat-icon>{{ stateMeta[s].icon }}</mat-icon>
+                    <span class="toggle-label">{{ stateMeta[s].label }}</span>
+                  </mat-button-toggle>
+                }
+              </mat-button-toggle-group>
+            </li>
+          }
+        </ul>
+
+        <section class="mood" aria-labelledby="mood-title">
+          <h3 id="mood-title">
+            Mood this week
+            <span class="muted">(optional)</span>
+          </h3>
+          <div class="mood-options" role="group" aria-labelledby="mood-title">
+            @for (m of moods; track m.score) {
+              <button
+                type="button"
+                class="mood-btn"
+                [class.selected]="mood().score === m.score"
+                [attr.aria-pressed]="mood().score === m.score"
+                [attr.aria-label]="m.label"
+                [disabled]="phase() !== 'open'"
+                (click)="toggleMood(m.score)"
+              >
+                <span class="emoji" aria-hidden="true">{{ m.emoji }}</span>
+                <span class="mood-label">{{ m.label }}</span>
+              </button>
+            }
+          </div>
+          @if (mood().score) {
+            <mat-form-field class="comment" subscriptSizing="dynamic">
+              <mat-label>Comment (optional)</mat-label>
+              <input
+                matInput
+                maxlength="280"
+                [ngModel]="mood().comment"
+                (ngModelChange)="patchMood({ comment: $event })"
+                [disabled]="phase() !== 'open'"
+              />
+            </mat-form-field>
+            <mat-slide-toggle
+              [checked]="mood().visible"
+              (change)="patchMood({ visible: $event.checked })"
+              [disabled]="phase() !== 'open'"
+            >
+              Show my mood to other members
+            </mat-slide-toggle>
+            <p class="muted hint">Hidden moods only count toward the group average.</p>
+          }
+        </section>
+      </mat-card-content>
+
+      @if (phase() === 'open') {
+        <mat-card-actions align="end">
+          @if (dirty()) {
+            <button mat-button type="button" (click)="discard()">Discard</button>
+          }
+          <button
+            mat-flat-button
+            type="button"
+            (click)="save()"
+            [disabled]="saving() || !complete() || (submitted() && !dirty())"
+          >
+            {{ saving() ? 'Saving…' : submitted() ? 'Update' : 'Submit' }}
+          </button>
+        </mat-card-actions>
+        @if (!complete()) {
+          <p class="muted hint pad">Choose an answer for every day to submit.</p>
+        }
+      }
+    </mat-card>
+
+    <!-- Group -->
+    <mat-card appearance="outlined" class="group">
+      <mat-card-header>
+        <mat-card-title>Group</mat-card-title>
+        @if (summary(); as s) {
+          <mat-card-subtitle>
+            {{ s.submitted_count }} of {{ s.member_count }} responded
+          </mat-card-subtitle>
+        }
+      </mat-card-header>
+      <mat-card-content>
+        @if (summary(); as s) {
+          @if (s.top_days.length) {
+            <p class="best">
+              <mat-icon inline>star</mat-icon>
+              Best:
+              @for (d of s.top_days; track d; let last = $last) {
+                <strong>{{ dayLong[d - 1] }}</strong>
+                ({{ s.days[d - 1].available }}){{ last ? '' : ', ' }}
+              }
+            </p>
+          }
+        }
+        <app-week-matrix
+          [weekStart]="ws()"
+          [members]="members()"
+          [rows]="rows()"
+          [summary]="summary()"
+          [myUserId]="myId()"
+        />
+        @if (summary()?.missing?.length) {
+          <p class="missing">
+            <span class="muted">Not answered yet:</span>
+            @for (m of summary()!.missing; track m.user_id; let last = $last) {
+              {{ m.first_name || 'Unnamed' }}{{ last ? '' : ', ' }}
+            }
+          </p>
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Mood -->
+    <mat-card appearance="outlined" class="group-mood">
+      <mat-card-header>
+        <mat-card-title>Group mood</mat-card-title>
+      </mat-card-header>
+      <mat-card-content>
+        @if (summary()?.mood; as gm) {
+          @if (gm.count) {
+            <div class="mood-avg">
+              <span class="emoji big" aria-hidden="true">{{ moodEmoji(gm.average) }}</span>
+              <span>
+                <strong>{{ gm.average }}</strong>
+                / 5
+                <span class="muted">
+                  · {{ gm.count }} {{ gm.count === 1 ? 'answer' : 'answers' }}
+                </span>
+              </span>
+            </div>
+            <ul class="mood-list">
+              @for (m of sharedMoods(); track m.user_id) {
+                <li>
+                  <span class="emoji" aria-hidden="true">{{ moodEmoji(m.score) }}</span>
+                  <span>
+                    <strong>{{ m.member?.profile?.first_name ?? 'Member' }}</strong>
+                    @if (!m.is_visible) {
+                      <span class="muted">(only you)</span>
+                    }
+                    @if (m.comment) {
+                      <span class="muted">· {{ m.comment }}</span>
+                    }
+                  </span>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="muted">No moods shared yet.</p>
+          }
+        }
+      </mat-card-content>
+    </mat-card>
+  </div>
+}

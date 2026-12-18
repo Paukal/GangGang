@@ -1,0 +1,105 @@
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { SUPABASE } from '../../core/supabase';
+import type { Json } from '../../data/database.types';
+import type {
+  AvailabilityRow,
+  DayDraft,
+  MoodDraft,
+  MoodRow,
+  Week,
+  WeekSummary,
+} from './availability.model';
+
+@Injectable({ providedIn: 'root' })
+export class AvailabilityData {
+  private readonly supabase = inject(SUPABASE);
+
+  /** Ensures this/next week exist and this week has an organizer; returns this week. */
+  async ensureCurrentWeek(clubId: string): Promise<Week> {
+    const { data, error } = await this.supabase.rpc('ensure_current_week', { p_club_id: clubId });
+    if (error) throw error;
+    return data as Week;
+  }
+
+  async getWeek(clubId: string, weekStart: string): Promise<Week | null> {
+    const { data, error } = await this.supabase
+      .from('weeks')
+      .select('*')
+      .eq('club_id', clubId)
+      .eq('week_start', weekStart)
+      .maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  async getAvailability(weekId: string): Promise<AvailabilityRow[]> {
+    const { data, error } = await this.supabase
+      .from('weekly_availability')
+      .select('*')
+      .eq('week_id', weekId);
+    if (error) throw error;
+    return data;
+  }
+
+  /** Own mood plus moods others chose to share (RLS hides the rest). */
+  async getMoods(weekId: string): Promise<MoodRow[]> {
+    const { data, error } = await this.supabase
+      .from('weekly_moods')
+      .select('*')
+      .eq('week_id', weekId);
+    if (error) throw error;
+    return data;
+  }
+
+  async getSummary(weekId: string): Promise<WeekSummary> {
+    const { data, error } = await this.supabase.rpc('week_summary', { p_week_id: weekId });
+    if (error) throw error;
+    return data as unknown as WeekSummary;
+  }
+
+  async submit(weekId: string, days: DayDraft, mood: MoodDraft): Promise<void> {
+    const payload = Object.entries(days).map(([day, state]) => ({ day: Number(day), state }));
+    const { error } = await this.supabase.rpc('submit_week', {
+      p_week_id: weekId,
+      p_days: payload as unknown as Json,
+      ...(mood.score
+        ? { p_mood: mood.score, p_mood_comment: mood.comment.trim(), p_mood_visible: mood.visible }
+        : {}),
+    });
+    if (error) throw error;
+  }
+
+  /** Emits whenever anyone's availability or mood for the week changes. */
+  changes(weekId: string): Observable<void> {
+    return new Observable<void>((subscriber) => {
+      const filter = `week_id=eq.${weekId}`;
+      let warmup: ReturnType<typeof setTimeout> | undefined;
+      const channel = this.supabase
+        .channel(`week:${weekId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'weekly_availability', filter },
+          () => subscriber.next(),
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'weekly_moods', filter },
+          () => subscriber.next(),
+        )
+        .subscribe((status) => {
+          // After (re)connecting, refetch to catch anything missed while offline,
+          // and once more shortly after: the change stream can take a few seconds to warm up.
+          if (status === 'SUBSCRIBED') {
+            subscriber.next();
+            clearTimeout(warmup);
+            warmup = setTimeout(() => subscriber.next(), 3000);
+          }
+        });
+      return () => {
+        clearTimeout(warmup);
+        void this.supabase.removeChannel(channel);
+      };
+    });
+  }
+}

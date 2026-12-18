@@ -64,4 +64,4 @@ table up to date). Setup and deploy: `README.md`.
 ## Verification before declaring done
 - `npm --prefix web run lint && npm --prefix web test -- --watch=false && npm --prefix web run build`
 - `npm run db:reset && npm run db:test` (local stack), then `npm run db:types` if the schema changed
-- `npx -y deno@2 check supabase/functions/*/index.ts`
+- `cd supabase/functions && npx -y deno@2 check */index.ts` (run from that folder; from the repo root Deno resolves npm: imports against the root node_modules and fails)

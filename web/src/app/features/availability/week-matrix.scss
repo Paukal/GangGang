@@ -1,0 +1,129 @@
+.scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font: var(--mat-sys-body-medium);
+}
+
+th,
+td {
+  padding: 6px 4px;
+  text-align: center;
+  min-inline-size: 36px;
+}
+
+thead th {
+  font: var(--mat-sys-label-medium);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.day,
+.date {
+  display: block;
+}
+
+.date {
+  font: var(--mat-sys-label-small);
+}
+
+.member {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--mat-sys-surface);
+  text-align: start;
+  font-weight: normal;
+  white-space: nowrap;
+  padding-inline-end: 8px;
+}
+
+th.member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+thead th.member {
+  display: table-cell;
+}
+
+tbody tr {
+  border-block-start: 1px solid var(--mat-sys-outline-variant);
+}
+
+tr.me .name {
+  font-weight: 500;
+}
+
+.top {
+  background: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent);
+}
+
+mat-icon {
+  font-size: 22px;
+  inline-size: 22px;
+  block-size: 22px;
+  vertical-align: middle;
+}
+
+.available {
+  color: var(--mat-sys-primary);
+}
+
+.maybe {
+  color: var(--mat-sys-tertiary);
+}
+
+.unavailable {
+  color: var(--mat-sys-outline);
+}
+
+.none {
+  color: var(--mat-sys-outline-variant);
+}
+
+tfoot {
+  border-block-start: 2px solid var(--mat-sys-outline-variant);
+
+  th {
+    font: var(--mat-sys-label-large);
+  }
+}
+
+.maybe-count {
+  display: block;
+  font: var(--mat-sys-label-small);
+  color: var(--mat-sys-tertiary);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  font: var(--mat-sys-body-small);
+
+  span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  mat-icon {
+    font-size: 16px;
+    inline-size: 16px;
+    block-size: 16px;
+  }
+}
+
+.top-swatch {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--mat-sys-primary) 20%, transparent);
+}

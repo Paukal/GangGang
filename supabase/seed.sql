@@ -50,3 +50,47 @@ begin
   end loop;
 end
 $$;
+
+-- -----------------------------------------------------------------------------
+-- Phase 2 demo data: last week (organized by Admin) and part of this week.
+-- Rotation order comes from the club_members trigger: Admin, Aistė, Tomas, Rasa.
+-- This week's organizer (Aistė) is assigned on first app load / scheduler tick.
+-- Admin has NOT submitted this week, so the form is ready to try.
+-- -----------------------------------------------------------------------------
+do $$
+declare
+  v_club  uuid := '11111111-1111-4111-8111-111111111111';
+  v_admin uuid := 'aaaaaaaa-0000-4000-8000-000000000001';
+  v_aiste uuid := 'aaaaaaaa-0000-4000-8000-000000000002';
+  v_tomas uuid := 'aaaaaaaa-0000-4000-8000-000000000003';
+  v_ws    date := public.club_week_start(v_club);
+  v_prev  public.weeks;
+  v_cur   public.weeks;
+begin
+  v_prev := public.ensure_week(v_club, v_ws - 7);
+  perform public.assign_organizer(v_prev.id);
+  v_cur := public.ensure_week(v_club, v_ws);
+  perform public.ensure_week(v_club, v_ws + 7);
+
+  insert into public.weekly_availability (week_id, user_id, day, state)
+  select w, u, d, s::public.availability_state
+  from (values
+    -- last week: everyone
+    (v_prev.id, v_admin, array['available','available','maybe','unavailable','available','available','unavailable']),
+    (v_prev.id, v_aiste, array['unavailable','available','available','maybe','available','maybe','unavailable']),
+    (v_prev.id, v_tomas, array['maybe','available','unavailable','available','available','available','maybe']),
+    -- this week: Aistė and Tomas
+    (v_cur.id,  v_aiste, array['unavailable','maybe','available','available','available','maybe','unavailable']),
+    (v_cur.id,  v_tomas, array['available','unavailable','available','maybe','available','available','unavailable'])
+  ) as x(w, u, states)
+  cross join lateral unnest(states) with ordinality as t(s, d)
+  on conflict do nothing;
+
+  insert into public.weekly_moods (week_id, user_id, score, comment, is_visible) values
+    (v_prev.id, v_admin, 4, null, true),
+    (v_prev.id, v_aiste, 5, 'Great gathering!', true),
+    (v_cur.id,  v_aiste, 4, 'Looking forward to the weekend', true),
+    (v_cur.id,  v_tomas, 2, 'Busy week at work', false)
+  on conflict do nothing;
+end
+$$;

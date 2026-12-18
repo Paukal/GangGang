@@ -45,12 +45,14 @@ export const routes: Routes = [
       {
         path: 'availability',
         title: 'Availability · GangGang',
-        loadComponent: () => import('./features/placeholder/coming-soon').then((m) => m.ComingSoon),
-        data: {
-          title: 'Availability',
-          icon: 'event_available',
-          description: 'Weekly availability and mood are coming in the next update.',
-        },
+        loadComponent: () =>
+          import('./features/availability/availability.page').then((m) => m.AvailabilityPage),
+      },
+      {
+        path: 'rotation',
+        title: 'Organizer rotation · GangGang',
+        loadComponent: () =>
+          import('./features/rotation/rotation.page').then((m) => m.RotationPage),
       },
       {
         path: 'events',
