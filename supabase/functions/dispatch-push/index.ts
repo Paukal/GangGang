@@ -1,4 +1,6 @@
-// dispatch-push: sends queued Web Push messages (the notification_deliveries outbox).
+// dispatch-push: sends queued Web Push messages (the notification_deliveries outbox),
+// and removes stored files queued in storage_cleanup (e.g. photos of expired channels;
+// the database may not delete stored files itself).
 //
 // Called by Postgres (pg_net trigger + a once-a-minute cron sweep) with the
 // x-dispatch-secret header. The secret lives in Vault; the database checks it in
@@ -126,6 +128,32 @@ Deno.serve(
       if (done.error) throw done.error;
       total += batch.length;
     }
-    return json({ processed: total });
+
+    let removed = 0;
+    for (let round = 0; round < 5; round++) {
+      const { data, error } = await db.rpc('claim_storage_cleanup', { p_secret: secret, p_limit: 200 });
+      if (error) throw error;
+      const rows = (data ?? []) as { id: number; bucket: string; name: string }[];
+      if (!rows.length) break;
+      const done: number[] = [];
+      const errors: string[] = [];
+      const buckets = new Map<string, { id: number; name: string }[]>();
+      for (const r of rows) buckets.set(r.bucket, [...(buckets.get(r.bucket) ?? []), r]);
+      for (const [bucket, items] of buckets) {
+        // Removing a file that's already gone is not an error.
+        const res = await db.storage.from(bucket).remove(items.map((i) => i.name));
+        if (res.error) errors.push(`${bucket}: ${res.error.message}`);
+        else done.push(...items.map((i) => i.id));
+      }
+      const fin = await db.rpc('complete_storage_cleanup', {
+        p_secret: secret,
+        p_done: done,
+        p_error: errors.length ? errors.join('; ') : null,
+      });
+      if (fin.error) throw fin.error;
+      removed += done.length;
+      if (errors.length) break;
+    }
+    return json({ processed: total, removed });
   }),
 );

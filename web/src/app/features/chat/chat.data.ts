@@ -20,6 +20,13 @@ export interface ChannelOverview {
   kind: 'public' | 'announcements';
   position: number;
   is_archived: boolean;
+  /** 'members' = only picked members (and admins) see it. */
+  visibility: 'everyone' | 'members';
+  /** Temporary channels are deleted at this time. */
+  expires_at: string | null;
+  created_by: string | null;
+  /** Picked for a private channel (admins see private channels without being picked). */
+  is_member: boolean;
   muted: boolean;
   unread: number;
   last_message: {
@@ -32,6 +39,27 @@ export interface ChannelOverview {
 }
 
 export const PAGE_SIZE = 40;
+
+/** The club's own channels: always for everyone and permanent. */
+export const PROTECTED_CHANNELS = ['general', 'weekly', 'trips', 'announcements'];
+
+export function isProtectedChannel(c: Pick<Channel, 'slug' | 'kind'>): boolean {
+  return c.kind === 'announcements' || PROTECTED_CHANNELS.includes(c.slug);
+}
+
+/** "Deletes in 3 days" / "Deletes in 5 h" for a temporary channel, or null. */
+export function expiryLabel(expiresAt: string | null, now = Date.now()): string | null {
+  if (!expiresAt) return null;
+  const ms = Date.parse(expiresAt) - now;
+  const days = Math.ceil(ms / 86_400_000);
+  if (days > 1) return `Deletes in ${days} days`;
+  return `Deletes in ${Math.max(1, Math.ceil(ms / 3_600_000))} h`;
+}
+
+/** Days until expiry, rounded up (at least 1). */
+export function daysLeft(expiresAt: string, now = Date.now()): number {
+  return Math.max(1, Math.ceil((Date.parse(expiresAt) - now) / 86_400_000));
+}
 
 /** A photo attached to a message (stored in the private chat-photos bucket). */
 export interface ChatPhoto {
@@ -271,14 +299,55 @@ export class ChatData {
     if (error) throw error;
   }
 
-  async createChannel(clubId: string, name: string, description: string): Promise<Channel> {
+  /** memberIds null = everyone; expiresDays null = permanent. */
+  async createChannel(
+    clubId: string,
+    name: string,
+    description: string,
+    memberIds: string[] | null,
+    expiresDays: number | null,
+  ): Promise<Channel> {
     const { data, error } = await this.supabase.rpc('create_channel', {
       p_club_id: clubId,
       p_name: name,
       p_description: description,
+      p_member_ids: memberIds ?? undefined,
+      p_expires_days: expiresDays ?? undefined,
     });
     if (error) throw error;
     return data as Channel;
+  }
+
+  /** memberIds null = everyone. */
+  async setChannelAccess(id: string, memberIds: string[] | null): Promise<Channel> {
+    const { data, error } = await this.supabase.rpc('set_channel_access', {
+      p_channel_id: id,
+      // SQL null = everyone (the generated type doesn't know the argument may be null).
+      p_member_ids: memberIds as string[],
+    });
+    if (error) throw error;
+    return data as Channel;
+  }
+
+  /** days null = permanent. */
+  async setChannelExpiry(id: string, days: number | null): Promise<Channel> {
+    const { data, error } = await this.supabase.rpc('set_channel_expiry', {
+      p_channel_id: id,
+      p_days: days as number, // null = permanent
+    });
+    if (error) throw error;
+    return data as Channel;
+  }
+
+  /** Picked members of a private channel. */
+  async channelMemberIds(id: string): Promise<string[]> {
+    const { data, error } = await this.supabase
+      .from('chat_channel_members')
+      .select('user_id')
+      .eq('channel_id', id)
+      .eq('is_member', true);
+    if (error) throw error;
+    return data.map((r) => r.user_id);
   }
 
   async updateChannel(

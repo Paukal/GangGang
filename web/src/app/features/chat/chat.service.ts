@@ -18,7 +18,14 @@ export class ChatService {
   readonly openChannelId = signal<string | null>(null);
   readonly unreadTotal = computed(() =>
     (this.channels() ?? [])
-      .filter((c) => !c.muted && !c.is_archived && c.id !== this.openChannelId())
+      .filter(
+        (c) =>
+          !c.muted &&
+          !c.is_archived &&
+          c.id !== this.openChannelId() &&
+          // Admins see private channels they're not in, but they don't count as unread.
+          (c.visibility === 'everyone' || c.is_member),
+      )
       .reduce((sum, c) => sum + c.unread, 0),
   );
 

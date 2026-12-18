@@ -105,7 +105,11 @@ ok(!del.error && (await tomas.from('push_subscriptions').select('id')).data.leng
 const nc = await admin.rpc('create_channel', { p_club_id: CLUB, p_name: 'Book club', p_description: 'Monthly reads' });
 ok(nc.data?.slug === 'book-club', `admin creates channel: ${nc.data?.slug} ${nc.error?.message ?? ''}`);
 const mc = await tomas.rpc('create_channel', { p_club_id: CLUB, p_name: 'Mine', p_description: '' });
-ok(mc.error?.code === '42501', 'members cannot create channels');
+ok(!mc.error && mc.data?.created_by, `members can create channels too (${mc.error?.message ?? 'ok'})`);
+const rasa = mk();
+await rasa.auth.signInWithPassword({ email: 'rasa@ganggang.local', password: 'password123' });
+const pc = await rasa.rpc('create_channel', { p_club_id: CLUB, p_name: 'Paused', p_description: '' });
+ok(pc.error?.code === '42501', 'paused members cannot create channels');
 const arch = await admin.rpc('update_channel', { p_channel_id: nc.data.id, p_name: 'Book club', p_description: 'Monthly reads', p_archived: true });
 ok(arch.data?.is_archived === true, 'admin archives a channel');
 const post = await tomas.rpc('send_message', { p_channel_id: nc.data.id, p_body: 'late', p_client_id: crypto.randomUUID() });

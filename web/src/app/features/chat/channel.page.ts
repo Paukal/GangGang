@@ -17,7 +17,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, debounceTime } from 'rxjs';
+import { Subject, debounceTime, firstValueFrom } from 'rxjs';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
@@ -41,6 +41,8 @@ import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
 import {
   ChatData,
   PAGE_SIZE,
+  expiryLabel,
+  isProtectedChannel,
   photosOf,
   type ChatPhoto,
   type Channel,
@@ -49,6 +51,7 @@ import {
   type TypingLink,
 } from './chat.data';
 import { ChatPhotos } from './chat-photos';
+import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { TypingIndicator, type Typer } from './typing-indicator';
 import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
 import {
@@ -118,8 +121,14 @@ interface Item {
         </a>
         <div class="title">
           <h1>
-            <mat-icon aria-hidden="true">
-              {{ c.kind === 'announcements' ? 'campaign' : 'tag' }}
+            <mat-icon [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : null">
+              {{
+                c.kind === 'announcements'
+                  ? 'campaign'
+                  : c.visibility === 'members'
+                    ? 'lock'
+                    : 'tag'
+              }}
             </mat-icon>
             <span class="name">{{ c.name }}</span>
             @if (muted()) {
@@ -135,8 +144,19 @@ interface Item {
               </button>
             }
           </h1>
-          @if (c.description) {
-            <p class="muted">{{ c.description }}</p>
+          @if (c.description || expiry()) {
+            <p class="muted">
+              @if (expiry(); as e) {
+                <span class="expiry">
+                  <mat-icon aria-hidden="true">timer</mat-icon>
+                  {{ e }}
+                </span>
+                @if (c.description) {
+                  ·
+                }
+              }
+              {{ c.description }}
+            </p>
           }
         </div>
         @if (!connected()) {
@@ -157,7 +177,18 @@ interface Item {
             <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
             {{ muted() ? 'Unmute notifications' : 'Mute notifications' }}
           </button>
-          @if (club.isAdmin() && c.slug !== 'general' && c.slug !== 'announcements') {
+          @if (canManage()) {
+            <button mat-menu-item type="button" (click)="openSettings(false)">
+              <mat-icon>tune</mat-icon>
+              Channel settings
+            </button>
+          } @else if (c.visibility === 'members') {
+            <button mat-menu-item type="button" (click)="openSettings(true)">
+              <mat-icon>group</mat-icon>
+              Channel members
+            </button>
+          }
+          @if (canManage()) {
             <button mat-menu-item type="button" (click)="toggleArchive()">
               <mat-icon>{{ c.is_archived ? 'unarchive' : 'archive' }}</mat-icon>
               {{ c.is_archived ? 'Unarchive channel' : 'Archive channel' }}
@@ -497,6 +528,12 @@ interface Item {
       font-size: 16px;
       inline-size: 16px;
       block-size: 16px;
+    }
+    .expiry mat-icon {
+      font-size: 14px;
+      inline-size: 14px;
+      block-size: 14px;
+      vertical-align: -2px;
     }
     .title p {
       margin: 0;
@@ -903,6 +940,15 @@ export class ChannelPage {
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly muted = computed(
     () => this.chat.channels()?.find((c) => c.id === this.channel()?.id)?.muted ?? false,
+  );
+  /** Admins and the creator can change a channel, except the club's own four. */
+  protected readonly canManage = computed(() => {
+    const c = this.channel();
+    if (!c || isProtectedChannel(c) || this.club.membership()?.status !== 'active') return false;
+    return this.club.isAdmin() || c.created_by === this.myId();
+  });
+  protected readonly expiry = computed(() =>
+    expiryLabel(this.channel()?.expires_at ?? null, this.now()),
   );
   private readonly pollsData = inject(PollsData);
   protected readonly polls = signal<Poll[]>([]);
@@ -1544,6 +1590,20 @@ export class ChannelPage {
       this.chat.setMutedLocally(channel.id, !muted);
       this.notify.error(e);
     }
+  }
+
+  async openSettings(readOnly: boolean): Promise<void> {
+    const c = this.channel();
+    const clubId = this.club.clubId();
+    if (!c || !clubId) return;
+    const ref = this.dialog.open<ChannelSettingsDialog, ChannelSettingsData, Channel>(
+      ChannelSettingsDialog,
+      { data: { clubId, channel: c, readOnly }, autoFocus: readOnly ? 'dialog' : 'first-tabbable' },
+    );
+    const saved = await firstValueFrom(ref.afterClosed());
+    if (!saved) return;
+    this.channel.set(saved);
+    await this.chat.refresh();
   }
 
   async toggleArchive(): Promise<void> {
