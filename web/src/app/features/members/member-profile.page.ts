@@ -9,7 +9,7 @@ import {
   untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -22,6 +22,7 @@ import { PresenceService, activeLabel } from '../../core/presence.service';
 import { formatDate } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
+import { ChatData } from '../chat/chat.data';
 import { MembersData, type MemberDetail } from './members.data';
 
 /** A fellow member's profile: names, nickname (editable by anyone), contact, dates. */
@@ -78,6 +79,15 @@ import { MembersData, type MemberDetail } from './members.data';
             </p>
           </div>
         </mat-card-content>
+        @if (canMessage()) {
+          <mat-card-actions>
+            <button mat-flat-button type="button" (click)="message()" [disabled]="opening()">
+              <mat-icon>chat</mat-icon>
+              Message
+            </button>
+            <span class="muted dm-hint">Disappears after 24 h</span>
+          </mat-card-actions>
+        }
       </mat-card>
 
       <mat-card appearance="outlined">
@@ -185,6 +195,10 @@ import { MembersData, type MemberDetail } from './members.data';
     .names p {
       margin: 4px 0 0;
     }
+    .dm-hint {
+      margin-inline-start: 12px;
+      font: var(--mat-sys-body-small);
+    }
     .badges {
       display: flex;
       flex-wrap: wrap;
@@ -261,6 +275,34 @@ export class MemberProfilePage {
   );
   protected readonly real = computed(() => realName(this.member()?.profile));
   protected readonly isMe = computed(() => this.member()?.user_id === this.auth.user()?.id);
+  /** Private chat: you're active, they're still in the club, and it isn't you. */
+  protected readonly canMessage = computed(() => {
+    const m = this.member();
+    return (
+      !!m &&
+      !this.isMe() &&
+      (m.status === 'active' || m.status === 'paused') &&
+      this.club.membership()?.status === 'active'
+    );
+  });
+  protected readonly opening = signal(false);
+  private readonly chat = inject(ChatData);
+  private readonly router = inject(Router);
+
+  async message(): Promise<void> {
+    const clubId = this.club.clubId();
+    const m = this.member();
+    if (!clubId || !m) return;
+    this.opening.set(true);
+    try {
+      const channel = await this.chat.openDirect(clubId, m.user_id);
+      await this.router.navigate(['/chat', channel.slug]);
+    } catch (e) {
+      this.notify.error(e, 'Could not open the chat.');
+    } finally {
+      this.opening.set(false);
+    }
+  }
   protected readonly birthday = computed(() => {
     const b = this.member()?.profile.birthday;
     return b ? formatDate(b, { day: 'numeric', month: 'long', year: 'numeric' }) : '';

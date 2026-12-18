@@ -52,6 +52,27 @@ export class AvailabilityData {
     return data;
   }
 
+  /** Who liked which mood comment this week. */
+  async getMoodLikes(weekId: string): Promise<{ author_id: string; user_id: string }[]> {
+    const { data, error } = await this.supabase
+      .from('mood_comment_likes')
+      .select('author_id, user_id')
+      .eq('week_id', weekId);
+    if (error) throw error;
+    return data;
+  }
+
+  /** Like or unlike someone's mood comment; returns its like count. */
+  async setMoodLike(weekId: string, authorId: string, liked: boolean): Promise<number> {
+    const { data, error } = await this.supabase.rpc('set_mood_like', {
+      p_week_id: weekId,
+      p_author_id: authorId,
+      p_liked: liked,
+    });
+    if (error) throw error;
+    return data as number;
+  }
+
   async getSummary(weekId: string): Promise<WeekSummary> {
     const { data, error } = await this.supabase.rpc('week_summary', { p_week_id: weekId });
     if (error) throw error;

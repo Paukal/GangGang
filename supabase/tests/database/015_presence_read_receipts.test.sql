@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(10);
+select plan(12);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000015a1', 'a@seen.test', '{"given_name":"Ann"}'),
@@ -69,6 +69,22 @@ select is((select count(*)::int from public.chat_read_states where channel_id = 
 select pg_temp.login('00000000-0000-4000-8000-0000000015c1');
 select is((select count(*)::int from public.chat_read_states where channel_id = pg_temp.ch('duo')), 0,
   'people outside the private channel don''t');
+
+-- Chat list: who has seen the last message (A read General; C wrote the message).
+reset role;
+insert into public.chat_messages (channel_id, club_id, sender_id, kind, body, created_at)
+values (pg_temp.ch('general'), '00000000-0000-4000-8000-0000000015f1', '00000000-0000-4000-8000-0000000015c1',
+        'user', 'Hello all', now() - interval '1 minute');
+select pg_temp.login('00000000-0000-4000-8000-0000000015b1');
+select is((select x -> 'last_message' -> 'seen_by'
+             from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000015f1')) x
+            where x ->> 'slug' = 'general'),
+  '["00000000-0000-4000-8000-0000000015a1"]'::jsonb, 'the chat list shows who has seen the last message');
+select pg_temp.login('00000000-0000-4000-8000-0000000015c1');
+select ok((select x -> 'last_message' -> 'seen_by'
+             from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000015f1')) x
+            where x ->> 'slug' = 'general') = '["00000000-0000-4000-8000-0000000015a1"]'::jsonb,
+  'the author sees the same readers (never themselves)');
 
 select * from finish();
 rollback;

@@ -1,20 +1,32 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
-import { ClubService } from '../../core/club.service';
+import { ClubService, displayName } from '../../core/club.service';
+import { Avatar } from '../../shared/ui/avatar';
+import { MembersData, type MemberRow } from '../members/members.data';
 import { NotifyService } from '../../core/notify.service';
 import { formatClubInstant, localDate } from '../../shared/time/club-time';
 import { PageState } from '../../shared/ui/page-state';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
+import { OnlineNow } from './online-now';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatButtonModule, MatIconModule, PageState],
+  imports: [
+    NgTemplateOutlet,
+    RouterLink,
+    MatButtonModule,
+    MatIconModule,
+    PageState,
+    OnlineNow,
+    Avatar,
+  ],
   template: `
     <header class="page-header row">
       <div>
@@ -28,6 +40,8 @@ import { ChatService } from './chat.service';
         </button>
       }
     </header>
+
+    <app-online-now />
 
     @if (chat.error()) {
       <app-page-state kind="error" title="Couldn't load chat" (retry)="chat.refresh()" />
@@ -56,7 +70,10 @@ import { ChatService } from './chat.service';
                     <span class="time muted">{{ time(m.created_at) }}</span>
                   }
                 </span>
-                <span class="preview muted">{{ preview(c) }}</span>
+                <span class="bottom">
+                  <span class="preview muted">{{ preview(c) }}</span>
+                  <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
+                </span>
               </span>
               @if (c.unread && !quiet(c)) {
                 <span class="badge" [attr.aria-label]="c.unread + ' unread'">
@@ -67,6 +84,51 @@ import { ChatService } from './chat.service';
           </li>
         }
       </ul>
+      @if (direct().length) {
+        <h2 class="section muted">Private chats</h2>
+        <ul class="channels" role="list">
+          @for (c of direct(); track c.id) {
+            <li>
+              <a
+                [routerLink]="['/chat', c.slug]"
+                class="channel"
+                [class.unread]="c.unread && !c.muted"
+              >
+                @if (peerOf(c); as p) {
+                  <app-avatar
+                    [path]="p.profile.avatar_path"
+                    [url]="p.profile.avatar_url"
+                    [name]="peerName(c)"
+                    [size]="32"
+                    [presenceOf]="p.user_id"
+                  />
+                }
+                <span class="body">
+                  <span class="top">
+                    <strong>{{ peerName(c) }}</strong>
+                    @if (c.muted) {
+                      <mat-icon class="muted-icon" aria-label="Muted">notifications_off</mat-icon>
+                    }
+                    @if (c.last_message; as m) {
+                      <span class="time muted">{{ time(m.created_at) }}</span>
+                    }
+                  </span>
+                  <span class="bottom">
+                    <span class="preview muted">{{ preview(c) }}</span>
+                    <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
+                  </span>
+                </span>
+                @if (c.unread && !c.muted) {
+                  <span class="badge" [attr.aria-label]="c.unread + ' unread'">
+                    {{ c.unread > 99 ? '99+' : c.unread }}
+                  </span>
+                }
+              </a>
+            </li>
+          }
+        </ul>
+        <p class="muted hint">Private chat messages disappear after 24 hours.</p>
+      }
       @if (archived().length) {
         <h2 class="section muted">Archived</h2>
         <ul class="channels" role="list">
@@ -85,6 +147,25 @@ import { ChatService } from './chat.service';
     } @else {
       <app-page-state kind="loading" />
     }
+
+    <!-- Small pictures of who has seen the last message. -->
+    <ng-template #seen let-c>
+      @if (seenBy(c); as people) {
+        <span class="seen" [attr.aria-label]="'Seen by ' + seenNames(people)">
+          @for (p of people.slice(0, 3); track p.user_id) {
+            <app-avatar
+              [path]="p.profile.avatar_path"
+              [url]="p.profile.avatar_url"
+              [name]="name(p)"
+              [size]="16"
+            />
+          }
+          @if (people.length > 3) {
+            <span class="more">+{{ people.length - 3 }}</span>
+          }
+        </span>
+      }
+    </ng-template>
   `,
   styles: `
     .row {
@@ -165,6 +246,34 @@ import { ChatService } from './chat.service';
       background: var(--mat-sys-primary);
       color: var(--mat-sys-on-primary);
     }
+    .bottom {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-inline-size: 0;
+    }
+    .bottom .preview {
+      flex: 1;
+      min-inline-size: 0;
+    }
+    .seen {
+      display: inline-flex;
+      align-items: center;
+      flex: none;
+    }
+    .seen app-avatar + app-avatar {
+      margin-inline-start: -4px;
+      box-shadow: 0 0 0 1.5px var(--mat-sys-surface);
+    }
+    .more {
+      margin-inline-start: 2px;
+      font: var(--mat-sys-label-small);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .hint {
+      margin: 8px 4px 0;
+      font: var(--mat-sys-body-small);
+    }
     .section {
       font: var(--mat-sys-title-small);
       margin: 24px 0 8px;
@@ -181,14 +290,50 @@ export class ChatListPage {
   /** Any active member can create channels. */
   protected readonly canCreate = computed(() => this.club.membership()?.status === 'active');
   protected readonly active = computed(
-    () => this.chat.channels()?.filter((c) => !c.is_archived) ?? null,
+    () => this.chat.channels()?.filter((c) => !c.is_archived && c.kind !== 'direct') ?? null,
   );
+  /** Private chats with messages (they empty out as messages disappear). */
+  protected readonly direct = computed(
+    () =>
+      this.chat
+        .channels()
+        ?.filter((c) => c.kind === 'direct' && c.last_message)
+        .sort((a, b) => b.last_message!.created_at.localeCompare(a.last_message!.created_at)) ?? [],
+  );
+  private readonly members = signal<MemberRow[]>([]);
+  protected peerOf(c: ChannelOverview): MemberRow | undefined {
+    return this.members().find((m) => m.user_id === c.peer_id);
+  }
+  protected name(m: MemberRow): string {
+    return displayName(m.profile);
+  }
+  /** Members who have seen the channel's last message, or null. */
+  protected seenBy(c: ChannelOverview): MemberRow[] | null {
+    const ids = c.last_message?.seen_by ?? [];
+    const people = ids
+      .map((id) => this.members().find((m) => m.user_id === id))
+      .filter((m): m is MemberRow => !!m);
+    return people.length ? people : null;
+  }
+  protected seenNames(people: MemberRow[]): string {
+    return people.map((p) => displayName(p.profile)).join(', ');
+  }
+  protected peerName(c: ChannelOverview): string {
+    const p = this.peerOf(c);
+    return p ? displayName(p.profile) : 'Former member';
+  }
   protected readonly archived = computed(
     () => this.chat.channels()?.filter((c) => c.is_archived) ?? [],
   );
 
   constructor() {
     void this.chat.refresh();
+    const clubId = this.club.clubId();
+    if (clubId)
+      inject(MembersData)
+        .list(clubId, ['active', 'paused', 'former'])
+        .then((list) => this.members.set(list))
+        .catch((e) => console.warn('Could not load members', e));
   }
 
   protected icon(c: ChannelOverview): string {

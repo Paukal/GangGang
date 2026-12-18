@@ -123,18 +123,33 @@ interface Item {
         <a mat-icon-button routerLink="/chat" aria-label="All channels">
           <mat-icon>arrow_back</mat-icon>
         </a>
+        @if (peer(); as p) {
+          <a [routerLink]="['/members', p.id]" [attr.aria-label]="'Profile of ' + p.name">
+            <app-avatar
+              [path]="p.avatarPath"
+              [url]="p.avatarUrl"
+              [name]="p.name"
+              [size]="36"
+              [presenceOf]="p.id"
+            />
+          </a>
+        }
         <div class="title">
           <h1>
-            <mat-icon [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : null">
-              {{
-                c.kind === 'announcements'
-                  ? 'campaign'
-                  : c.visibility === 'members'
-                    ? 'lock'
-                    : 'tag'
-              }}
-            </mat-icon>
-            <span class="name">{{ c.name }}</span>
+            @if (peer(); as p) {
+              <span class="name">{{ p.name }}</span>
+            } @else {
+              <mat-icon [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : null">
+                {{
+                  c.kind === 'announcements'
+                    ? 'campaign'
+                    : c.visibility === 'members'
+                      ? 'lock'
+                      : 'tag'
+                }}
+              </mat-icon>
+              <span class="name">{{ c.name }}</span>
+            }
             @if (muted()) {
               <button
                 type="button"
@@ -163,7 +178,7 @@ interface Item {
             </p>
           }
         </div>
-        @if (onlinePeople().length) {
+        @if (onlinePeople().length && c.kind !== 'direct') {
           <app-people-row
             [people]="onlinePeople()"
             title="Online now"
@@ -195,7 +210,7 @@ interface Item {
               <mat-icon>tune</mat-icon>
               Channel settings
             </button>
-          } @else if (c.visibility === 'members') {
+          } @else if (c.visibility === 'members' && c.kind !== 'direct') {
             <button mat-menu-item type="button" (click)="openSettings(true)">
               <mat-icon>group</mat-icon>
               Channel members
@@ -419,7 +434,12 @@ interface Item {
       @if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost()) {
-        <form class="composer" [formGroup]="form" (ngSubmit)="submit()">
+        <form
+          class="composer"
+          [formGroup]="form"
+          (ngSubmit)="submit()"
+          [style.grid-template-columns]="c.kind === 'direct' ? 'auto minmax(0, 1fr) auto' : null"
+        >
           @if (editing(); as e) {
             <div class="editing">
               <mat-icon inline>edit</mat-icon>
@@ -462,16 +482,18 @@ interface Item {
           >
             <mat-icon>add_photo_alternate</mat-icon>
           </button>
-          <button
-            mat-icon-button
-            type="button"
-            class="poll-btn"
-            (click)="newPoll()"
-            [disabled]="!!editing()"
-            aria-label="New poll"
-          >
-            <mat-icon>ballot</mat-icon>
-          </button>
+          @if (c.kind !== 'direct') {
+            <button
+              mat-icon-button
+              type="button"
+              class="poll-btn"
+              (click)="newPoll()"
+              [disabled]="!!editing()"
+              aria-label="New poll"
+            >
+              <mat-icon>ballot</mat-icon>
+            </button>
+          }
           <textarea
             #box
             formControlName="body"
@@ -990,6 +1012,14 @@ export class ChannelPage {
       : null;
   }
 
+  /** The other person in a private chat. */
+  protected readonly peer = computed(() => {
+    if (this.channel()?.kind !== 'direct') return null;
+    const me = this.myId();
+    const id = [...(this.pickedIds() ?? [])].find((u) => u !== me);
+    return id ? this.person(id) : null;
+  });
+
   /** Others online who can see this channel. */
   protected readonly onlinePeople = computed(() => {
     const me = this.myId();
@@ -1078,7 +1108,9 @@ export class ChannelPage {
     const out: Item[] = [];
     let day = '';
     let prev: Row | null = null;
+    const cutoff = this.channel()?.kind === 'direct' ? this.now() - 24 * 3_600_000 : null;
     for (const m of this.messages()) {
+      if (cutoff !== null && !m.pending && Date.parse(m.created_at) < cutoff) continue;
       const d = localDate(new Date(m.created_at));
       if (d !== day) {
         day = d;

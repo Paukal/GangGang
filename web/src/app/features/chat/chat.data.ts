@@ -17,7 +17,7 @@ export interface ChannelOverview {
   slug: string;
   name: string;
   description: string;
-  kind: 'public' | 'announcements';
+  kind: 'public' | 'announcements' | 'direct';
   position: number;
   is_archived: boolean;
   /** 'members' = only picked members (and admins) see it. */
@@ -27,6 +27,8 @@ export interface ChannelOverview {
   created_by: string | null;
   /** Picked for a private channel (admins see private channels without being picked). */
   is_member: boolean;
+  /** Private chats: the other person. */
+  peer_id: string | null;
   muted: boolean;
   unread: number;
   last_message: {
@@ -35,6 +37,8 @@ export interface ChannelOverview {
     created_at: string;
     deleted: boolean;
     sender_first_name: string | null;
+    /** Who has read up to this message (not you, not its author). */
+    seen_by?: string[];
   } | null;
 }
 
@@ -352,6 +356,16 @@ export class ChatData {
       p_description: description,
       p_member_ids: memberIds ?? undefined,
       p_expires_days: expiresDays ?? undefined,
+    });
+    if (error) throw error;
+    return data as Channel;
+  }
+
+  /** Opens (creating if needed) your private chat with another member. */
+  async openDirect(clubId: string, userId: string): Promise<Channel> {
+    const { data, error } = await this.supabase.rpc('open_direct_chat', {
+      p_club_id: clubId,
+      p_user_id: userId,
     });
     if (error) throw error;
     return data as Channel;

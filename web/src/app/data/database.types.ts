@@ -52,6 +52,7 @@ export type Database = {
           created_at: string;
           created_by: string | null;
           description: string;
+          direct_key: string | null;
           expires_at: string | null;
           expiry_warned: boolean;
           id: string;
@@ -69,6 +70,7 @@ export type Database = {
           created_at?: string;
           created_by?: string | null;
           description?: string;
+          direct_key?: string | null;
           expires_at?: string | null;
           expiry_warned?: boolean;
           id?: string;
@@ -85,6 +87,7 @@ export type Database = {
           created_at?: string;
           created_by?: string | null;
           description?: string;
+          direct_key?: string | null;
           expires_at?: string | null;
           expiry_warned?: boolean;
           id?: string;
@@ -610,6 +613,46 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: 'profiles';
             referencedColumns: ['id'];
+          },
+        ];
+      };
+      mood_comment_likes: {
+        Row: {
+          author_id: string;
+          created_at: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          author_id: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          author_id?: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'mood_comment_likes_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'mood_comment_likes_week_id_author_id_fkey';
+            columns: ['week_id', 'author_id'];
+            isOneToOne: false;
+            referencedRelation: 'weekly_moods';
+            referencedColumns: ['week_id', 'user_id'];
           },
         ];
       };
@@ -1545,6 +1588,7 @@ export type Database = {
           created_at: string;
           created_by: string | null;
           description: string;
+          direct_key: string | null;
           expires_at: string | null;
           expiry_warned: boolean;
           id: string;
@@ -1760,6 +1804,7 @@ export type Database = {
         };
         Returns: string;
       };
+      expire_direct_messages: { Args: { p_now?: string }; Returns: number };
       format_event_when: {
         Args: {
           p_event: Omit<
@@ -1791,6 +1836,32 @@ export type Database = {
           rotation_position: number;
           user_id: string;
         }[];
+      };
+      open_direct_chat: {
+        Args: { p_club_id: string; p_user_id: string };
+        Returns: {
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          direct_key: string | null;
+          expires_at: string | null;
+          expiry_warned: boolean;
+          id: string;
+          is_archived: boolean;
+          kind: string;
+          name: string;
+          position: number;
+          slug: string;
+          updated_at: string;
+          visibility: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_channels';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
       };
       override_organizer: {
         Args: { p_user_id: string; p_week_id: string };
@@ -1929,6 +2000,7 @@ export type Database = {
           created_at: string;
           created_by: string | null;
           description: string;
+          direct_key: string | null;
           expires_at: string | null;
           expiry_warned: boolean;
           id: string;
@@ -1954,6 +2026,7 @@ export type Database = {
           created_at: string;
           created_by: string | null;
           description: string;
+          direct_key: string | null;
           expires_at: string | null;
           expiry_warned: boolean;
           id: string;
@@ -2013,6 +2086,10 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      set_mood_like: {
+        Args: { p_author_id: string; p_liked: boolean; p_week_id: string };
+        Returns: number;
       };
       set_nickname: {
         Args: { p_nickname: string; p_user_id: string };
@@ -2090,6 +2167,7 @@ export type Database = {
           created_at: string;
           created_by: string | null;
           description: string;
+          direct_key: string | null;
           expires_at: string | null;
           expiry_warned: boolean;
           id: string;

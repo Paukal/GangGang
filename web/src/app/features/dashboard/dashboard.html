@@ -68,15 +68,16 @@
       </mat-card-header>
       <mat-card-content>
         @if (organizer(); as o) {
-          <div class="person">
+          <a class="person" [routerLink]="['/members', o.user_id]">
             <app-avatar
               [path]="o.profile.avatar_path"
               [url]="o.profile.avatar_url"
               [name]="name(o.profile)"
               [size]="40"
+              [presenceOf]="o.user_id"
             />
             <span>{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
-          </div>
+          </a>
         } @else {
           <span class="muted">Not assigned yet</span>
         }
@@ -137,6 +138,9 @@
                 </span>
               </span>
             </div>
+            @if (week(); as w) {
+              <app-top-comments [weekId]="w.id" [moods]="moodRows()" [members]="members()" />
+            }
           } @else {
             <span class="muted">No moods yet this week.</span>
           }
