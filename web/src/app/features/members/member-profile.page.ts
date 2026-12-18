@@ -20,7 +20,9 @@ import { ClubService, displayName, realName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { PresenceService, activeLabel } from '../../core/presence.service';
 import { formatDate } from '../../shared/time/club-time';
-import { Avatar } from '../../shared/ui/avatar';
+import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
+import { hasAvatarPhoto, openAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { MatDialog } from '@angular/material/dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
 import { MembersData, type MemberDetail } from './members.data';
@@ -54,13 +56,21 @@ import { MembersData, type MemberDetail } from './members.data';
     } @else if (member(); as m) {
       <mat-card appearance="outlined">
         <mat-card-content class="identity">
-          <app-avatar
-            [path]="m.profile.avatar_path"
-            [url]="m.profile.avatar_url"
-            [name]="name()"
-            [size]="88"
-            [presenceOf]="m.user_id"
-          />
+          <button
+            type="button"
+            class="photo-btn"
+            [disabled]="!hasPhoto()"
+            aria-label="Open profile photo"
+            (click)="openPhoto()"
+          >
+            <app-avatar
+              [path]="m.profile.avatar_path"
+              [url]="m.profile.avatar_url"
+              [name]="name()"
+              [size]="88"
+              [presenceOf]="m.user_id"
+            />
+          </button>
           <div class="names">
             <h1>{{ name() }}</h1>
             @if (m.profile.nickname) {
@@ -197,7 +207,7 @@ import { MembersData, type MemberDetail } from './members.data';
     }
     /* Compact, and lined up with the picture above (the card's 16 px inset). */
     .dm {
-      padding: 0 16px 16px;
+      padding: 12px 16px 16px;
       gap: 12px;
     }
     .dm button {
@@ -301,6 +311,15 @@ export class MemberProfilePage {
     );
   });
   protected readonly opening = signal(false);
+  private readonly dialog = inject(MatDialog);
+  private readonly avatarUrls = inject(AvatarUrlService);
+  protected readonly hasPhoto = computed(() =>
+    hasAvatarPhoto(this.member()?.profile.avatar_path, this.member()?.profile.avatar_url),
+  );
+  protected openPhoto(): void {
+    const p = this.member()?.profile;
+    void openAvatarPhoto(this.dialog, this.avatarUrls, p?.avatar_path, p?.avatar_url);
+  }
   private readonly chat = inject(ChatData);
   private readonly router = inject(Router);
 

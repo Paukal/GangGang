@@ -5,12 +5,20 @@
 <mat-card appearance="outlined">
   <mat-card-content>
     <div class="identity">
-      <app-avatar
-        [path]="profile()?.avatar_path ?? null"
-        [url]="profile()?.avatar_url ?? null"
-        [name]="name()"
-        [size]="72"
-      />
+      <button
+        type="button"
+        class="photo-btn"
+        [disabled]="!hasPhoto()"
+        aria-label="Open profile photo"
+        (click)="openPhoto()"
+      >
+        <app-avatar
+          [path]="profile()?.avatar_path ?? null"
+          [url]="profile()?.avatar_url ?? null"
+          [name]="name()"
+          [size]="72"
+        />
+      </button>
       <div>
         <div class="name">{{ name() }}</div>
         <div class="muted">{{ profile()?.email }}</div>

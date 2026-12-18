@@ -170,13 +170,29 @@ h3 {
 }
 
 // Private chat header: the other person's picture, with the name and "Disappears…"
-// lined up to its bottom edge (here to keep the chat page under its style budget).
+// centred within its height (here to keep the chat page under its style budget).
 .chat-peer-avatar {
   display: flex;
-  align-self: flex-end;
   margin-inline: 4px 10px;
   text-decoration: none;
 }
 .chat-peer-title {
-  align-self: flex-end;
+  align-self: center;
+}
+
+// Profile photos you can tap to open full screen.
+.photo-btn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: zoom-in;
+  &:disabled {
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
 }

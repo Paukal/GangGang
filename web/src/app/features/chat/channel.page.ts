@@ -133,7 +133,7 @@ interface Item {
               [path]="p.avatarPath"
               [url]="p.avatarUrl"
               [name]="p.name"
-              [size]="36"
+              [size]="48"
               [presenceOf]="p.id"
             />
           </a>

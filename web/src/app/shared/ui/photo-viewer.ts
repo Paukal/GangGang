@@ -1,0 +1,104 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
+import { AvatarUrlService } from './avatar';
+
+/** Full-screen photo; tap the other half to switch when there are two. */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MatDialogModule, MatButtonModule, MatIconModule],
+  template: `
+    <div class="stage" (click)="next()" (keydown.arrowRight)="next()" tabindex="-1">
+      <img [src]="data.urls[index()]" alt="Photo" referrerpolicy="no-referrer" />
+    </div>
+    <button mat-icon-button mat-dialog-close class="close" aria-label="Close">
+      <mat-icon>close</mat-icon>
+    </button>
+    @if (data.urls.length > 1) {
+      <span class="count">{{ index() + 1 }} / {{ data.urls.length }}</span>
+    }
+  `,
+  styles: `
+    :host {
+      position: relative;
+      display: block;
+      block-size: 100%;
+      /* Always dark, like a photo viewer; tokens follow color-scheme. */
+      color-scheme: dark;
+      background: var(--mat-sys-scrim);
+      color: var(--mat-sys-on-surface);
+    }
+    .stage {
+      display: grid;
+      place-items: center;
+      block-size: 100%;
+      outline: none;
+    }
+    img {
+      max-inline-size: 100%;
+      max-block-size: 100%;
+      object-fit: contain;
+    }
+    .close {
+      position: absolute;
+      inset-block-start: max(8px, env(safe-area-inset-top));
+      inset-inline-end: 8px;
+      background: var(--mat-sys-surface-container);
+    }
+    .count {
+      position: absolute;
+      inset-block-end: max(16px, env(safe-area-inset-bottom));
+      inset-inline: 0;
+      text-align: center;
+      font: var(--mat-sys-label-large);
+    }
+  `,
+})
+export class PhotoViewer {
+  protected readonly data = inject<{ urls: string[]; index: number }>(MAT_DIALOG_DATA);
+  protected readonly index = signal(this.data.index);
+
+  protected next(): void {
+    if (this.data.urls.length > 1) this.index.update((i) => (i + 1) % this.data.urls.length);
+  }
+}
+
+/** Opens photos full screen (black background, close button). */
+export function openPhotoViewer(dialog: MatDialog, urls: string[], index = 0): void {
+  if (!urls.length) return;
+  dialog.open(PhotoViewer, {
+    data: { urls, index: Math.min(index, urls.length - 1) },
+    maxWidth: '100vw',
+    maxHeight: '100dvh',
+    width: '100vw',
+    height: '100dvh',
+    panelClass: 'photo-viewer-panel',
+    ariaLabel: 'Photo',
+  });
+}
+
+/** Whether a member has a photo to open (not just initials). */
+export function hasAvatarPhoto(
+  path: string | null | undefined,
+  url: string | null | undefined,
+): boolean {
+  return !!path || !!url?.startsWith('https://');
+}
+
+/** A member's profile photo full screen: uploaded photo, else their Google picture. */
+export async function openAvatarPhoto(
+  dialog: MatDialog,
+  urls: AvatarUrlService,
+  path: string | null | undefined,
+  url: string | null | undefined,
+): Promise<void> {
+  let src: string | null = null;
+  if (path?.startsWith('https://')) src = path;
+  else if (path) src = await urls.url(path);
+  if (!src && url?.startsWith('https://')) {
+    // Google account pictures come as small thumbnails ("=s96-c"); ask for a large one.
+    src = url.replace(/=s\d+(-c)?$/, '=s1024');
+  }
+  if (src) openPhotoViewer(dialog, [src]);
+}

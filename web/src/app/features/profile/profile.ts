@@ -20,7 +20,9 @@ import { ClubService, displayName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { SUPABASE } from '../../core/supabase';
 import { ThemeService, type ThemePref } from '../../core/theme.service';
-import { Avatar } from '../../shared/ui/avatar';
+import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
+import { hasAvatarPhoto, openAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { MatDialog } from '@angular/material/dialog';
 import { NotificationService } from '../notifications/notification.service';
 import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
@@ -51,6 +53,16 @@ export class ProfilePage {
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
   private readonly members = inject(MembersData);
+  private readonly dialog = inject(MatDialog);
+  private readonly avatarUrls = inject(AvatarUrlService);
+
+  protected readonly hasPhoto = computed(() =>
+    hasAvatarPhoto(this.profile()?.avatar_path, this.profile()?.avatar_url),
+  );
+  protected openPhoto(): void {
+    const p = this.profile();
+    void openAvatarPhoto(this.dialog, this.avatarUrls, p?.avatar_path, p?.avatar_url);
+  }
 
   protected readonly profile = this.club.profile;
   protected readonly name = computed(() => displayName(this.profile()));
