@@ -1,0 +1,24 @@
+# Dependencies & build output
+node_modules/
+dist/
+.angular/
+
+# Secrets & local env (examples are committed)
+.env
+.env.*
+!.env.example
+supabase/functions/.env
+!supabase/functions/.env.example
+
+# Generated frontend config (written by web/scripts/set-env.mjs)
+web/src/environments/environment.ts
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+
+# Editors / OS
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

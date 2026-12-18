@@ -1,0 +1,99 @@
+// Global styles: Material 3 theme (light + dark via `color-scheme`) and a few
+// shared layout utilities. Component styles stay in their components.
+@use '@angular/material' as mat;
+
+html {
+  // ThemeService overrides this inline with 'light', 'dark' or 'light dark'.
+  color-scheme: light dark;
+  height: 100%;
+  @include mat.theme(
+    (
+      color: (
+        primary: mat.$violet-palette,
+        tertiary: mat.$rose-palette,
+      ),
+      typography: Roboto,
+      density: 0,
+    )
+  );
+}
+
+body {
+  margin: 0;
+  min-height: 100%;
+  background-color: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-body-medium);
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+
+.page-header {
+  margin-block-end: 16px;
+
+  h1 {
+    font: var(--mat-sys-headline-small);
+  }
+}
+
+.muted {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// Shared centered layout for sign-in and error pages.
+.auth-page {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  inline-size: 100%;
+  max-inline-size: 380px;
+  padding: 32px 24px;
+  box-sizing: border-box;
+  border-radius: 28px;
+  background: var(--mat-sys-surface-container);
+
+  h1 {
+    font: var(--mat-sys-headline-medium);
+    text-align: center;
+  }
+
+  .lead {
+    margin: 0 0 16px;
+    text-align: center;
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  .hint {
+    margin: 8px 0 0;
+    text-align: center;
+    font: var(--mat-sys-body-small);
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+.form-error {
+  margin: 0;
+  color: var(--mat-sys-error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

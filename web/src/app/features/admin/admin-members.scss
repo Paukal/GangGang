@@ -1,0 +1,32 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.invite-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0 12px;
+  align-items: start;
+
+  .email {
+    grid-column: 1 / -1;
+  }
+}
+
+.badge {
+  margin-inline-start: 6px;
+  padding: 1px 8px;
+  border-radius: 8px;
+  font: var(--mat-sys-label-small);
+  text-transform: capitalize;
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+  vertical-align: middle;
+
+  &.warn {
+    background: var(--mat-sys-tertiary-container);
+    color: var(--mat-sys-on-tertiary-container);
+  }
+}

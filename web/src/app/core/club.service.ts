@@ -1,0 +1,107 @@
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { AuthService } from './auth.service';
+import { SUPABASE } from './supabase';
+import type { Tables, TablesUpdate } from '../data/database.types';
+
+export type Profile = Tables<'profiles'>;
+export type Club = Tables<'clubs'>;
+export type Membership = Tables<'club_members'> & { clubs: Club };
+
+/**
+ * The signed-in user's profile and club membership. The MVP has exactly one
+ * club per user; `club_id` is still carried everywhere for future multi-club.
+ */
+@Injectable({ providedIn: 'root' })
+export class ClubService {
+  private readonly supabase = inject(SUPABASE);
+  private readonly auth = inject(AuthService);
+
+  readonly profile = signal<Profile | null>(null);
+  readonly membership = signal<Membership | null>(null);
+  readonly club = computed(() => this.membership()?.clubs ?? null);
+  readonly clubId = computed(() => this.membership()?.club_id ?? null);
+  readonly isAdmin = computed(
+    () => this.membership()?.role === 'admin' && this.membership()?.status === 'active',
+  );
+  readonly hasAccess = computed(() => {
+    const status = this.membership()?.status;
+    return status === 'active' || status === 'paused';
+  });
+
+  private loading: Promise<void> | null = null;
+  private loadedFor: string | null = null;
+
+  constructor() {
+    // Drop cached data when the user signs out or switches account.
+    effect(() => {
+      const uid = this.auth.user()?.id ?? null;
+      if (uid !== this.loadedFor) {
+        this.loadedFor = null;
+        this.loading = null;
+        this.profile.set(null);
+        this.membership.set(null);
+      }
+    });
+  }
+
+  /** Loads profile + membership once per signed-in user. */
+  ensureLoaded(): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return Promise.resolve();
+    if (this.loadedFor === uid && this.loading) return this.loading;
+    this.loadedFor = uid;
+    this.loading = this.load(uid).catch((e) => {
+      this.loading = null;
+      this.loadedFor = null;
+      throw e;
+    });
+    return this.loading;
+  }
+
+  async reload(): Promise<void> {
+    this.loading = null;
+    this.loadedFor = null;
+    await this.ensureLoaded();
+  }
+
+  private async load(uid: string): Promise<void> {
+    const [profile, membership] = await Promise.all([
+      this.supabase.from('profiles').select('*').eq('id', uid).single(),
+      this.supabase
+        .from('club_members')
+        .select('*, clubs(*)')
+        .eq('user_id', uid)
+        .order('created_at')
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    if (profile.error) throw profile.error;
+    if (membership.error) throw membership.error;
+    this.profile.set(profile.data);
+    this.membership.set(membership.data as Membership | null);
+  }
+
+  async updateProfile(
+    patch: Pick<
+      TablesUpdate<'profiles'>,
+      'first_name' | 'last_name' | 'birthday' | 'avatar_path' | 'theme'
+    >,
+  ): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) throw new Error('Not signed in');
+    const { data, error } = await this.supabase
+      .from('profiles')
+      .update(patch)
+      .eq('id', uid)
+      .select('*')
+      .single();
+    if (error) throw error;
+    this.profile.set(data);
+  }
+}
+
+export function displayName(p: Pick<Profile, 'first_name' | 'last_name' | 'email'> | null): string {
+  if (!p) return '';
+  const name = `${p.first_name} ${p.last_name}`.trim();
+  return name || p.email;
+}

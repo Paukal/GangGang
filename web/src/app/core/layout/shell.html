@@ -1,0 +1,31 @@
+<a class="skip-link" href="#main">Skip to content</a>
+
+<mat-toolbar class="top-bar">
+  <a routerLink="/" class="brand">{{ clubName() }}</a>
+  <span class="spacer"></span>
+  <a mat-icon-button routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
+    <app-avatar [path]="profile()?.avatar_path ?? null" [name]="userName()" [size]="32" />
+  </a>
+</mat-toolbar>
+
+<nav class="nav" aria-label="Main">
+  @for (item of nav; track item.path) {
+    <a
+      class="nav-item"
+      [routerLink]="item.path"
+      routerLinkActive="active"
+      [routerLinkActiveOptions]="{ exact: !!item.exact }"
+      #rla="routerLinkActive"
+      [attr.aria-current]="rla.isActive ? 'page' : null"
+    >
+      <span class="indicator">
+        <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
+      </span>
+      <span class="label">{{ item.label }}</span>
+    </a>
+  }
+</nav>
+
+<main id="main" class="content" tabindex="-1">
+  <router-outlet />
+</main>

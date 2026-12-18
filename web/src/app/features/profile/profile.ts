@@ -1,0 +1,138 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { MatListModule } from '@angular/material/list';
+import { AuthService } from '../../core/auth.service';
+import { ClubService, displayName } from '../../core/club.service';
+import { NotifyService } from '../../core/notify.service';
+import { SUPABASE } from '../../core/supabase';
+import { ThemeService, type ThemePref } from '../../core/theme.service';
+import { Avatar } from '../../shared/ui/avatar';
+import { resizeImage } from './resize-image';
+
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    ReactiveFormsModule,
+    RouterLink,
+    MatButtonModule,
+    MatButtonToggleModule,
+    MatCardModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatListModule,
+    Avatar,
+  ],
+  templateUrl: './profile.html',
+  styleUrl: './profile.scss',
+})
+export class ProfilePage {
+  private readonly supabase = inject(SUPABASE);
+  private readonly auth = inject(AuthService);
+  protected readonly club = inject(ClubService);
+  protected readonly theme = inject(ThemeService);
+  private readonly notify = inject(NotifyService);
+  private readonly router = inject(Router);
+
+  protected readonly profile = this.club.profile;
+  protected readonly name = computed(() => displayName(this.profile()));
+  protected readonly saving = signal(false);
+  protected readonly uploading = signal(false);
+
+  protected readonly form = inject(NonNullableFormBuilder).group({
+    first_name: ['', [Validators.required, Validators.maxLength(60)]],
+    last_name: ['', [Validators.maxLength(60)]],
+    birthday: [''],
+  });
+
+  constructor() {
+    effect(() => {
+      const p = this.profile();
+      if (p && this.form.pristine) {
+        this.form.reset({
+          first_name: p.first_name,
+          last_name: p.last_name,
+          birthday: p.birthday ?? '',
+        });
+      }
+    });
+  }
+
+  async save(): Promise<void> {
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      return;
+    }
+    this.saving.set(true);
+    try {
+      const v = this.form.getRawValue();
+      await this.club.updateProfile({
+        first_name: v.first_name.trim(),
+        last_name: v.last_name.trim(),
+        birthday: v.birthday || null,
+      });
+      this.form.markAsPristine();
+      this.notify.success('Profile saved');
+    } catch (e) {
+      this.notify.error(e);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  async onAvatarSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    const uid = this.auth.user()?.id;
+    if (!file || !uid) return;
+
+    this.uploading.set(true);
+    try {
+      const blob = await resizeImage(file, 256);
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      const path = `${uid}/${Date.now()}.${ext}`;
+      const { error } = await this.supabase.storage
+        .from('avatars')
+        .upload(path, blob, { contentType: blob.type, upsert: false });
+      if (error) throw error;
+
+      const previous = this.profile()?.avatar_path;
+      await this.club.updateProfile({ avatar_path: path });
+      if (previous) await this.supabase.storage.from('avatars').remove([previous]);
+      this.notify.success('Photo updated');
+    } catch (e) {
+      this.notify.error(e, 'Could not upload photo.');
+    } finally {
+      this.uploading.set(false);
+    }
+  }
+
+  async setTheme(pref: ThemePref): Promise<void> {
+    this.theme.set(pref);
+    try {
+      await this.club.updateProfile({ theme: pref });
+    } catch (e) {
+      this.notify.error(e);
+    }
+  }
+
+  async signOut(): Promise<void> {
+    await this.auth.signOut();
+    await this.router.navigateByUrl('/auth/login');
+  }
+}

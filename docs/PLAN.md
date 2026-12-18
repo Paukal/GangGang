@@ -1,0 +1,335 @@
+# GangGang — Architecture & Implementation Plan
+
+Status: **Approved 2026-12-18 — Phase 1 implemented and verified locally**
+Date: 2026-12-18
+
+GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
+replacing a Google Sheets workflow: weekly availability, mood, organizer rotation, events,
+Monthly Table, chat and notifications.
+
+---
+
+## 1. Repository inspection
+
+`C:\git\GangGang` is empty and not yet a git repository. Local tooling found:
+
+| Tool | Status |
+|---|---|
+| Node.js | 22.16.0 (OK for current Angular) |
+| npm | 10.9.2 |
+| git | 2.56 |
+| Angular CLI | not installed globally (will use `npx @angular/cli`) |
+| Supabase CLI | not installed (will add as a dev dependency, run via `npx supabase`) |
+| Docker | Docker Desktop 29.10 (WSL2), installed 2026-12-18 |
+
+Versions: at scaffold time I will pin the latest **stable** Angular major and its matching
+Angular Material / `@angular/pwa`, plus the current `@supabase/supabase-js` v2. All versions
+get pinned in `package.json` and recorded in `CLAUDE.md`.
+
+---
+
+## 2. Architecture
+
+```
+ ┌──────────────────────────────┐        ┌─────────────────────────────────────────────┐
+ │ Angular PWA (Cloudflare Pages)│        │ Supabase                                    │
+ │  - standalone components      │  HTTPS │  Auth ── issues JWT                          │
+ │  - Signals + RxJS             │───────▶│  PostgREST ── tables & RPC, guarded by RLS   │
+ │  - Service Worker (ngsw)      │  WSS   │  Realtime ── chat, live availability         │
+ │  - supabase-js (publishable   │◀──────▶│  Storage ── avatars bucket (RLS)             │
+ │    key only)                  │        │  Postgres                                    │
+ └──────────────┬───────────────┘        │   ├─ SQL functions (business rules, txn)     │
+                │ push (VAPID)            │   ├─ pg_cron  ── hourly "scheduler tick"     │
+                ▼                         │   └─ pg_net   ── calls Edge Functions        │
+        Browser push service              │  Edge Functions (Deno)                       │
+                ▲                         │   ├─ dispatch-notifications (push + email)   │
+                └─────────────────────────│   ├─ invite-member (service role)            │
+                                          │   └─ (removal: admin RLS update → 'former')  │
+                                          └───────────────┬─────────────────────────────┘
+                                                          ▼
+                                                   Resend (email)
+```
+
+### Key design decisions
+
+1. **No custom API server.** The frontend talks to Supabase directly. Every table has RLS,
+   so the database enforces authorization no matter which client calls it.
+
+2. **Business rules live in Postgres functions; Edge Functions handle secrets and I/O.**
+   - Rules that must be transactional and idempotent (create the week, assign the
+     organizer, submit availability, cast a vote, post a system message) are
+     `SECURITY DEFINER` SQL functions, called over RPC or by cron. Unique constraints make
+     them safe to retry.
+   - Edge Functions handle anything that needs a secret or an outside call: Web Push (VAPID
+     private key), Resend email, and Auth admin calls such as inviting a user
+     (service-role key).
+   - This is a deliberate adjustment to "business logic in Edge Functions": it is simpler,
+     transactional, and testable with pgTAP.
+
+3. **Scheduling is time-zone safe.** `pg_cron` runs in UTC, so it calls
+   `run_scheduled_jobs()` **hourly**. That function converts `now()` to `Europe/Vilnius`,
+   reads the club's configured local schedule from `club_settings`, and runs each due step
+   at most once. A step claims its slot by inserting into
+   `scheduled_job_runs (club_id, job_key, period_key)` with a unique key and
+   `ON CONFLICT DO NOTHING`. Daylight-saving changes therefore need no special handling,
+   and a missed hour catches up on the next tick.
+
+4. **Notifications use an outbox.**
+   - Business code only inserts rows into `notifications`, one per recipient. Each row has
+     a unique `(user_id, dedupe_key)`, so duplicates cannot happen.
+   - An insert trigger calls `dispatch-notifications` through `pg_net`. A cron sweep every
+     5 minutes retries failures.
+   - The dispatcher checks preferences and channel mutes, then sends push to every
+     subscription and/or email. It records each attempt in `notification_deliveries`,
+     unique per `(notification_id, channel, target)`.
+   - Push endpoints that return 404/410 are deleted.
+
+5. **Chat push is not stored as in-app notifications.** Unread counts come from
+   `chat_read_states`. Chat pushes are collapsed per channel using the Web Push `topic`
+   header, and throttled to one push per user per channel every few minutes, so the
+   notification list doesn't fill with chat noise.
+
+6. **Weeks are keyed by their Monday** (`week_start date`, in Vilnius local time). All
+   instants are stored as `timestamptz`. Dates shown in the UI are formatted in
+   Europe/Vilnius.
+
+7. **Single club now, ready for more later.** A `clubs` table exists, and `club_id` is on
+   every club-scoped table and in every RLS helper. The MVP seeds exactly one club and has
+   no UI for switching clubs.
+
+---
+
+## 3. Database schema (initial migration set)
+
+Conventions: `uuid` PKs (`gen_random_uuid()`), `created_at`/`updated_at timestamptz`,
+an `updated_at` trigger, and snake_case names. Enums are Postgres enums. RLS is enabled on
+every table.
+
+| Table | Key columns | Constraints / notes |
+|---|---|---|
+| `clubs` *(added)* | id, name, timezone (`Europe/Vilnius`) | |
+| `profiles` | id = `auth.users.id`, first_name, last_name, email, avatar_path, birthday?, theme_pref | Created by a trigger on `auth.users` insert |
+| `club_members` | club_id, user_id, role (`admin`/`member`), status (`invited`/`active`/`paused`/`former`), member_since, mood_visible_default | unique (club_id, user_id) |
+| `club_settings` | club_id PK, schedule JSON (open / remind / deadline / summary local times), defaults | One row per club |
+| `weeks` | club_id, week_start (Monday), opens_at, deadline_at | unique (club_id, week_start) |
+| `weekly_availability` | week_id, user_id, day (1–7), state (`available`/`maybe`/`unavailable`) | unique (week_id, user_id, day) |
+| `weekly_moods` | week_id, user_id, score (1–5), comment?, is_visible | unique (week_id, user_id) |
+| `organizer_rotation` | club_id, user_id, position, eligible | unique (club_id, user_id), unique (club_id, position) |
+| `organizer_assignments` | week_id, user_id, source (`rotation`/`override`/`swap`), status (`assigned`/`replacement_requested`/`replaced`), assigned_by? | **unique (week_id)**, so no duplicates |
+| `events` | club_id, week_id?, title, description, category (`weekly`/`monthly_table`/`trip`/`other`), starts_at, ends_at, location, organizer_id, host_id?, external_url?, status (`scheduled`/`cancelled`) | index (club_id, starts_at) |
+| `event_attendance` | event_id, user_id, rsvp (`attending`/`maybe`/`not_attending`) | unique (event_id, user_id) |
+| `discussion_topics` | event_id (monthly_table), proposed_by, title, details, selected bool | |
+| `discussion_topic_votes` | topic_id, user_id | unique (topic_id, user_id) |
+| `chat_channels` | club_id, slug, name, kind (`public`/`announcements`/`private`), is_archived | unique (club_id, slug) |
+| `chat_channel_members` | channel_id, user_id, muted | unique; reserved for private channels and per-user mute |
+| `chat_messages` | channel_id, sender_id? (null = system), kind (`user`/`system`), body, payload JSON, edited_at, deleted_at | index (channel_id, created_at desc); soft delete |
+| `chat_read_states` | channel_id, user_id, last_read_at | unique (channel_id, user_id) |
+| `notifications` | club_id, user_id, category, title, body, url, dedupe_key, read_at | **unique (user_id, dedupe_key)** |
+| `notification_preferences` | user_id, category, push bool, email bool, in_app bool | unique (user_id, category) |
+| `push_subscriptions` | user_id, endpoint, p256dh, auth, user_agent, last_success_at | unique (endpoint) |
+| `notification_deliveries` | notification_id, channel (`push`/`email`), target, status, attempts, last_error | unique (notification_id, channel, target) |
+| `scheduled_job_runs` *(added)* | club_id, job_key, period_key, ran_at, result | **unique (club_id, job_key, period_key)**, used for idempotency |
+
+Announcements are messages in the `announcements` chat channel, so no separate table is
+needed. Recent announcements on the dashboard are just a query on that channel.
+
+### Organizer rotation algorithm (`assign_organizer(week_id)`)
+1. If the week already has an assignment, return it (no-op).
+2. Find the most recent earlier assignment with `source = 'rotation'` and take its
+   member's `position`.
+3. Pick the next row (wrapping around) with `eligible = true` whose member is
+   `status = 'active'`.
+4. Insert it. The unique `(week_id)` constraint protects against concurrent runs.
+   Overrides and swaps don't move the rotation pointer (see Q3).
+
+### RLS strategy
+- Helper functions (`STABLE SECURITY DEFINER`, `search_path` pinned):
+  `is_club_member(club_id)` checks for an active member;
+  `is_club_admin(club_id)`; `is_week_organizer(week_id)`.
+- **Read:** active members can read all club-scoped data, with these exceptions:
+  - `weekly_moods`: a member sees their own row, plus other rows where
+    `is_visible = true`. The group summary comes from an RPC that returns only aggregates,
+    so hidden moods still count without being exposed.
+  - `notifications`, `notification_preferences`, `push_subscriptions`: own rows only.
+  - `notification_deliveries`, `scheduled_job_runs`: no client access at all.
+- **Write:**
+  - Members can insert and update only their own availability, mood, RSVP, votes, read
+    states, preferences and subscriptions, and only while the target week or event is
+    open.
+  - Events can be inserted by admins, or by the organizer of the event's week. Updates are
+    allowed for admins and the event's organizer.
+  - Messages: the sender must be the current user and a member of the channel. Only admins
+    can post in `announcements`. Members can edit or delete their own messages; admins
+    can delete any message.
+  - `kind = 'system'` messages can only be written by `SECURITY DEFINER` functions or the
+    service role.
+  - Rotation, settings and member management are admin-only.
+- **Storage:** bucket `avatars`. Anyone in the club can read; a user can write only under
+  `avatars/{user_id}/*`.
+- **Tests:** pgTAP tests cover each policy, impersonating member, admin, non-member and
+  anonymous users.
+
+---
+
+## 4. Directory structure
+
+```
+GangGang/
+├─ web/                              # Angular app
+│  ├─ src/
+│  │  ├─ app/
+│  │  │  ├─ core/                    # supabase client, auth service, guards, interceptors,
+│  │  │  │                           # layout shell (bottom nav / side nav), theme, error handling
+│  │  │  ├─ shared/                  # reusable UI (empty/error/loading states, avatar, week picker),
+│  │  │  │                           # pipes (vilnius date), utils
+│  │  │  ├─ data/                    # generated database.types.ts + thin typed repositories
+│  │  │  ├─ features/
+│  │  │  │  ├─ auth/                 # login, accept-invite, reset password
+│  │  │  │  ├─ dashboard/
+│  │  │  │  ├─ availability/         # submission, matrix, mood
+│  │  │  │  ├─ rotation/
+│  │  │  │  ├─ events/               # list, detail, form, RSVP, calendar link
+│  │  │  │  ├─ monthly-table/
+│  │  │  │  ├─ chat/
+│  │  │  │  ├─ notifications/
+│  │  │  │  ├─ members/
+│  │  │  │  ├─ profile/              # profile + settings + notification prefs
+│  │  │  │  └─ admin/
+│  │  │  ├─ app.routes.ts            # lazy feature routes
+│  │  │  └─ app.config.ts
+│  │  ├─ environments/
+│  │  └─ styles/                     # SCSS theme (Material 3 tokens, light/dark)
+│  ├─ public/                        # icons, manifest.webmanifest
+│  └─ ngsw-config.json
+├─ supabase/
+│  ├─ config.toml
+│  ├─ migrations/                    # timestamped SQL migrations
+│  ├─ functions/
+│  │  ├─ _shared/                    # cors, supabase admin client, web-push, resend helpers
+│  │  ├─ dispatch-notifications/
+│  │  └─ invite-member/              # removal = admin sets status 'former' (RLS update)
+│  ├─ tests/                         # pgTAP: RLS + rotation + scheduling
+│  └─ seed.sql                       # dev seed: one club, channels, demo members
+├─ .github/workflows/                # ci.yml (lint, test, build), supabase-deploy.yml
+├─ docs/PLAN.md
+├─ .env.example
+├─ README.md
+└─ CLAUDE.md
+```
+
+The frontend handles push in the Angular service worker (`ngsw` supports
+`notificationclick` → `onActionClick: openWindow/navigateLastFocusedOrOpen`). That way
+clicking a notification opens the deep link in `data.url`.
+
+---
+
+## 5. Phased implementation plan
+
+Each phase ends with a working, deployed increment and a short review checkpoint with you.
+
+### Phase 1 — Foundation
+1. `git init`, `.gitignore`, `.editorconfig`, README / CLAUDE.md / .env.example.
+2. Scaffold the Angular app: strict mode, standalone, SCSS, routing, Angular Material
+   (M3 theme, light/dark), `@angular/pwa` (manifest, icons, ngsw).
+3. Supabase project link and config. Migration 001 adds the core tables (`clubs`,
+   `profiles`, `club_members`, `club_settings`), the RLS helpers and policies, the profile
+   trigger and the avatars bucket.
+4. Auth: login, logout, invite acceptance (set password), password reset, session
+   persistence, `authGuard` / `adminGuard`.
+5. `invite-member` Edge Function: admin-only, calls `auth.admin.inviteUserByEmail` and
+   creates a `club_members` row with status `invited`.
+6. Profile page (including avatar upload), member directory, app shell (bottom nav on
+   mobile, side nav on desktop), dashboard skeleton.
+7. Generated DB types (`supabase gen types`), CI (lint, unit tests, build), Cloudflare
+   Pages deploy, and a GitHub Action that pushes migrations and functions.
+
+### Phase 2 — Spreadsheet replacement
+1. Migrations for `weeks`, `weekly_availability`, `weekly_moods`, `organizer_rotation`,
+   `organizer_assignments` and `scheduled_job_runs`, with their RLS.
+2. SQL functions: `ensure_week`, `assign_organizer`, `submit_week(availability[], mood?)`
+   (one RPC, one transaction), `week_summary(week_id)` (counts, top days, missing
+   members, mood aggregate).
+3. Availability screen: one tap per day cycles available → maybe → unavailable, with a
+   single submit. Includes the matrix view, top-day highlighting, the missing-members
+   list and week navigation. Realtime refreshes the matrix.
+4. Rotation screen: current and upcoming organizers, history, admin reorder and override,
+   "request replacement" (with "take over" for volunteers, pending Q4).
+5. `pg_cron` hourly `run_scheduled_jobs()`: open next week, assign organizer. Notification
+   rows are queued here; delivery arrives in Phase 4. Until then they appear in-app only.
+6. Dashboard filled in with real data.
+7. pgTAP tests for rotation, idempotency, DST boundaries and RLS.
+
+### Phase 3 — Events
+1. Migrations for `events`, `event_attendance`, `discussion_topics` and
+   `discussion_topic_votes`, with their RLS.
+2. Event list (upcoming / past), detail page, create/edit/cancel form and RSVP with
+   counts.
+3. "Suggest dates" from the week summary, and the Google Calendar template link
+   (`calendar.google.com/calendar/render?action=TEMPLATE&text=…&dates=…&details=…&location=…&ctz=Europe/Vilnius`).
+4. Monthly Table: an `events.category = 'monthly_table'` view with host/moderator, topic
+   submission, voting, selecting topics, and an archive.
+5. Event reminders and the Wednesday organizer summary added to the scheduler.
+
+### Phase 4 — Communication
+1. Chat migrations, seeded default channels, and RLS.
+2. Chat UI: channel list with unread badges, message list (keyset pagination, infinite
+   scroll upward), composer, edit/delete, system message styling. Realtime
+   `postgres_changes` handles live updates, with reconnect and backfill on resume.
+3. System posts from SQL functions: organizer assigned, event created/cancelled, deadline,
+   Monthly Table.
+4. In-app notification centre (list, mark read, mark all read) and preferences UI per
+   category and channel, plus per-channel mute.
+5. Web Push: generate VAPID keys, add a subscribe flow (explicit opt-in button required
+   for iOS), and store subscriptions. `dispatch-notifications` sends push and email, with
+   dedupe, cleanup of dead subscriptions and the retry sweep.
+6. Resend email templates (plain, short HTML).
+
+### Phase 5 — Stabilization
+Broader unit tests (Angular, Vitest/Jasmine per CLI default) and an RLS test sweep; a
+security review (policies, function `search_path`, secret handling); Lighthouse/PWA
+audit; installation testing on Android Chrome and iOS Safari (16.4+); performance (bundle
+budgets, lazy routes); final docs.
+
+---
+
+## 6. Manual setup you will need to do
+
+I'll prepare everything I can in code. These steps need your accounts:
+
+| # | Service | Action |
+|---|---|---|
+| 1 | GitHub | Create a repository (private) and tell me its URL. |
+| 2 | Supabase | Create **two** free projects (`ganggang-dev`, `ganggang-prod`) in an EU region (Frankfurt). Send me the project refs, URL and publishable (anon) key. Keep the secret/service-role key and DB password for CI secrets only. |
+| 3 | Supabase | Dashboard → Auth: **disable public sign-ups**, set Site URL and redirect URLs (Pages URL + `http://localhost:4200`). |
+| 4 | Supabase | Database → Extensions: enable `pg_cron` and `pg_net` (migrations will also try). |
+| 5 | Gmail | Enable 2-Step Verification, create an **app password**. Configure Supabase Auth → SMTP: host `smtp.gmail.com`, port 465, user = your Gmail, password = app password. (Supabase built-in mailer is rate-limited and not for real use.) |
+| 6 | VAPID | I generate the key pair (`npx web-push generate-vapid-keys`). The public key goes into frontend config; the private key goes into Supabase function secrets. |
+| 7 | Cloudflare | Create a Pages project connected to the GitHub repo. Build command, output dir and env vars will be documented in the README. |
+| 8 | GitHub Actions secrets | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_PROJECT_REF` (prod/dev). |
+| 9 | Supabase function secrets | `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), `EMAIL_FROM`, `APP_URL`. |
+
+### Known platform constraints
+- **iOS push** works only after the PWA is added to the Home Screen (iOS 16.4+), and
+  permission must be requested from a user tap.
+- **Supabase free tier** pauses projects after a period with no activity. Weekly club
+  usage should prevent this, but it is worth knowing.
+- **Supabase Realtime and the database** on the free tier are more than enough for 20
+  members.
+
+---
+
+## 7. Decisions (2026-12-18)
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Local dev | Docker Desktop + local Supabase stack (works after WSL2 install). pgTAP via `scripts/db-test.mjs` (Node `pg`) works locally or against a hosted dev project; CI runs a clean throwaway stack. Hosted *prod* project for deploys. |
+| 2 | Email | **Gmail SMTP for MVP** (owner's Gmail + app password), replacing Resend for now. Supabase Auth custom SMTP → `smtp.gmail.com`; Edge Functions send via SMTP port **465** (Edge Functions block 25/587). ~500/day limit. Email sending goes through one `sendEmail()` helper so Resend + own domain can replace it later. Local dev uses Supabase's mail catcher. |
+| — | Angular version | **Angular 21** (LTS) because local Node is 22.16 and Angular 22 needs ≥ 22.22.3. Upgrade with `ng update` once Node is updated. |
+| 3 | Overridden turns | Rotation pointer follows rotation-sourced assignments only; overridden member does **not** get a make-up turn. |
+| 4 | Replacement | Any active member can "take over" a replacement-requested week; admins can always reassign. |
+| 5 | Availability | Whole-day granularity: available / maybe / unavailable. |
+| 6 | Language | English UI, i18n-ready (Angular `$localize`-friendly strings), Lithuanian later. |
+| 7 | Schedule | Open **Monday 00:00**; reminders Mon 18:00 and Tue 12:00; deadline Tue 20:00; organizer summary Wed 10:00 (all Europe/Vilnius, configurable). Organizer for week W is assigned when week W opens (Mon 00:00). |
+| 8 | Event creation | Current week's organizer creates weekly events; admins create anything and assign Monthly Table hosts. |
+| 9 | Statuses | `invited` / `active` / `paused` (no rotation, no reminders) / `former` (soft-removed; history kept). |
+| 10 | Mood visibility | Visible by default; member can toggle per submission; default stored on membership. |

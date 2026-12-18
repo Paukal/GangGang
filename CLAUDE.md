@@ -1,0 +1,67 @@
+# GangGang: project conventions
+
+Private social club PWA. Plan, schema and decisions: `docs/PLAN.md` (keep its decisions
+table up to date). Setup and deploy: `README.md`.
+
+## Layout
+- `web/`: Angular 21 app (standalone, zoneless, signals). `src/app/core` (Supabase client,
+  auth, club/membership, guards, shell), `shared` (UI bits, time helpers), `features/<name>`
+  (one folder per feature, lazy-loaded route), `data/database.types.ts` (generated).
+- `supabase/`: `migrations/` (SQL, timestamped), `functions/` (Deno Edge Functions,
+  `_shared/` helpers), `tests/database/` (pgTAP), `seed.sql` (local/dev only), `config.jsonc`.
+
+## Tooling quirks
+- Local Node is 22.16. Angular 22 needs ≥ 22.22.3, so we stay on **Angular 21** until Node is updated.
+- npm 10.9.2 crashes (`edgesOut`) on fresh installs without a lockfile. Use `npx npm@11 install <pkg>`
+  when adding packages; `npm ci` / `npm install` with the lockfile work fine.
+- Frontend config is generated: `web/scripts/set-env.mjs` writes `src/environments/environment.ts`
+  (gitignored) from root `.env`. Only public values belong there.
+- Supabase CLI v3 (`npx supabase …`, config is `supabase/config.jsonc`).
+- Local Supabase stack runs in Docker Desktop (WSL2): `npm run db:start`, `db:reset`, `functions:serve`.
+  `npm run db:test` runs pgTAP files via `scripts/db-test.mjs` (Node `pg`, uses `SUPABASE_DB_URL`),
+  so it works locally and against a hosted dev project. Test files must `begin … rollback`.
+- `functions:deploy` uses `--use-api` (no Docker needed for deploys).
+- Postgres grants EXECUTE to PUBLIC on every new function; per-schema default privileges can't
+  stop it. Every migration that adds functions must end with a revoke/grant block, and
+  `000_privileges.test.sql` holds the allow-list of client-callable functions.
+- Never run `git commit`/push: the user commits.
+
+## Database rules
+- Every table: RLS enabled, policies for each operation, `created_at`/`updated_at` (+ trigger).
+- **Default privileges are revoked**: each migration must `grant` table/column privileges
+  to `authenticated` explicitly. Prefer column-level `grant update (...)` to restrict writes.
+- RLS helpers: `is_club_member(club_id)`, `is_club_admin(club_id)`, `shares_club_with(user_id)`.
+  They are `security definer` + `set search_path = ''`. Every function must pin `search_path`
+  and fully qualify names.
+- Club-scoped tables carry `club_id`. Weeks are keyed by Monday (`date`, Europe/Vilnius).
+  Instants are `timestamptz`.
+- Business rules that must be atomic/idempotent go in SQL functions (RPC/cron). Use unique
+  constraints + `on conflict do nothing` for idempotency. Edge Functions only for secrets
+  and external I/O (auth admin, push, email).
+- Never edit an applied migration; add a new one. After schema changes: `npm run db:types`,
+  add/extend pgTAP tests in `supabase/tests/database/`.
+
+## Frontend rules
+- Standalone components, `ChangeDetectionStrategy.OnPush`, `inject()`, signals for state,
+  RxJS only for streams (realtime). Reactive forms. `@if/@for` control flow.
+- Data access lives in small `*.data.ts` services per feature, typed by `Database`.
+  Components don't build complex queries inline.
+- Use `app-page-state` for loading/empty/error states, `NotifyService` for toasts,
+  `confirmAction()` for destructive confirmations.
+- Dates: use `shared/time/club-time.ts` (Vilnius-aware), never raw `new Date()` math
+  for club days.
+- Material 3 tokens (`var(--mat-sys-*)`) for colours/typography; no hard-coded colours.
+  Icons: Material Symbols Outlined.
+- UI text is English; keep strings simple so i18n can be added later.
+- Prettier is the formatter (`npm --prefix web run format`).
+
+## Security
+- Frontend uses only the publishable (anon) key. Never put service-role keys, VAPID
+  private keys or SMTP passwords in `web/` or in git.
+- Authorization is enforced by RLS and in Edge Functions; frontend checks are UX only.
+- Don't claim messages are end-to-end encrypted.
+
+## Verification before declaring done
+- `npm --prefix web run lint && npm --prefix web test -- --watch=false && npm --prefix web run build`
+- `npm run db:reset && npm run db:test` (local stack), then `npm run db:types` if the schema changed
+- `npx -y deno@2 check supabase/functions/*/index.ts`

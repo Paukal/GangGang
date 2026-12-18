@@ -1,0 +1,19 @@
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { MatIconRegistry } from '@angular/material/icon';
+import { RouterOutlet } from '@angular/router';
+import { ThemeService } from './core/theme.service';
+
+@Component({
+  selector: 'app-root',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterOutlet],
+  template: '<router-outlet />',
+})
+export class App {
+  // Instantiate early so the stored theme applies before the first paint of routes.
+  private readonly theme = inject(ThemeService);
+
+  constructor() {
+    inject(MatIconRegistry).setDefaultFontSetClass('material-symbols-outlined');
+  }
+}

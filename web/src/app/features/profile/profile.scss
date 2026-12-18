@@ -1,0 +1,22 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-block-end: 16px;
+}
+
+.name {
+  font: var(--mat-sys-title-large);
+}
+
+.details {
+  display: grid;
+  gap: 4px;
+  max-inline-size: 420px;
+}

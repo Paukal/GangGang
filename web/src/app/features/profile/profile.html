@@ -1,0 +1,92 @@
+<header class="page-header">
+  <h1>Profile</h1>
+</header>
+
+<mat-card appearance="outlined">
+  <mat-card-content>
+    <div class="identity">
+      <app-avatar [path]="profile()?.avatar_path ?? null" [name]="name()" [size]="72" />
+      <div>
+        <div class="name">{{ name() }}</div>
+        <div class="muted">{{ profile()?.email }}</div>
+        @if (club.membership(); as m) {
+          <div class="muted">
+            {{ m.role === 'admin' ? 'Administrator' : 'Member' }} since {{ m.member_since }}
+            @if (m.status === 'paused') {
+              · paused
+            }
+          </div>
+        }
+      </div>
+    </div>
+    <input
+      #fileInput
+      type="file"
+      accept="image/jpeg,image/png,image/webp"
+      hidden
+      (change)="onAvatarSelected($event)"
+    />
+    <button mat-stroked-button type="button" (click)="fileInput.click()" [disabled]="uploading()">
+      <mat-icon>photo_camera</mat-icon>
+      {{ uploading() ? 'Uploading…' : 'Change photo' }}
+    </button>
+  </mat-card-content>
+</mat-card>
+
+<mat-card appearance="outlined">
+  <mat-card-header><mat-card-title>Details</mat-card-title></mat-card-header>
+  <mat-card-content>
+    <form [formGroup]="form" (ngSubmit)="save()" class="details">
+      <mat-form-field>
+        <mat-label>First name</mat-label>
+        <input matInput formControlName="first_name" autocomplete="given-name" required />
+      </mat-form-field>
+      <mat-form-field>
+        <mat-label>Last name</mat-label>
+        <input matInput formControlName="last_name" autocomplete="family-name" />
+      </mat-form-field>
+      <mat-form-field>
+        <mat-label>Birthday (optional)</mat-label>
+        <input matInput type="date" formControlName="birthday" autocomplete="bday" />
+      </mat-form-field>
+      <div>
+        <button mat-flat-button type="submit" [disabled]="saving() || form.pristine">Save</button>
+      </div>
+    </form>
+  </mat-card-content>
+</mat-card>
+
+<mat-card appearance="outlined">
+  <mat-card-header><mat-card-title>Appearance</mat-card-title></mat-card-header>
+  <mat-card-content>
+    <mat-button-toggle-group
+      aria-label="Theme"
+      [value]="theme.pref()"
+      (change)="setTheme($event.value)"
+      hideSingleSelectionIndicator
+    >
+      <mat-button-toggle value="system">System</mat-button-toggle>
+      <mat-button-toggle value="light">Light</mat-button-toggle>
+      <mat-button-toggle value="dark">Dark</mat-button-toggle>
+    </mat-button-toggle-group>
+  </mat-card-content>
+</mat-card>
+
+<mat-card appearance="outlined">
+  <mat-nav-list>
+    <a mat-list-item routerLink="/members">
+      <mat-icon matListItemIcon>group</mat-icon>
+      <span matListItemTitle>Members</span>
+    </a>
+    @if (club.isAdmin()) {
+      <a mat-list-item routerLink="/admin">
+        <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
+        <span matListItemTitle>Administration</span>
+      </a>
+    }
+    <button mat-list-item type="button" (click)="signOut()">
+      <mat-icon matListItemIcon>logout</mat-icon>
+      <span matListItemTitle>Sign out</span>
+    </button>
+  </mat-nav-list>
+</mat-card>

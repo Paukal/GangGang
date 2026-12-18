@@ -1,0 +1,52 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { MatIconModule } from '@angular/material/icon';
+import { MatButtonModule } from '@angular/material/button';
+import { MatToolbarModule } from '@angular/material/toolbar';
+import { ClubService, displayName } from '../club.service';
+import { ThemeService } from '../theme.service';
+import { Avatar } from '../../shared/ui/avatar';
+
+interface NavItem {
+  path: string;
+  label: string;
+  icon: string;
+  exact?: boolean;
+}
+
+@Component({
+  selector: 'app-shell',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    MatIconModule,
+    MatButtonModule,
+    MatToolbarModule,
+    Avatar,
+  ],
+  templateUrl: './shell.html',
+  styleUrl: './shell.scss',
+})
+export class Shell {
+  private readonly clubService = inject(ClubService);
+  private readonly theme = inject(ThemeService);
+
+  protected readonly clubName = computed(() => this.clubService.club()?.name ?? 'GangGang');
+  protected readonly profile = this.clubService.profile;
+  protected readonly userName = computed(() => displayName(this.profile()));
+
+  protected readonly nav: NavItem[] = [
+    { path: '/', label: 'Home', icon: 'home', exact: true },
+    { path: '/availability', label: 'Availability', icon: 'event_available' },
+    { path: '/events', label: 'Events', icon: 'celebration' },
+    { path: '/chat', label: 'Chat', icon: 'chat_bubble' },
+    { path: '/profile', label: 'Profile', icon: 'person' },
+  ];
+
+  constructor() {
+    // The profile's stored theme wins over the device-local default.
+    effect(() => this.theme.set(this.profile()?.theme));
+  }
+}
