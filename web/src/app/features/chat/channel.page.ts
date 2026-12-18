@@ -124,7 +124,11 @@ interface Item {
           <mat-icon>arrow_back</mat-icon>
         </a>
         @if (peer(); as p) {
-          <a [routerLink]="['/members', p.id]" [attr.aria-label]="'Profile of ' + p.name">
+          <a
+            class="chat-peer-avatar"
+            [routerLink]="['/members', p.id]"
+            [attr.aria-label]="'Profile of ' + p.name"
+          >
             <app-avatar
               [path]="p.avatarPath"
               [url]="p.avatarUrl"
@@ -134,7 +138,7 @@ interface Item {
             />
           </a>
         }
-        <div class="title">
+        <div class="title" [class.chat-peer-title]="!!peer()">
           <h1>
             @if (peer(); as p) {
               <span class="name">{{ p.name }}</span>

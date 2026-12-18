@@ -74,13 +74,13 @@ export interface MoodComment {
     }
     li {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 10px;
       line-height: 1.4;
     }
     .emoji {
       font-size: 20px;
-      line-height: 1.2;
+      line-height: 1;
     }
     .text {
       flex: 1;

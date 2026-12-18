@@ -44,7 +44,7 @@ begin
     insert into public.chat_channels (club_id, slug, name, description, kind, position, created_by,
                                       visibility, direct_key)
     values (p_club_id, 'dm-' || substr(md5(v_key || random()::text), 1, 16), 'Private chat',
-            'Messages vanish after 24 h', 'direct', 1000, v_uid, 'members', v_key)
+            'Disappears after 24 h', 'direct', 1000, v_uid, 'members', v_key)
     on conflict (club_id, direct_key) do nothing
     returning * into v_channel;
     if v_channel.id is null then  -- the other person opened it at the same moment

@@ -80,7 +80,7 @@ import { MembersData, type MemberDetail } from './members.data';
           </div>
         </mat-card-content>
         @if (canMessage()) {
-          <mat-card-actions>
+          <mat-card-actions class="dm">
             <button mat-flat-button type="button" (click)="message()" [disabled]="opening()">
               <mat-icon>chat</mat-icon>
               Message
@@ -195,8 +195,23 @@ import { MembersData, type MemberDetail } from './members.data';
     .names p {
       margin: 4px 0 0;
     }
+    /* Compact, and lined up with the picture above (the card's 16 px inset). */
+    .dm {
+      padding: 0 16px 16px;
+      gap: 12px;
+    }
+    .dm button {
+      --mat-button-filled-container-height: 32px;
+      --mat-button-filled-horizontal-padding: 14px;
+      --mat-button-filled-icon-spacing: 6px;
+      font: var(--mat-sys-label-medium);
+    }
+    .dm button mat-icon {
+      font-size: 18px;
+      inline-size: 18px;
+      block-size: 18px;
+    }
     .dm-hint {
-      margin-inline-start: 12px;
       font: var(--mat-sys-body-small);
     }
     .badges {
