@@ -73,7 +73,7 @@ select is(
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
     
-    'send_message(uuid,text,uuid)',
+    'send_message(uuid,text,uuid)','send_test_push()',
     'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',

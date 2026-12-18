@@ -106,6 +106,11 @@ export class NotificationsData {
     if (error) throw error;
   }
 
+  async sendTestPush(): Promise<void> {
+    const { error } = await this.supabase.rpc('send_test_push');
+    if (error) throw error;
+  }
+
   async saveSubscription(sub: PushSubscriptionJSON): Promise<void> {
     const { error } = await this.supabase.rpc('save_push_subscription', {
       p_endpoint: sub.endpoint!,

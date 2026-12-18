@@ -62,7 +62,10 @@ function payload(d: Delivery): string {
       icon: '/icons/icon-192x192.png',
       badge: '/icons/icon-72x72.png',
       tag: d.collapse_key ?? d.id,
+      // Alert (sound/vibration) again even when replacing the channel's notification.
       renotify: true,
+      silent: false,
+      vibrate: [200, 100, 200],
       data: {
         url: d.url ?? '/',
         onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: d.url ?? '/' } },

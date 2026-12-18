@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(37);
+select plan(38);
 
 -- Club: A admin, B and C members, D paused. E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -77,7 +77,7 @@ select is((select count(*)::int from public.notifications where category = 'chat
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
 insert into t select 'm2', (public.send_message(pg_temp.ch('general'), 'Second message')).id;
 reset role;
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 1, 'pushes are throttled per channel');
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2, 'every message is pushed (no throttling)');
 
 -- Unread counts
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -89,6 +89,12 @@ select is((select (c ->> 'unread')::int from jsonb_array_elements(public.chat_ov
 select public.mark_channel_read(pg_temp.ch('general'));
 select is((select (c ->> 'unread')::int from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-00000000c0a1')) c
            where c ->> 'slug' = 'general'), 0, 'marking read clears the count');
+select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
+select public.send_message(pg_temp.ch('general'), 'You there?');
+reset role;
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2,
+  'no push to someone who read the channel in the last 30 seconds');
+select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 
 -- Edit / delete
 select throws_ok($$ select public.edit_message((select id from t where k = 'm1'), 'Hacked') $$, '42501', null,
@@ -117,7 +123,7 @@ select public.send_message(pg_temp.ch('announcements'), 'Dues are due!');
 reset role;
 select is((select count(*)::int from public.notifications where category = 'announcement'), 2,
   'announcements notify active members except the sender');
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2, 'announcement is pushed (via its notification)');
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'announcement is pushed (via its notification)');
 
 -- ---------------------------------------------------------------- mute & preferences
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -125,7 +131,7 @@ select public.set_channel_muted(pg_temp.ch('trips'), true);
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
 select public.send_message(pg_temp.ch('trips'), 'Hike on Saturday?');
 reset role;
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2, 'muted channels send no push');
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'muted channels send no push');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 select public.set_notification_preference('event_created', false, true);
@@ -165,7 +171,7 @@ select is((select count(*)::int from public.notification_deliveries d join publi
 select throws_ok($$ select public.claim_push_deliveries('wrong') $$, '42501', null, 'claim needs the Vault secret');
 create temp table claimed as
   select public.claim_push_deliveries((select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret')) as j;
-select is((select jsonb_array_length(j) from claimed), 3, 'claim returns due deliveries');
+select is((select jsonb_array_length(j) from claimed), 4, 'claim returns due deliveries');
 select is((select j -> 0 -> 'subscriptions' -> 0 ->> 'endpoint' from claimed), 'https://push.example/c1',
   'claimed deliveries carry the subscriptions');
 select public.complete_push_deliveries(
@@ -175,7 +181,7 @@ select public.complete_push_deliveries(
    from claimed, jsonb_array_elements(j) with ordinality as x(e, n), lateral (select n - 1 as i) ii));
 select is((select array_agg(status order by status) from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000007c1'),
-  array['sent', 'skipped', 'skipped'], 'sent and gone results are recorded');
+  array['sent', 'skipped', 'skipped', 'skipped'], 'sent and gone results are recorded');
 select is((select count(*)::int from public.push_subscriptions where user_id = '00000000-0000-4000-8000-0000000007c1'), 0,
   'gone subscriptions are deleted');
 

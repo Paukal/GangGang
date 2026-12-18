@@ -1837,6 +1837,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_test_push: { Args: Record<PropertyKey, never>; Returns: undefined };
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
       set_event_pinned: {
         Args: { p_event_id: string; p_pinned: boolean };

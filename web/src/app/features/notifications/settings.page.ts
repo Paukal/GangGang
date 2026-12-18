@@ -40,9 +40,15 @@ interface Pref {
         @switch (service.pushState()) {
           @case ('on') {
             <p>This device gets push notifications.</p>
-            <button mat-stroked-button type="button" (click)="disable()" [disabled]="busy()">
-              Turn off
-            </button>
+            <div class="push-actions">
+              <button mat-flat-button type="button" (click)="test()" [disabled]="busy()">
+                <mat-icon>send</mat-icon>
+                Send test notification
+              </button>
+              <button mat-stroked-button type="button" (click)="disable()" [disabled]="busy()">
+                Turn off
+              </button>
+            </div>
           }
           @case ('off') {
             <p>Get reminders and messages on this device, even when the app is closed.</p>
@@ -155,6 +161,11 @@ interface Pref {
     }
   `,
   styles: `
+    .push-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
     :host {
       display: grid;
       gap: 16px;
@@ -261,6 +272,19 @@ export class SettingsPage {
       await this.service.refreshPushState();
       if (this.service.pushState() !== 'denied')
         this.notify.error(e, 'Could not turn on push notifications.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Sends a push to all of my devices so I can check they get it. */
+  async test(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.data.sendTestPush();
+      this.notify.success('Test sent. It should arrive within a few seconds.');
+    } catch (e) {
+      this.notify.error(e, 'Could not send a test notification.');
     } finally {
       this.busy.set(false);
     }
