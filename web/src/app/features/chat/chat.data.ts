@@ -5,6 +5,11 @@ import type { Tables } from '../../data/database.types';
 
 export type Channel = Tables<'chat_channels'>;
 export type Message = Tables<'chat_messages'>;
+/** One person's reaction to a message; emoji null = removed. */
+export type Reaction = Pick<
+  Tables<'chat_reactions'>,
+  'message_id' | 'user_id' | 'emoji' | 'updated_at'
+>;
 
 export interface ChannelOverview {
   id: string;
@@ -105,6 +110,61 @@ export class ChatData {
   async remove(id: string): Promise<void> {
     const { error } = await this.supabase.rpc('delete_message', { p_message_id: id });
     if (error) throw error;
+  }
+
+  /** Current reactions to the given messages. */
+  async reactions(messageIds: string[]): Promise<Reaction[]> {
+    if (!messageIds.length) return [];
+    const { data, error } = await this.supabase
+      .from('chat_reactions')
+      .select('message_id, user_id, emoji, updated_at')
+      .in('message_id', messageIds);
+    if (error) throw error;
+    return data;
+  }
+
+  /** Reactions in a channel changed after `since` (backfill after reconnecting). */
+  async reactionsChangedSince(channelId: string, since: string): Promise<Reaction[]> {
+    const { data, error } = await this.supabase
+      .from('chat_reactions')
+      .select('message_id, user_id, emoji, updated_at')
+      .eq('channel_id', channelId)
+      .gt('updated_at', since)
+      .limit(500);
+    if (error) throw error;
+    return data;
+  }
+
+  /** Sets the caller's reaction (one per message); null removes it. */
+  async setReaction(messageId: string, emoji: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_reaction', {
+      p_message_id: messageId,
+      p_emoji: emoji as string,
+    });
+    if (error) throw error;
+  }
+
+  /** Live reaction changes in one channel. */
+  reactionChanges(channelId: string): Observable<Reaction> {
+    return new Observable<Reaction>((subscriber) => {
+      const channel = this.supabase
+        .channel(`chat-reactions:${channelId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'chat_reactions',
+            filter: `channel_id=eq.${channelId}`,
+          },
+          (payload) => {
+            if (payload.new && 'message_id' in payload.new)
+              subscriber.next(payload.new as Reaction);
+          },
+        )
+        .subscribe();
+      return () => void this.supabase.removeChannel(channel);
+    });
   }
 
   async markRead(channelId: string, at?: string): Promise<void> {

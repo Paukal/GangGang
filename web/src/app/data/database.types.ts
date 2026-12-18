@@ -169,6 +169,66 @@ export type Database = {
           },
         ];
       };
+      chat_reactions: {
+        Row: {
+          channel_id: string;
+          club_id: string;
+          created_at: string;
+          emoji: string | null;
+          message_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          channel_id: string;
+          club_id: string;
+          created_at?: string;
+          emoji?: string | null;
+          message_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          channel_id?: string;
+          club_id?: string;
+          created_at?: string;
+          emoji?: string | null;
+          message_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_reactions_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_reactions_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_reactions_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_reactions_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_read_states: {
         Row: {
           channel_id: string;
@@ -1836,6 +1896,7 @@ export type Database = {
         Returns: undefined;
       };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
+      set_reaction: { Args: { p_emoji: string; p_message_id: string }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
       set_rsvp: {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };

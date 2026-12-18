@@ -75,7 +75,7 @@ select is(
     
     'send_message(uuid,text,uuid)',
     'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_nickname(uuid,text)',
-    'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)',
+    'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     

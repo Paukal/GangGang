@@ -50,7 +50,7 @@
         <mat-label>Last name</mat-label>
         <input matInput formControlName="last_name" autocomplete="family-name" />
       </mat-form-field>
-      <mat-form-field>
+      <mat-form-field subscriptSizing="dynamic" class="with-hint">
         <mat-label>Nickname (optional)</mat-label>
         <input matInput formControlName="nickname" maxlength="40" />
         <mat-hint>Shown instead of your name. Club members can change it too.</mat-hint>

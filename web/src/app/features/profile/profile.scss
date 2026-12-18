@@ -25,3 +25,8 @@
   padding-block-start: 0;
   border-block-start: 1px solid var(--mat-sys-outline-variant);
 }
+
+// The nickname hint can wrap to two lines on phones; give it room before the next field.
+.details .with-hint {
+  margin-block-end: 16px;
+}

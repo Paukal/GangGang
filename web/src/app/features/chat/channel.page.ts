@@ -13,14 +13,18 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Subject, debounceTime } from 'rxjs';
+import { Clipboard } from '@angular/cdk/clipboard';
+import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
@@ -33,11 +37,23 @@ import { PollCard } from '../polls/poll-card';
 import { openPollCreate } from '../polls/poll-create.dialog';
 import { openPollView } from '../polls/poll-view.dialog';
 import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
-import { ChatData, PAGE_SIZE, type Channel, type Message } from './chat.data';
+import { ChatData, PAGE_SIZE, type Channel, type Message, type Reaction } from './chat.data';
+import {
+  MessageActionsSheet,
+  type MessageAction,
+  type MessageActionsData,
+} from './message-actions.sheet';
 import { ChatService } from './chat.service';
 
 /** A message plus local send state (optimistic sends). */
 type Row = Message & { pending?: boolean; failed?: boolean };
+
+interface Chip {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  names: string;
+}
 
 interface Item {
   type: 'day' | 'message';
@@ -51,12 +67,14 @@ interface Item {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    NgTemplateOutlet,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
     MatIconModule,
     MatMenuModule,
     MatProgressSpinnerModule,
+    MatTooltipModule,
     Avatar,
     PageState,
     PollCard,
@@ -135,7 +153,14 @@ interface Item {
           } @else {
             @let m = it.msg!;
             @if (m.kind === 'system') {
-              <div class="system">
+              <div
+                class="system"
+                (contextmenu)="onContextMenu($event, m)"
+                (pointerdown)="pressStart($event, m)"
+                (pointerup)="pressEnd()"
+                (pointercancel)="pressEnd()"
+                (pointermove)="pressMove($event)"
+              >
                 <mat-icon aria-hidden="true">info</mat-icon>
                 <span>
                   {{ m.body }}
@@ -148,6 +173,11 @@ interface Item {
                 </span>
                 <time class="muted">{{ time(m.created_at) }}</time>
               </div>
+              @if (chips().get(m.id); as list) {
+                <ng-container
+                  *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m, system: true }"
+                />
+              }
             } @else {
               <div class="msg" [class.mine]="m.sender_id === myId()" [class.grouped]="it.grouped">
                 <span class="avatar">
@@ -166,65 +196,87 @@ interface Item {
                     </a>
                   }
                 </span>
-                <div class="bubble" [class.deleted]="m.deleted_at" [class.failed]="m.failed">
-                  @if (!it.grouped && m.sender_id !== myId()) {
-                    <a class="sender" [routerLink]="['/members', m.sender_id]">
-                      {{ senderName(m) }}
-                    </a>
-                  }
-                  @if (m.deleted_at) {
-                    <span class="muted"><em>Message deleted</em></span>
-                  } @else {
-                    <span class="text">{{ m.body }}</span>
-                  }
-                  <span class="meta">
-                    @if (m.edited_at && !m.deleted_at) {
-                      <span>edited ·</span>
+                <div class="body">
+                  <div
+                    class="bubble"
+                    [class.deleted]="m.deleted_at"
+                    [class.failed]="m.failed"
+                    (contextmenu)="onContextMenu($event, m)"
+                    (pointerdown)="pressStart($event, m)"
+                    (pointerup)="pressEnd()"
+                    (pointercancel)="pressEnd()"
+                    (pointermove)="pressMove($event)"
+                  >
+                    @if (!it.grouped && m.sender_id !== myId()) {
+                      <a class="sender" [routerLink]="['/members', m.sender_id]">
+                        {{ senderName(m) }}
+                      </a>
                     }
-                    @if (m.pending) {
-                      <mat-icon inline aria-label="Sending">schedule</mat-icon>
-                    } @else if (m.failed) {
-                      <button type="button" class="retry" (click)="retry(m)">
-                        Not sent · Retry
-                      </button>
+                    @if (m.deleted_at) {
+                      <span class="muted"><em>Message deleted</em></span>
                     } @else {
-                      <time>{{ time(m.created_at) }}</time>
+                      <span class="text">{{ m.body }}</span>
                     }
-                  </span>
+                    <span class="meta">
+                      @if (m.edited_at && !m.deleted_at) {
+                        <span>edited ·</span>
+                      }
+                      @if (m.pending) {
+                        <mat-icon inline aria-label="Sending">schedule</mat-icon>
+                      } @else if (m.failed) {
+                        <button type="button" class="retry" (click)="retry(m)">
+                          Not sent · Retry
+                        </button>
+                      } @else {
+                        <time>{{ time(m.created_at) }}</time>
+                      }
+                    </span>
+                  </div>
+                  @if (chips().get(m.id); as list) {
+                    <ng-container *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m }" />
+                  }
                 </div>
-                @if (
-                  !m.deleted_at &&
-                  !m.pending &&
-                  !m.failed &&
-                  (m.sender_id === myId() || club.isAdmin())
-                ) {
+                @if (!m.deleted_at && !m.pending && !m.failed) {
                   <button
                     mat-icon-button
                     type="button"
                     class="more"
-                    [matMenuTriggerFor]="menu"
-                    aria-label="Message actions"
+                    aria-label="React or more actions"
+                    (click)="openActions(m)"
                   >
-                    <mat-icon>more_horiz</mat-icon>
+                    <mat-icon>add_reaction</mat-icon>
                   </button>
-                  <mat-menu #menu="matMenu">
-                    @if (m.sender_id === myId()) {
-                      <button mat-menu-item type="button" (click)="startEdit(m)">
-                        <mat-icon>edit</mat-icon>
-                        Edit
-                      </button>
-                    }
-                    <button mat-menu-item type="button" (click)="remove(m)">
-                      <mat-icon>delete</mat-icon>
-                      Delete
-                    </button>
-                  </mat-menu>
                 }
               </div>
             }
           }
         }
       </div>
+
+      <ng-template #chipRow let-list let-m="m" let-system="system">
+        <div
+          class="reactions"
+          [class.mine]="m.sender_id === myId() && !system"
+          [class.system-r]="system"
+        >
+          @for (c of list; track c.emoji) {
+            <button
+              type="button"
+              class="chip"
+              [class.on]="c.mine"
+              [attr.aria-pressed]="c.mine"
+              [attr.aria-label]="c.emoji + ' ' + c.count + ': ' + c.names"
+              [matTooltip]="c.names"
+              (click)="toggleReaction(m, c.emoji)"
+            >
+              <span class="e">{{ c.emoji }}</span>
+              @if (c.count > 1) {
+                <span class="n">{{ c.count }}</span>
+              }
+            </button>
+          }
+        </div>
+      </ng-template>
 
       @if (newBelow()) {
         <button class="jump" mat-flat-button type="button" (click)="scrollToBottom(true)">
@@ -427,10 +479,20 @@ interface Item {
     .mine .avatar {
       display: none;
     }
+    .body {
+      display: grid;
+      justify-items: start;
+      min-inline-size: 0;
+      max-inline-size: min(75%, 560px);
+    }
+    .mine .body {
+      justify-items: end;
+    }
     .bubble {
       display: grid;
       gap: 2px;
-      max-inline-size: min(75%, 560px);
+      max-inline-size: 100%;
+      -webkit-touch-callout: none;
       padding: 8px 12px;
       border-radius: 16px;
       background: var(--mat-sys-surface-container-high);
@@ -476,6 +538,43 @@ interface Item {
       color: var(--mat-sys-error);
       cursor: pointer;
     }
+    .reactions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-block: -4px 2px;
+      padding-inline: 8px;
+      position: relative;
+    }
+    .reactions.system-r {
+      justify-content: center;
+      margin-block: 2px 4px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      min-block-size: 26px;
+      padding: 0 7px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 13px;
+      background: var(--mat-sys-surface-container);
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-label-medium);
+      cursor: pointer;
+    }
+    .chip .e {
+      font-size: 15px;
+      line-height: 1;
+    }
+    .chip.on {
+      border-color: var(--mat-sys-primary);
+      background: var(--mat-sys-primary-container);
+      color: var(--mat-sys-on-primary-container);
+    }
+    .system {
+      -webkit-touch-callout: none;
+    }
     .more {
       opacity: 0;
     }
@@ -484,9 +583,10 @@ interface Item {
     .more[aria-expanded='true'] {
       opacity: 1;
     }
+    /* Touch screens: long-press a message instead of a button on every row. */
     @media (hover: none) {
       .more {
-        opacity: 0.6;
+        display: none;
       }
     }
     .jump {
@@ -587,6 +687,8 @@ export class ChannelPage {
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
   private readonly dialog = inject(MatDialog);
+  private readonly sheet = inject(MatBottomSheet);
+  private readonly clipboard = inject(Clipboard);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   protected readonly club = inject(ClubService);
@@ -607,6 +709,34 @@ export class ChannelPage {
   protected readonly connected = signal(true);
   protected readonly newBelow = signal(false);
   protected readonly editing = signal<Row | null>(null);
+  /** message id → (user id → emoji). */
+  protected readonly reactions = signal<Map<string, Map<string, string>>>(new Map());
+  /** message id → chips, most used first. */
+  protected readonly chips = computed(() => {
+    const me = this.myId();
+    const out = new Map<string, Chip[]>();
+    for (const [msgId, byUser] of this.reactions()) {
+      const groups = new Map<string, string[]>();
+      for (const [uid, emoji] of byUser) {
+        const names = groups.get(emoji) ?? [];
+        names.push(uid);
+        groups.set(emoji, names);
+      }
+      if (!groups.size) continue;
+      out.set(
+        msgId,
+        [...groups.entries()]
+          .map(([emoji, uids]) => ({
+            emoji,
+            count: uids.length,
+            mine: !!me && uids.includes(me),
+            names: uids.map((u) => (u === me ? 'You' : this.nameOf(u))).join(', '),
+          }))
+          .sort((a, b) => b.count - a.count),
+      );
+    }
+    return out;
+  });
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly muted = computed(
@@ -655,6 +785,11 @@ export class ChannelPage {
   private readonly readRequests = new Subject<void>();
   /** Newest updated_at seen, for backfill after reconnecting. */
   private lastSeen: string | null = null;
+  /** Newest reaction updated_at seen, for backfill. */
+  private lastReactionSeen: string | null = null;
+  private pressTimer: ReturnType<typeof setTimeout> | null = null;
+  private pressAt: { x: number; y: number } | null = null;
+  private pressFired = false;
   private stickToBottom = true;
 
   constructor() {
@@ -664,6 +799,7 @@ export class ChannelPage {
       if (!clubId) return;
       let sub: { unsubscribe(): void } | null = null;
       let pollSub: { unsubscribe(): void } | null = null;
+      let reactSub: { unsubscribe(): void } | null = null;
       let alive = true;
       untracked(() => {
         this.reset();
@@ -677,6 +813,9 @@ export class ChannelPage {
               if (ok && (wasDown || this.lastSeen)) void this.backfill(channel.id);
             })
             .subscribe((m) => this.upsert(m));
+          reactSub = this.data
+            .reactionChanges(channel.id)
+            .subscribe((r) => this.applyReactions([r]));
           void this.loadPolls();
           pollSub = this.pollsData
             .changes(clubId, `chat:${channel.id}`)
@@ -688,6 +827,7 @@ export class ChannelPage {
         alive = false;
         sub?.unsubscribe();
         pollSub?.unsubscribe();
+        reactSub?.unsubscribe();
         this.chat.openChannelId.set(null);
       });
     });
@@ -713,6 +853,8 @@ export class ChannelPage {
     this.channel.set(null);
     this.messages.set([]);
     this.polls.set([]);
+    this.reactions.set(new Map());
+    this.lastReactionSeen = null;
     this.pollsExpanded.set(null);
     this.notFound.set(false);
     this.loadError.set(false);
@@ -744,6 +886,7 @@ export class ChannelPage {
       this.channel.set(channel);
       this.messages.set(page.reverse());
       this.hasOlder.set(page.length === PAGE_SIZE);
+      void this.loadReactions(page.map((m) => m.id));
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
@@ -767,6 +910,7 @@ export class ChannelPage {
       const page = await this.data.messages(channel.id, oldest);
       this.messages.update((list) => [...page.reverse(), ...list]);
       this.hasOlder.set(page.length === PAGE_SIZE);
+      void this.loadReactions(page.map((m) => m.id));
       // Keep the view where it was after prepending.
       afterNextRender(
         () => {
@@ -786,6 +930,10 @@ export class ChannelPage {
     try {
       const changed = await this.data.changedSince(channelId, this.lastSeen);
       for (const m of changed) this.upsert(m);
+      if (this.lastReactionSeen)
+        this.applyReactions(
+          await this.data.reactionsChangedSince(channelId, this.lastReactionSeen),
+        );
     } catch (e) {
       console.warn('Backfill failed', e);
     }
@@ -929,6 +1077,134 @@ export class ChannelPage {
       list.map((x) => (x.client_id === m.client_id ? { ...x, pending: true, failed: false } : x)),
     );
     void this.deliver({ ...m, pending: true, failed: false });
+  }
+
+  private async loadReactions(ids: string[]): Promise<void> {
+    try {
+      this.applyReactions(await this.data.reactions(ids));
+    } catch (e) {
+      console.warn('Could not load reactions', e);
+    }
+  }
+
+  private applyReactions(list: Reaction[]): void {
+    if (!list.length) return;
+    this.reactions.update((prev) => {
+      const next = new Map(prev);
+      for (const r of list) {
+        if (!this.lastReactionSeen || r.updated_at > this.lastReactionSeen)
+          this.lastReactionSeen = r.updated_at;
+        const byUser = new Map(next.get(r.message_id) ?? []);
+        if (r.emoji) byUser.set(r.user_id, r.emoji);
+        else byUser.delete(r.user_id);
+        if (byUser.size) next.set(r.message_id, byUser);
+        else next.delete(r.message_id);
+      }
+      return next;
+    });
+    // Chips make the last messages taller; stay pinned to the bottom if we were there.
+    if (this.stickToBottom) this.scrollToBottom(false);
+  }
+
+  private nameOf(userId: string): string {
+    const m = this.members().get(userId);
+    return m ? displayName(m.profile) : 'Former member';
+  }
+
+  private myReaction(m: Row): string | null {
+    const me = this.myId();
+    return (me && this.reactions().get(m.id)?.get(me)) || null;
+  }
+
+  /** Tapping a chip: same emoji as mine removes it, another one switches to it. */
+  protected toggleReaction(m: Row, emoji: string): void {
+    if (this.channel()?.is_archived) return;
+    void this.react(m, this.myReaction(m) === emoji ? null : emoji);
+  }
+
+  private async react(m: Row, emoji: string | null): Promise<void> {
+    const me = this.myId();
+    if (!me) return;
+    const before = this.myReaction(m);
+    const stamp = new Date().toISOString();
+    // Optimistic; realtime confirms (or the catch rolls back).
+    this.applyReactions([{ message_id: m.id, user_id: me, emoji, updated_at: stamp }]);
+    try {
+      await this.data.setReaction(m.id, emoji);
+    } catch (e) {
+      this.applyReactions([{ message_id: m.id, user_id: me, emoji: before, updated_at: stamp }]);
+      this.notify.error(e, 'Could not save the reaction.');
+    }
+  }
+
+  protected openActions(m: Row): void {
+    if (m.pending || m.failed || m.deleted_at) return;
+    const mine = m.sender_id === this.myId();
+    const user = m.kind === 'user';
+    const byUser = this.reactions().get(m.id);
+    const data: MessageActionsData = {
+      mine: this.myReaction(m),
+      canReact: !this.channel()?.is_archived,
+      canCopy: !!m.body,
+      canEdit: user && mine,
+      canDelete: user && (mine || this.club.isAdmin()),
+      reactors: byUser
+        ? [...byUser.entries()].map(([uid, emoji]) => ({
+            name: uid === this.myId() ? 'You' : this.nameOf(uid),
+            emoji,
+          }))
+        : [],
+    };
+    this.sheet
+      .open<MessageActionsSheet, MessageActionsData, MessageAction>(MessageActionsSheet, {
+        data,
+        ariaLabel: 'Message actions',
+      })
+      .afterDismissed()
+      .subscribe((a) => {
+        if (!a) return;
+        if (a.type === 'react') void this.react(m, a.emoji);
+        else if (a.type === 'copy') {
+          if (this.clipboard.copy(m.body)) this.notify.success('Copied');
+        } else if (a.type === 'edit') this.startEdit(m);
+        else if (a.type === 'delete') void this.remove(m);
+      });
+  }
+
+  /** Right-click, or long-press on Android (which fires contextmenu). */
+  protected onContextMenu(e: Event, m: Row): void {
+    e.preventDefault();
+    if (this.pressFired) return;
+    this.cancelPress();
+    this.openActions(m);
+  }
+
+  /** Long-press for touch screens that don't fire contextmenu (iOS). */
+  protected pressStart(e: PointerEvent, m: Row): void {
+    if (e.pointerType !== 'touch') return;
+    this.cancelPress();
+    this.pressFired = false;
+    this.pressAt = { x: e.clientX, y: e.clientY };
+    this.pressTimer = setTimeout(() => {
+      this.pressFired = true;
+      this.openActions(m);
+      setTimeout(() => (this.pressFired = false), 800);
+    }, 500);
+  }
+
+  protected pressMove(e: PointerEvent): void {
+    if (this.pressAt && Math.hypot(e.clientX - this.pressAt.x, e.clientY - this.pressAt.y) > 10)
+      this.cancelPress();
+  }
+
+  protected pressEnd(): void {
+    this.cancelPress();
+  }
+
+  private cancelPress(): void {
+    if (this.pressTimer) clearTimeout(this.pressTimer);
+    this.pressTimer = null;
+    this.pressAt = null;
   }
 
   protected startEdit(m: Row): void {
