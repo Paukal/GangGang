@@ -3,6 +3,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatToolbarModule } from '@angular/material/toolbar';
+import { PresenceService } from '../presence.service';
 import { ClubService, displayName } from '../club.service';
 import { ThemeService } from '../theme.service';
 import { Avatar } from '../../shared/ui/avatar';
@@ -51,6 +52,8 @@ export class Shell {
   ];
 
   constructor() {
+    // Starts online status for the signed-in member.
+    inject(PresenceService);
     // The profile's stored theme wins over the device-local default.
     effect(() => this.theme.set(this.profile()?.theme));
   }

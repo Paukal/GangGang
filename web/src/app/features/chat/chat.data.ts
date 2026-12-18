@@ -40,6 +40,11 @@ export interface ChannelOverview {
 
 export const PAGE_SIZE = 40;
 
+export interface ReadState {
+  user_id: string;
+  last_read_at: string;
+}
+
 /** The club's own channels: always for everyone and permanent. */
 export const PROTECTED_CHANNELS = ['general', 'weekly', 'trips', 'announcements'];
 
@@ -276,6 +281,40 @@ export class ChatData {
           (payload) => {
             if (payload.new && 'message_id' in payload.new)
               subscriber.next(payload.new as Reaction);
+          },
+        )
+        .subscribe();
+      return () => void this.supabase.removeChannel(channel);
+    });
+  }
+
+  /** When each person last read the channel (for "seen by"). */
+  async readStates(channelId: string): Promise<ReadState[]> {
+    const { data, error } = await this.supabase
+      .from('chat_read_states')
+      .select('user_id, last_read_at')
+      .eq('channel_id', channelId);
+    if (error) throw error;
+    return data;
+  }
+
+  /** Live read-state changes in a channel. */
+  readStateChanges(channelId: string): Observable<ReadState> {
+    return new Observable<ReadState>((subscriber) => {
+      const channel = this.supabase
+        .channel(`chat-reads:${channelId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'chat_read_states',
+            filter: `channel_id=eq.${channelId}`,
+          },
+          (payload) => {
+            const row = payload.new as Partial<ReadState> | undefined;
+            if (row?.user_id && row.last_read_at)
+              subscriber.next({ user_id: row.user_id, last_read_at: row.last_read_at });
           },
         )
         .subscribe();

@@ -9,7 +9,13 @@ export type MemberRow = Pick<
 > & {
   profile: Pick<
     Tables<'profiles'>,
-    'first_name' | 'last_name' | 'nickname' | 'email' | 'avatar_path' | 'avatar_url'
+    | 'first_name'
+    | 'last_name'
+    | 'nickname'
+    | 'email'
+    | 'avatar_path'
+    | 'avatar_url'
+    | 'last_seen_at'
   >;
 };
 
@@ -27,7 +33,7 @@ export class MembersData {
     const { data, error } = await this.supabase
       .from('club_members')
       .select(
-        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url)',
+        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url, last_seen_at)',
       )
       .eq('club_id', clubId)
       .in('status', statuses);
@@ -42,7 +48,7 @@ export class MembersData {
     const { data, error } = await this.supabase
       .from('club_members')
       .select(
-        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url, birthday)',
+        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url, last_seen_at, birthday)',
       )
       .eq('club_id', clubId)
       .eq('user_id', userId)

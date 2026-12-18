@@ -50,7 +50,7 @@ select is(
   array[
     'accept_invitation_token(text)','add_poll_option(uuid,text)','can_access_chat_photo(text,boolean)',
     'can_access_week(uuid)','can_manage_channel(uuid)',
-    'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_typing_topic(text)',
+    'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
     'chat_overview(uuid)',
     'club_week_start(uuid,timestamp with time zone)',
@@ -81,7 +81,7 @@ select is(
     
     'shares_club_with(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
-    'take_over_organizer(uuid)',
+    'take_over_organizer(uuid)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',
     'update_event(uuid,event_category,text,text,timestamp with time zone,timestamp with time zone,text,text,uuid)',
     'week_summary(uuid)'

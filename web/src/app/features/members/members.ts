@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatListModule } from '@angular/material/list';
 import { ClubService, displayName } from '../../core/club.service';
+import { PresenceService, activeLabel } from '../../core/presence.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
 import { InvitePanel } from '../invitations/invite-panel';
@@ -33,10 +34,15 @@ import { MembersData, type MemberRow } from './members.data';
                 [path]="m.profile.avatar_path"
                 [url]="m.profile.avatar_url"
                 [name]="name(m)"
+                [presenceOf]="m.user_id"
               />
               <span matListItemTitle>{{ name(m) }}</span>
               <!-- prettier-ignore -->
               <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
+              @if (active(m); as a) {
+                <!-- prettier-ignore -->
+                <span matListItemLine class="muted" [class.now]="presence.isOnline(m.user_id)">{{ a }}</span>
+              }
             </a>
           }
         </mat-nav-list>
@@ -52,6 +58,9 @@ import { MembersData, type MemberRow } from './members.data';
       display: block;
       margin-block-start: 16px;
     }
+    .now {
+      color: var(--mat-sys-primary);
+    }
   `,
 })
 export class MembersPage {
@@ -60,7 +69,10 @@ export class MembersPage {
 
   protected readonly members = signal<MemberRow[] | null>(null);
   protected readonly error = signal(false);
+  protected readonly presence = inject(PresenceService);
   protected readonly name = (m: MemberRow) => displayName(m.profile);
+  protected readonly active = (m: MemberRow) =>
+    activeLabel(this.presence.isOnline(m.user_id), m.profile.last_seen_at);
 
   constructor() {
     void this.load();

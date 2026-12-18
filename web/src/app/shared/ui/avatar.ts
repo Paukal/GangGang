@@ -8,6 +8,7 @@ import {
   input,
   signal,
 } from '@angular/core';
+import { PresenceService } from '../../core/presence.service';
 import { SUPABASE } from '../../core/supabase';
 
 /** Signed URLs for the private avatars bucket, cached and de-duplicated. */
@@ -37,27 +38,40 @@ export class AvatarUrlService {
   selector: 'app-avatar',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (src(); as url) {
-      <img [src]="url" [alt]="name()" referrerpolicy="no-referrer" (error)="src.set(null)" />
-    } @else {
-      <span aria-hidden="true">{{ initials() }}</span>
+    <span class="face">
+      @if (src(); as url) {
+        <img [src]="url" [alt]="name()" referrerpolicy="no-referrer" (error)="src.set(null)" />
+      } @else {
+        <span aria-hidden="true">{{ initials() }}</span>
+      }
+    </span>
+    @if (presenceOf()) {
+      <span class="dot" [class.on]="online()" aria-hidden="true"></span>
     }
   `,
   host: {
     '[style.--size.px]': 'size()',
-    '[attr.title]': 'name()',
+    '[attr.title]': 'label()',
     role: 'img',
-    '[attr.aria-label]': 'name()',
+    '[attr.aria-label]': 'label()',
   },
   styles: `
     :host {
-      display: inline-grid;
-      place-items: center;
+      position: relative;
+      display: inline-block;
       inline-size: var(--size);
       block-size: var(--size);
+      flex: none;
+      /* Round, so rings drawn around it (box-shadow) stay round; the dot isn't clipped. */
+      border-radius: 50%;
+    }
+    .face {
+      display: grid;
+      place-items: center;
+      inline-size: 100%;
+      block-size: 100%;
       border-radius: 50%;
       overflow: hidden;
-      flex: none;
       background: var(--mat-sys-primary-container);
       color: var(--mat-sys-on-primary-container);
       font: var(--mat-sys-label-large);
@@ -68,6 +82,21 @@ export class AvatarUrlService {
       inline-size: 100%;
       block-size: 100%;
       object-fit: cover;
+    }
+    /* Online (green) / offline (grey) dot, ringed in the page colour. */
+    .dot {
+      position: absolute;
+      inset-inline-end: -1px;
+      inset-block-end: -1px;
+      inline-size: max(8px, calc(var(--size) * 0.28));
+      block-size: max(8px, calc(var(--size) * 0.28));
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 2px solid var(--mat-sys-surface);
+      background: var(--mat-sys-outline);
+    }
+    .dot.on {
+      background: var(--app-online);
     }
   `,
 })
@@ -80,6 +109,14 @@ export class Avatar {
   readonly url = input<string | null>(null);
   readonly name = input('');
   readonly size = input(40);
+  /** Member id: shows a green (online) or grey (offline) dot. */
+  readonly presenceOf = input<string | null>(null);
+
+  private readonly presence = inject(PresenceService);
+  protected readonly online = computed(() => this.presence.isOnline(this.presenceOf()));
+  protected readonly label = computed(() =>
+    this.presenceOf() ? `${this.name()}${this.online() ? ' (online)' : ''}` : this.name(),
+  );
 
   protected readonly src = signal<string | null>(null);
   protected readonly initials = computed(

@@ -48,9 +48,12 @@ import {
   type Channel,
   type Message,
   type Reaction,
+  type ReadState,
   type TypingLink,
 } from './chat.data';
 import { ChatPhotos } from './chat-photos';
+import { PeopleRow, type Person } from './people';
+import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { TypingIndicator, type Typer } from './typing-indicator';
 import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
@@ -106,6 +109,7 @@ interface Item {
     PollCard,
     ChatPhotos,
     TypingIndicator,
+    PeopleRow,
   ],
   template: `
     @if (notFound()) {
@@ -159,6 +163,15 @@ interface Item {
             </p>
           }
         </div>
+        @if (onlinePeople().length) {
+          <app-people-row
+            [people]="onlinePeople()"
+            title="Online now"
+            [max]="3"
+            [size]="24"
+            [dots]="true"
+          />
+        }
         @if (!connected()) {
           <mat-icon class="offline" aria-label="Reconnecting" title="Reconnecting…">
             cloud_off
@@ -255,6 +268,7 @@ interface Item {
                         [url]="sender(m)?.profile?.avatar_url ?? null"
                         [name]="senderName(m)"
                         [size]="32"
+                        [presenceOf]="m.sender_id"
                       />
                     </a>
                   }
@@ -315,6 +329,11 @@ interface Item {
                     <mat-icon>add_reaction</mat-icon>
                   </button>
                 }
+              </div>
+            }
+            @if (seenBy().get(m.id); as seen) {
+              <div class="chat-seen">
+                <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
               </div>
             }
           }
@@ -947,6 +966,96 @@ export class ChannelPage {
     if (!c || isProtectedChannel(c) || this.club.membership()?.status !== 'active') return false;
     return this.club.isAdmin() || c.created_by === this.myId();
   });
+  private readonly presence = inject(PresenceService);
+  /** When each person last read this channel. */
+  private readonly readStates = signal<ReadonlyMap<string, number>>(new Map());
+  /** Picked members of a private channel (null for channels open to everyone). */
+  private readonly pickedIds = signal<ReadonlySet<string> | null>(null);
+
+  /** Can this member see the channel (everyone, or picked for a private one)? */
+  private inChannel(userId: string): boolean {
+    const picked = this.pickedIds();
+    return this.members().has(userId) && (!picked || picked.has(userId));
+  }
+
+  private person(userId: string): Person | null {
+    const m = this.members().get(userId);
+    return m
+      ? {
+          id: userId,
+          name: displayName(m.profile),
+          avatarPath: m.profile.avatar_path,
+          avatarUrl: m.profile.avatar_url,
+        }
+      : null;
+  }
+
+  /** Others online who can see this channel. */
+  protected readonly onlinePeople = computed(() => {
+    const me = this.myId();
+    const out: Person[] = [];
+    for (const id of this.presence.online()) {
+      if (id === me || !this.inChannel(id)) continue;
+      const p = this.person(id);
+      if (p) out.push(p);
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'lt'));
+  });
+
+  /** Message id → people whose latest seen message it is (not you, not its author). */
+  protected readonly seenBy = computed(() => {
+    const out = new Map<string, Person[]>();
+    const msgs = this.items()
+      .map((it) => it.msg)
+      .filter((m): m is Row => !!m && !m.pending && !m.failed);
+    if (!msgs.length) return out;
+    const me = this.myId();
+    for (const [uid, at] of this.readStates()) {
+      if (uid === me || !this.inChannel(uid)) continue;
+      let target: Row | undefined;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (Date.parse(msgs[i]!.created_at) <= at) {
+          target = msgs[i];
+          break;
+        }
+      }
+      if (!target || target.sender_id === uid) continue;
+      const p = this.person(uid);
+      if (!p) continue;
+      const list = out.get(target.id) ?? [];
+      list.push(p);
+      out.set(target.id, list);
+    }
+    return out;
+  });
+
+  private applyReadStates(rows: ReadState[]): void {
+    const next = new Map(this.readStates());
+    for (const r of rows) {
+      const at = Date.parse(r.last_read_at);
+      if (!(next.get(r.user_id)! >= at)) next.set(r.user_id, at);
+    }
+    this.readStates.set(next);
+    // "Seen by" pictures add height under the last message: stay at the bottom.
+    if (this.stickToBottom) this.scrollToBottom(false);
+  }
+
+  private async loadReaders(channel: Channel): Promise<void> {
+    try {
+      const [states, picked] = await Promise.all([
+        this.data.readStates(channel.id),
+        channel.visibility === 'members'
+          ? this.data.channelMemberIds(channel.id)
+          : Promise.resolve(null),
+      ]);
+      if (this.channel()?.id !== channel.id) return;
+      this.pickedIds.set(picked ? new Set(picked) : null);
+      this.applyReadStates(states);
+    } catch (e) {
+      console.warn('Could not load read states', e);
+    }
+  }
+
   protected readonly expiry = computed(() =>
     expiryLabel(this.channel()?.expires_at ?? null, this.now()),
   );
@@ -1016,6 +1125,7 @@ export class ChannelPage {
       let sub: { unsubscribe(): void } | null = null;
       let pollSub: { unsubscribe(): void } | null = null;
       let reactSub: { unsubscribe(): void } | null = null;
+      let readSub: { unsubscribe(): void } | null = null;
       let alive = true;
       untracked(() => {
         this.reset();
@@ -1032,6 +1142,10 @@ export class ChannelPage {
           reactSub = this.data
             .reactionChanges(channel.id)
             .subscribe((r) => this.applyReactions([r]));
+          readSub = this.data
+            .readStateChanges(channel.id)
+            .subscribe((r) => this.applyReadStates([r]));
+          void this.loadReaders(channel);
           const me = this.myId();
           if (me) {
             this.typingLink = this.data.typing(channel.id, me);
@@ -1049,6 +1163,9 @@ export class ChannelPage {
         sub?.unsubscribe();
         pollSub?.unsubscribe();
         reactSub?.unsubscribe();
+        readSub?.unsubscribe();
+        this.readStates.set(new Map());
+        this.pickedIds.set(null);
         this.typingLink?.close();
         this.typingLink = null;
         this.clearTyping();
@@ -1603,6 +1720,7 @@ export class ChannelPage {
     const saved = await firstValueFrom(ref.afterClosed());
     if (!saved) return;
     this.channel.set(saved);
+    void this.loadReaders(saved);
     await this.chat.refresh();
   }
 

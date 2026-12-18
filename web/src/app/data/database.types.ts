@@ -1123,6 +1123,7 @@ export type Database = {
           first_name: string;
           id: string;
           last_name: string;
+          last_seen_at: string | null;
           nickname: string | null;
           theme: string;
           updated_at: string;
@@ -1137,6 +1138,7 @@ export type Database = {
           first_name?: string;
           id: string;
           last_name?: string;
+          last_seen_at?: string | null;
           nickname?: string | null;
           theme?: string;
           updated_at?: string;
@@ -1150,6 +1152,7 @@ export type Database = {
           first_name?: string;
           id?: string;
           last_name?: string;
+          last_seen_at?: string | null;
           nickname?: string | null;
           theme?: string;
           updated_at?: string;
@@ -1469,6 +1472,7 @@ export type Database = {
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
       can_see_channel: { Args: { p_channel_id: string }; Returns: boolean };
       can_see_poll: { Args: { p_poll_id: string }; Returns: boolean };
+      can_use_presence_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_typing_topic: { Args: { p_topic: string }; Returns: boolean };
       cancel_event: {
         Args: { p_event_id: string; p_reason?: string };
@@ -2021,6 +2025,7 @@ export type Database = {
           first_name: string;
           id: string;
           last_name: string;
+          last_seen_at: string | null;
           nickname: string | null;
           theme: string;
           updated_at: string;
@@ -2077,6 +2082,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      touch_last_seen: { Args: Record<PropertyKey, never>; Returns: undefined };
       update_channel: {
         Args: { p_archived: boolean; p_channel_id: string; p_description: string; p_name: string };
         Returns: {

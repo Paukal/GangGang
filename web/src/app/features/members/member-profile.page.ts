@@ -18,6 +18,7 @@ import { MatInputModule } from '@angular/material/input';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, realName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
+import { PresenceService, activeLabel } from '../../core/presence.service';
 import { formatDate } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
@@ -57,11 +58,15 @@ import { MembersData, type MemberDetail } from './members.data';
             [url]="m.profile.avatar_url"
             [name]="name()"
             [size]="88"
+            [presenceOf]="m.user_id"
           />
           <div class="names">
             <h1>{{ name() }}</h1>
             @if (m.profile.nickname) {
               <p class="muted">{{ real() }}</p>
+            }
+            @if (active(); as a) {
+              <p class="active" [class.now]="online()">{{ a }}</p>
             }
             <p class="badges">
               @if (m.role === 'admin') {
@@ -164,6 +169,14 @@ import { MembersData, type MemberDetail } from './members.data';
     .names {
       min-inline-size: 0;
     }
+    .active {
+      margin: 4px 0 0;
+      font: var(--mat-sys-body-small);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .active.now {
+      color: var(--mat-sys-primary);
+    }
     .names h1 {
       margin: 0;
       font: var(--mat-sys-headline-small);
@@ -241,6 +254,11 @@ export class MemberProfilePage {
   protected draft = '';
 
   protected readonly name = computed(() => displayName(this.member()?.profile));
+  private readonly presence = inject(PresenceService);
+  protected readonly online = computed(() => this.presence.isOnline(this.member()?.user_id));
+  protected readonly active = computed(() =>
+    activeLabel(this.online(), this.member()?.profile.last_seen_at),
+  );
   protected readonly real = computed(() => realName(this.member()?.profile));
   protected readonly isMe = computed(() => this.member()?.user_id === this.auth.user()?.id);
   protected readonly birthday = computed(() => {
