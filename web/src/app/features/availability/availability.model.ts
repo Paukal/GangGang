@@ -43,7 +43,7 @@ export interface WeekSummary {
   submitted_count: number;
   days: { day: number; available: number; maybe: number; unavailable: number }[];
   top_days: number[];
-  missing: { user_id: string; first_name: string; last_name: string }[];
+  missing: { user_id: string; first_name: string; last_name: string; nickname?: string | null }[];
   mood: { count: number; average: number | null; distribution: Record<string, number> };
 }
 

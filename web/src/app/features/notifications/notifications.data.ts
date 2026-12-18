@@ -32,6 +32,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
     items: [
       { key: 'chat_message', label: 'New chat messages' },
       { key: 'announcement', label: 'Announcements' },
+      { key: 'poll', label: 'New polls' },
     ],
   },
 ];
@@ -49,6 +50,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   monthly_table_reminder: 'restaurant',
   chat_message: 'chat_bubble',
   announcement: 'campaign',
+  poll: 'ballot',
 };
 
 @Injectable({ providedIn: 'root' })

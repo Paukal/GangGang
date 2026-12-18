@@ -29,6 +29,10 @@ import { Avatar } from '../../shared/ui/avatar';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { MembersData, type MemberRow } from '../members/members.data';
+import { PollCard } from '../polls/poll-card';
+import { openPollCreate } from '../polls/poll-create.dialog';
+import { openPollView } from '../polls/poll-view.dialog';
+import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
 import { ChatData, PAGE_SIZE, type Channel, type Message } from './chat.data';
 import { ChatService } from './chat.service';
 
@@ -55,6 +59,7 @@ interface Item {
     MatProgressSpinnerModule,
     Avatar,
     PageState,
+    PollCard,
   ],
   template: `
     @if (notFound()) {
@@ -137,6 +142,9 @@ interface Item {
                   @if (linkOf(m); as url) {
                     <a [routerLink]="url">Open</a>
                   }
+                  @if (pollOf(m); as pollId) {
+                    <button type="button" class="link" (click)="viewPoll(pollId)">View poll</button>
+                  }
                 </span>
                 <time class="muted">{{ time(m.created_at) }}</time>
               </div>
@@ -144,17 +152,25 @@ interface Item {
               <div class="msg" [class.mine]="m.sender_id === myId()" [class.grouped]="it.grouped">
                 <span class="avatar">
                   @if (!it.grouped && m.sender_id !== myId()) {
-                    <app-avatar
-                      [path]="sender(m)?.profile?.avatar_path ?? null"
-                      [url]="sender(m)?.profile?.avatar_url ?? null"
-                      [name]="senderName(m)"
-                      [size]="32"
-                    />
+                    <a
+                      class="who"
+                      [routerLink]="['/members', m.sender_id]"
+                      [attr.aria-label]="'Profile of ' + senderName(m)"
+                    >
+                      <app-avatar
+                        [path]="sender(m)?.profile?.avatar_path ?? null"
+                        [url]="sender(m)?.profile?.avatar_url ?? null"
+                        [name]="senderName(m)"
+                        [size]="32"
+                      />
+                    </a>
                   }
                 </span>
                 <div class="bubble" [class.deleted]="m.deleted_at" [class.failed]="m.failed">
                   @if (!it.grouped && m.sender_id !== myId()) {
-                    <span class="sender">{{ senderName(m) }}</span>
+                    <a class="sender" [routerLink]="['/members', m.sender_id]">
+                      {{ senderName(m) }}
+                    </a>
                   }
                   @if (m.deleted_at) {
                     <span class="muted"><em>Message deleted</em></span>
@@ -217,6 +233,46 @@ interface Item {
         </button>
       }
 
+      @if (openPolls().length) {
+        <section class="polls" aria-label="Open polls">
+          <button
+            type="button"
+            class="polls-head"
+            (click)="pollsExpanded.set(!showPolls())"
+            [attr.aria-expanded]="showPolls()"
+          >
+            <mat-icon aria-hidden="true">ballot</mat-icon>
+            <span class="grow">
+              @if (showPolls()) {
+                {{ openPolls().length === 1 ? 'Open poll' : openPolls().length + ' open polls' }}
+              } @else {
+                {{
+                  openPolls().length === 1
+                    ? openPolls()[0].question
+                    : openPolls().length + ' open polls'
+                }}
+              }
+            </span>
+            <mat-icon aria-hidden="true">
+              {{ showPolls() ? 'expand_more' : 'expand_less' }}
+            </mat-icon>
+          </button>
+          @if (showPolls()) {
+            <div class="polls-body">
+              @for (p of openPolls(); track p.id) {
+                <app-poll-card
+                  [poll]="p"
+                  [members]="members()"
+                  [myId]="myId()"
+                  [now]="now()"
+                  (changed)="loadPolls()"
+                />
+              }
+            </div>
+          }
+        </section>
+      }
+
       @if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost()) {
@@ -228,6 +284,16 @@ interface Item {
               <button mat-button type="button" (click)="cancelEdit()">Cancel</button>
             </div>
           }
+          <button
+            mat-icon-button
+            type="button"
+            class="poll-btn"
+            (click)="newPoll()"
+            [disabled]="!!editing()"
+            aria-label="New poll"
+          >
+            <mat-icon>ballot</mat-icon>
+          </button>
           <textarea
             #box
             formControlName="body"
@@ -380,6 +446,15 @@ interface Item {
     .sender {
       font: var(--mat-sys-label-medium);
       color: var(--mat-sys-primary);
+      text-decoration: none;
+      justify-self: start;
+    }
+    .sender:hover {
+      text-decoration: underline;
+    }
+    .who {
+      display: block;
+      border-radius: 50%;
     }
     .text {
       white-space: pre-wrap;
@@ -422,7 +497,7 @@ interface Item {
     }
     .composer {
       display: grid;
-      grid-template-columns: 1fr auto;
+      grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: end;
       gap: 4px;
       padding-block-start: 8px;
@@ -449,6 +524,54 @@ interface Item {
     textarea:focus {
       outline: 2px solid var(--mat-sys-primary);
       outline-offset: -1px;
+    }
+    .system .link {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .polls {
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
+      padding-block-start: 4px;
+    }
+    .polls-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      inline-size: 100%;
+      padding: 8px 4px;
+      border: 0;
+      background: none;
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-title-small);
+      text-align: start;
+      cursor: pointer;
+    }
+    .polls-head mat-icon:first-child {
+      color: var(--mat-sys-primary);
+    }
+    .polls-head .grow {
+      flex: 1;
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .polls-body {
+      display: grid;
+      gap: 16px;
+      max-block-size: 40dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 4px 4px 12px;
+    }
+    .polls-body app-poll-card + app-poll-card {
+      padding-block-start: 16px;
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
     }
     .note {
       text-align: center;
@@ -489,6 +612,18 @@ export class ChannelPage {
   protected readonly muted = computed(
     () => this.chat.channels()?.find((c) => c.id === this.channel()?.id)?.muted ?? false,
   );
+  private readonly pollsData = inject(PollsData);
+  protected readonly polls = signal<Poll[]>([]);
+  /** Ticks so deadlines take polls out of the pinned bar without a reload. */
+  protected readonly now = signal(Date.now());
+  protected readonly openPolls = computed(() =>
+    this.polls().filter((p) => isPollOpen(p, this.now())),
+  );
+  /** null = default: one poll is shown open, several start collapsed. */
+  protected readonly pollsExpanded = signal<boolean | null>(null);
+  protected readonly showPolls = computed(
+    () => this.pollsExpanded() ?? this.openPolls().length === 1,
+  );
   protected readonly canPost = computed(
     () => this.channel()?.kind !== 'announcements' || this.club.isAdmin(),
   );
@@ -528,6 +663,7 @@ export class ChannelPage {
       const clubId = this.club.clubId();
       if (!clubId) return;
       let sub: { unsubscribe(): void } | null = null;
+      let pollSub: { unsubscribe(): void } | null = null;
       let alive = true;
       untracked(() => {
         this.reset();
@@ -541,11 +677,17 @@ export class ChannelPage {
               if (ok && (wasDown || this.lastSeen)) void this.backfill(channel.id);
             })
             .subscribe((m) => this.upsert(m));
+          void this.loadPolls();
+          pollSub = this.pollsData
+            .changes(clubId, `chat:${channel.id}`)
+            .pipe(debounceTime(250))
+            .subscribe(() => void this.loadPolls());
         });
       });
       onCleanup(() => {
         alive = false;
         sub?.unsubscribe();
+        pollSub?.unsubscribe();
         this.chat.openChannelId.set(null);
       });
     });
@@ -559,7 +701,9 @@ export class ChannelPage {
       }
     };
     document.addEventListener('visibilitychange', onVisible);
+    const tick = setInterval(() => this.now.set(Date.now()), 30_000);
     this.destroyRef.onDestroy(() => {
+      clearInterval(tick);
       document.removeEventListener('visibilitychange', onVisible);
       this.readRequests.complete();
     });
@@ -568,6 +712,8 @@ export class ChannelPage {
   private reset(): void {
     this.channel.set(null);
     this.messages.set([]);
+    this.polls.set([]);
+    this.pollsExpanded.set(null);
     this.notFound.set(false);
     this.loadError.set(false);
     this.loaded.set(false);
@@ -858,6 +1004,41 @@ export class ChannelPage {
   protected senderName(m: Row): string {
     const s = this.sender(m);
     return s ? displayName(s.profile) : 'Former member';
+  }
+
+  async loadPolls(): Promise<void> {
+    const id = this.channel()?.id;
+    if (!id) return;
+    try {
+      const polls = await this.pollsData.openForChannel(id);
+      if (id === this.channel()?.id) this.polls.set(polls);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  protected async newPoll(): Promise<void> {
+    const c = this.channel();
+    const clubId = this.club.clubId();
+    if (!c || !clubId) return;
+    const id = await openPollCreate(this.dialog, {
+      clubId,
+      channelId: c.id,
+      where: `In ${c.name}`,
+    });
+    if (id) {
+      this.pollsExpanded.set(true);
+      await this.loadPolls();
+    }
+  }
+
+  protected pollOf(m: Row): string | null {
+    const id = (m.payload as { poll_id?: unknown } | null)?.poll_id;
+    return typeof id === 'string' ? id : null;
+  }
+
+  protected viewPoll(pollId: string): void {
+    openPollView(this.dialog, { pollId, members: this.members() });
   }
 
   protected linkOf(m: Row): string | null {

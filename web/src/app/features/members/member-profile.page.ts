@@ -1,0 +1,302 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { AuthService } from '../../core/auth.service';
+import { ClubService, displayName, realName } from '../../core/club.service';
+import { NotifyService } from '../../core/notify.service';
+import { formatDate } from '../../shared/time/club-time';
+import { Avatar } from '../../shared/ui/avatar';
+import { PageState } from '../../shared/ui/page-state';
+import { MembersData, type MemberDetail } from './members.data';
+
+/** A fellow member's profile: names, nickname (editable by anyone), contact, dates. */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    FormsModule,
+    RouterLink,
+    MatButtonModule,
+    MatCardModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    Avatar,
+    PageState,
+  ],
+  template: `
+    <a mat-button routerLink="/members" class="back">
+      <mat-icon>arrow_back</mat-icon>
+      Members
+    </a>
+
+    @if (error()) {
+      <app-page-state kind="error" title="Couldn't load this member" (retry)="load()" />
+    } @else if (notFound()) {
+      <app-page-state kind="empty" icon="person_off" title="Member not found">
+        They may have left the club.
+      </app-page-state>
+    } @else if (member(); as m) {
+      <mat-card appearance="outlined">
+        <mat-card-content class="identity">
+          <app-avatar
+            [path]="m.profile.avatar_path"
+            [url]="m.profile.avatar_url"
+            [name]="name()"
+            [size]="88"
+          />
+          <div class="names">
+            <h1>{{ name() }}</h1>
+            @if (m.profile.nickname) {
+              <p class="muted">{{ real() }}</p>
+            }
+            <p class="badges">
+              @if (m.role === 'admin') {
+                <span class="badge">Administrator</span>
+              }
+              @if (m.status !== 'active') {
+                <span class="badge warn">{{ m.status }}</span>
+              }
+            </p>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header><mat-card-title>Details</mat-card-title></mat-card-header>
+        <mat-card-content>
+          <dl class="facts">
+            <div>
+              <dt>Nickname</dt>
+              <dd>
+                @if (editing()) {
+                  <form class="nick-form" (ngSubmit)="saveNickname()">
+                    <mat-form-field subscriptSizing="dynamic">
+                      <mat-label>Nickname</mat-label>
+                      <input
+                        matInput
+                        name="nickname"
+                        [(ngModel)]="draft"
+                        maxlength="40"
+                        cdkFocusInitial
+                      />
+                      <mat-hint>Leave empty to use their name</mat-hint>
+                    </mat-form-field>
+                    <div class="nick-actions">
+                      <button mat-button type="button" (click)="editing.set(false)">Cancel</button>
+                      <button mat-flat-button type="submit" [disabled]="saving()">Save</button>
+                    </div>
+                  </form>
+                } @else {
+                  <span class="value">
+                    {{ m.profile.nickname || 'None' }}
+                    <button mat-button type="button" (click)="startEdit()">
+                      <mat-icon>edit</mat-icon>
+                      {{ m.profile.nickname ? 'Change' : 'Add' }}
+                    </button>
+                  </span>
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>First name</dt>
+              <dd>{{ m.profile.first_name || '—' }}</dd>
+            </div>
+            <div>
+              <dt>Last name</dt>
+              <dd>{{ m.profile.last_name || '—' }}</dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>
+                <a [href]="'mailto:' + m.profile.email">{{ m.profile.email }}</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Birthday</dt>
+              <dd>{{ birthday() || 'Not shared' }}</dd>
+            </div>
+            <div>
+              <dt>Member since</dt>
+              <dd>{{ since() }}</dd>
+            </div>
+          </dl>
+        </mat-card-content>
+        @if (isMe()) {
+          <mat-card-actions>
+            <a mat-button routerLink="/profile">Edit your profile</a>
+          </mat-card-actions>
+        }
+      </mat-card>
+    } @else {
+      <app-page-state kind="loading" />
+    }
+  `,
+  styles: `
+    :host {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .back {
+      align-self: flex-start;
+      margin-inline-start: -12px;
+    }
+    .identity {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding-block-start: 16px;
+    }
+    .names {
+      min-inline-size: 0;
+    }
+    .names h1 {
+      margin: 0;
+      font: var(--mat-sys-headline-small);
+      overflow-wrap: anywhere;
+    }
+    .names p {
+      margin: 4px 0 0;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .badge {
+      padding: 1px 8px;
+      border-radius: 8px;
+      font: var(--mat-sys-label-small);
+      text-transform: capitalize;
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+    }
+    .badge.warn {
+      background: var(--mat-sys-tertiary-container);
+      color: var(--mat-sys-on-tertiary-container);
+    }
+    .facts {
+      display: grid;
+      gap: 16px;
+      margin: 0;
+    }
+    .facts dt {
+      font: var(--mat-sys-label-medium);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .facts dd {
+      margin: 2px 0 0;
+      overflow-wrap: anywhere;
+    }
+    .facts a {
+      color: var(--mat-sys-primary);
+    }
+    .value {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+    }
+    .nick-form {
+      display: grid;
+      gap: 8px;
+      margin-block-start: 8px;
+      max-inline-size: 360px;
+    }
+    .nick-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+  `,
+})
+export class MemberProfilePage {
+  private readonly data = inject(MembersData);
+  private readonly club = inject(ClubService);
+  private readonly auth = inject(AuthService);
+  private readonly notify = inject(NotifyService);
+
+  /** Route param. */
+  readonly userId = input.required<string>();
+
+  protected readonly member = signal<MemberDetail | null>(null);
+  protected readonly error = signal(false);
+  protected readonly notFound = signal(false);
+  protected readonly editing = signal(false);
+  protected readonly saving = signal(false);
+  protected draft = '';
+
+  protected readonly name = computed(() => displayName(this.member()?.profile));
+  protected readonly real = computed(() => realName(this.member()?.profile));
+  protected readonly isMe = computed(() => this.member()?.user_id === this.auth.user()?.id);
+  protected readonly birthday = computed(() => {
+    const b = this.member()?.profile.birthday;
+    return b ? formatDate(b, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  });
+  protected readonly since = computed(() => {
+    const d = this.member()?.member_since;
+    return d ? formatDate(d, { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+  });
+
+  constructor() {
+    effect(() => {
+      this.userId();
+      untracked(() => {
+        this.member.set(null);
+        this.editing.set(false);
+        void this.load();
+      });
+    });
+  }
+
+  async load(): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    this.error.set(false);
+    this.notFound.set(false);
+    try {
+      const m = await this.data.get(clubId, this.userId());
+      this.member.set(m);
+      this.notFound.set(!m);
+    } catch (e) {
+      console.error(e);
+      this.error.set(true);
+    }
+  }
+
+  protected startEdit(): void {
+    this.draft = this.member()?.profile.nickname ?? '';
+    this.editing.set(true);
+  }
+
+  async saveNickname(): Promise<void> {
+    const m = this.member();
+    if (!m) return;
+    this.saving.set(true);
+    try {
+      await this.data.setNickname(m.user_id, this.draft);
+      this.editing.set(false);
+      this.notify.success(this.draft.trim() ? 'Nickname saved' : 'Nickname removed');
+      await this.load();
+      if (this.isMe()) await this.club.reloadProfile();
+    } catch (e) {
+      this.notify.error(e, 'Could not save the nickname.');
+    } finally {
+      this.saving.set(false);
+    }
+  }
+}

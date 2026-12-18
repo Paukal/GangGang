@@ -3,7 +3,7 @@ import { Observable } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
 import type { ClubEvent, EventCategory, EventView, RsvpState } from './events.model';
 
-const PROFILE = 'first_name, last_name, email, avatar_path, avatar_url';
+const PROFILE = 'first_name, last_name, nickname, email, avatar_path, avatar_url';
 const EVENT_SELECT =
   `*, organizer:profiles!events_organizer_id_fkey(${PROFILE}), ` +
   `attendance:event_attendance(user_id, rsvp)`;

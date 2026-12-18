@@ -4,7 +4,7 @@ import type { Tables } from '../../data/database.types';
 
 type ProfileBits = Pick<
   Tables<'profiles'>,
-  'first_name' | 'last_name' | 'email' | 'avatar_path' | 'avatar_url'
+  'first_name' | 'last_name' | 'nickname' | 'email' | 'avatar_path' | 'avatar_url'
 >;
 
 export type RotationEntry = Tables<'organizer_rotation'> & { profile: ProfileBits };
@@ -18,7 +18,7 @@ export interface PreviewEntry {
   assigned: boolean;
 }
 
-const PROFILE = 'first_name, last_name, email, avatar_path, avatar_url';
+const PROFILE = 'first_name, last_name, nickname, email, avatar_path, avatar_url';
 
 @Injectable({ providedIn: 'root' })
 export class RotationData {

@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
+import { displayName } from '../../core/club.service';
 import type { Enums, Tables } from '../../data/database.types';
 
 export type MemberRow = Pick<
@@ -8,8 +9,13 @@ export type MemberRow = Pick<
 > & {
   profile: Pick<
     Tables<'profiles'>,
-    'first_name' | 'last_name' | 'email' | 'avatar_path' | 'avatar_url'
+    'first_name' | 'last_name' | 'nickname' | 'email' | 'avatar_path' | 'avatar_url'
   >;
+};
+
+/** A member with everything shown on their profile page. */
+export type MemberDetail = MemberRow & {
+  profile: MemberRow['profile'] & Pick<Tables<'profiles'>, 'birthday'>;
 };
 
 /** Club roster queries (RLS limits results to the caller's club). */
@@ -21,16 +27,36 @@ export class MembersData {
     const { data, error } = await this.supabase
       .from('club_members')
       .select(
-        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, email, avatar_path, avatar_url)',
+        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url)',
       )
       .eq('club_id', clubId)
       .in('status', statuses);
     if (error) throw error;
     return (data as unknown as MemberRow[]).sort((a, b) =>
-      `${a.profile.first_name} ${a.profile.last_name}`.localeCompare(
-        `${b.profile.first_name} ${b.profile.last_name}`,
-        'lt',
-      ),
+      displayName(a.profile).localeCompare(displayName(b.profile), 'lt'),
     );
+  }
+
+  /** One member of the club with their full profile, or null. */
+  async get(clubId: string, userId: string): Promise<MemberDetail | null> {
+    const { data, error } = await this.supabase
+      .from('club_members')
+      .select(
+        'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url, birthday)',
+      )
+      .eq('club_id', clubId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data as unknown as MemberDetail | null;
+  }
+
+  /** Anyone in the club can set or clear (null/blank) anyone's nickname. */
+  async setNickname(userId: string, nickname: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_nickname', {
+      p_user_id: userId,
+      p_nickname: (nickname?.trim() || null) as string,
+    });
+    if (error) throw error;
   }
 }

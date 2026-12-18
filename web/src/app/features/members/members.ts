@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatListModule } from '@angular/material/list';
 import { ClubService, displayName } from '../../core/club.service';
@@ -9,7 +10,7 @@ import { MembersData, type MemberRow } from './members.data';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatCardModule, MatListModule, Avatar, PageState, InvitePanel],
+  imports: [RouterLink, MatCardModule, MatListModule, Avatar, PageState, InvitePanel],
   template: `
     <header class="page-header">
       <h1>Members</h1>
@@ -24,9 +25,9 @@ import { MembersData, type MemberRow } from './members.data';
       </app-page-state>
     } @else if (members(); as list) {
       <mat-card appearance="outlined">
-        <mat-list>
+        <mat-nav-list>
           @for (m of list; track m.id) {
-            <mat-list-item>
+            <a mat-list-item [routerLink]="['/members', m.user_id]">
               <app-avatar
                 matListItemAvatar
                 [path]="m.profile.avatar_path"
@@ -36,9 +37,9 @@ import { MembersData, type MemberRow } from './members.data';
               <span matListItemTitle>{{ name(m) }}</span>
               <!-- prettier-ignore -->
               <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
-            </mat-list-item>
+            </a>
           }
-        </mat-list>
+        </mat-nav-list>
       </mat-card>
     } @else {
       <app-page-state kind="loading" />

@@ -22,6 +22,7 @@ import { SUPABASE } from '../../core/supabase';
 import { ThemeService, type ThemePref } from '../../core/theme.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { NotificationService } from '../notifications/notification.service';
+import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
 
 @Component({
@@ -49,6 +50,7 @@ export class ProfilePage {
   protected readonly theme = inject(ThemeService);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
+  private readonly members = inject(MembersData);
 
   protected readonly profile = this.club.profile;
   protected readonly name = computed(() => displayName(this.profile()));
@@ -58,6 +60,7 @@ export class ProfilePage {
   protected readonly form = inject(NonNullableFormBuilder).group({
     first_name: ['', [Validators.required, Validators.maxLength(60)]],
     last_name: ['', [Validators.maxLength(60)]],
+    nickname: ['', [Validators.maxLength(40)]],
     birthday: [''],
   });
 
@@ -68,6 +71,7 @@ export class ProfilePage {
         this.form.reset({
           first_name: p.first_name,
           last_name: p.last_name,
+          nickname: p.nickname ?? '',
           birthday: p.birthday ?? '',
         });
       }
@@ -87,6 +91,11 @@ export class ProfilePage {
         last_name: v.last_name.trim(),
         birthday: v.birthday || null,
       });
+      const nick = v.nickname.trim();
+      if (nick !== (this.profile()?.nickname ?? '')) {
+        await this.members.setNickname(this.profile()!.id, nick || null);
+        await this.club.reloadProfile();
+      }
       this.form.markAsPristine();
       this.notify.success('Profile saved');
     } catch (e) {

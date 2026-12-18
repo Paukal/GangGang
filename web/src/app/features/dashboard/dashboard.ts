@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { AuthService } from '../../core/auth.service';
-import { ClubService, displayName } from '../../core/club.service';
+import { ClubService, displayName, shortName } from '../../core/club.service';
 import {
   formatClubInstant,
   formatWeekRange,
@@ -47,7 +47,7 @@ export class Dashboard {
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
 
-  protected readonly firstName = computed(() => this.club.profile()?.first_name || 'there');
+  protected readonly firstName = computed(() => shortName(this.club.profile()) || 'there');
   private readonly monday = weekStart();
   protected readonly weekLabel = `Week ${isoWeekNumber(this.monday)} · ${formatWeekRange(this.monday)}`;
 

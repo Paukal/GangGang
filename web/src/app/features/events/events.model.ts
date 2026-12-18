@@ -12,7 +12,7 @@ export type ClubEvent = Omit<
 
 export type ProfileBits = Pick<
   Tables<'profiles'>,
-  'first_name' | 'last_name' | 'email' | 'avatar_path' | 'avatar_url'
+  'first_name' | 'last_name' | 'nickname' | 'email' | 'avatar_path' | 'avatar_url'
 >;
 
 export interface Attendance {

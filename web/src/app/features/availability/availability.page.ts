@@ -19,7 +19,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { debounceTime } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
-import { ClubService } from '../../core/club.service';
+import { ClubService, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import {
   addDays,
@@ -83,6 +83,7 @@ const isMonday = (s: string | undefined): s is string =>
   styleUrl: './availability.page.scss',
 })
 export class AvailabilityPage {
+  protected readonly short = shortName;
   private readonly data = inject(AvailabilityData);
   private readonly membersData = inject(MembersData);
   private readonly club = inject(ClubService);

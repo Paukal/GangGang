@@ -104,6 +104,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/members/members').then((m) => m.MembersPage),
       },
       {
+        path: 'members/:userId',
+        title: 'Member · GangGang',
+        loadComponent: () =>
+          import('./features/members/member-profile.page').then((m) => m.MemberProfilePage),
+      },
+      {
         path: 'admin',
         canActivate: [adminGuard],
         title: 'Administration · GangGang',

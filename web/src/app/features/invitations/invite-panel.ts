@@ -8,7 +8,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatListModule } from '@angular/material/list';
 import { MatMenuModule } from '@angular/material/menu';
-import { ClubService, displayName } from '../../core/club.service';
+import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { formatDate } from '../../shared/time/club-time';
 import {
@@ -207,7 +207,7 @@ export class InvitePanel {
       to: inv.email,
       link: inviteLink(inv.token),
       clubName: this.club.club()?.name ?? 'GangGang',
-      fromName: this.club.profile()?.first_name ?? '',
+      fromName: shortName(this.club.profile()),
     });
   }
 

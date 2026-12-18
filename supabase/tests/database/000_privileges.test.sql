@@ -48,7 +48,7 @@ select is(
     order by 1
   ),
   array[
-    'accept_invitation_token(text)',
+    'accept_invitation_token(text)','add_poll_option(uuid,text)',
     'can_access_week(uuid)',
     'can_read_avatar_folder(text)',
     'cancel_event(uuid,text)',
@@ -56,8 +56,8 @@ select is(
     'club_week_start(uuid,timestamp with time zone)',
     'create_channel(uuid,text,text)',
     'create_event(uuid,uuid,event_category,text,text,timestamp with time zone,timestamp with time zone,text,text,uuid)',
-    'create_invitation(uuid,text,text)',
-    'delete_message(uuid)',
+    'create_invitation(uuid,text,text)','create_poll(uuid,uuid,uuid,uuid,text,text[],timestamp with time zone)',
+    'delete_message(uuid)','delete_poll(uuid)',
     'delete_push_subscription(text)',
     
     'edit_message(uuid,text)',
@@ -69,13 +69,13 @@ select is(
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
     
-    'request_organizer_replacement(uuid,text)',
+    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)',
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
     
     'send_message(uuid,text,uuid)',
-    'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)',
-    'set_notification_preference(text,boolean,boolean)',
+    'set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_nickname(uuid,text)',
+    'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     

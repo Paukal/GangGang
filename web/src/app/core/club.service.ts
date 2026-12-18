@@ -83,6 +83,15 @@ export class ClubService {
     this.membership.set(membership.data as Membership | null);
   }
 
+  /** Re-reads the signed-in user's profile (e.g. after someone changed their nickname). */
+  async reloadProfile(): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
+    const { data, error } = await this.supabase.from('profiles').select('*').eq('id', uid).single();
+    if (error) throw error;
+    this.profile.set(data);
+  }
+
   async updateProfile(
     patch: Pick<
       TablesUpdate<'profiles'>,
@@ -102,8 +111,28 @@ export class ClubService {
   }
 }
 
-export function displayName(p: Pick<Profile, 'first_name' | 'last_name' | 'email'> | null): string {
+/** The bits of a profile needed to name someone. */
+export type NameBits = Pick<Profile, 'first_name' | 'last_name' | 'email'> & {
+  nickname?: string | null;
+};
+
+/** Nickname if set, otherwise "First Last", otherwise the email. Use wherever a name is shown. */
+export function displayName(p: NameBits | null | undefined): string {
   if (!p) return '';
+  const nick = p.nickname?.trim();
+  if (nick) return nick;
   const name = `${p.first_name} ${p.last_name}`.trim();
   return name || p.email;
+}
+
+/** Nickname if set, otherwise the first name: for tight spots (tables, chat previews). */
+export function shortName(p: NameBits | null | undefined): string {
+  if (!p) return '';
+  return p.nickname?.trim() || p.first_name.trim() || displayName(p);
+}
+
+/** "First Last" (ignores the nickname), for showing someone's real name next to it. */
+export function realName(p: NameBits | null | undefined): string {
+  if (!p) return '';
+  return `${p.first_name} ${p.last_name}`.trim() || p.email;
 }

@@ -23,6 +23,9 @@ import { Avatar } from '../../shared/ui/avatar';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { MembersData, type MemberRow } from '../members/members.data';
+import { PollCard } from '../polls/poll-card';
+import { openPollCreate } from '../polls/poll-create.dialog';
+import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
 import { EventAccess } from './event-access';
 import { EventsData } from './events.data';
 import {
@@ -53,6 +56,7 @@ interface Group {
     MatIconModule,
     Avatar,
     PageState,
+    PollCard,
   ],
   template: `
     @if (error()) {
@@ -170,7 +174,7 @@ interface Group {
               <h3 class="sub">{{ g.label }} ({{ g.members.length }})</h3>
               <div class="people">
                 @for (m of g.members; track m.user_id) {
-                  <span class="person">
+                  <a class="person" [routerLink]="['/members', m.user_id]">
                     <app-avatar
                       [path]="m.profile.avatar_path"
                       [url]="m.profile.avatar_url"
@@ -178,13 +182,40 @@ interface Group {
                       [size]="28"
                     />
                     {{ m.user_id === myId() ? 'You' : name(m.profile) }}
-                  </span>
+                  </a>
                 }
               </div>
             }
           }
         </mat-card-content>
       </mat-card>
+
+      @if (polls().length || (canManage() && !cancelled())) {
+        <mat-card appearance="outlined">
+          <mat-card-header class="polls-header">
+            <mat-card-title>Polls</mat-card-title>
+            @if (canManage() && !cancelled()) {
+              <button mat-button type="button" (click)="newPoll()">
+                <mat-icon>add</mat-icon>
+                New poll
+              </button>
+            }
+          </mat-card-header>
+          <mat-card-content class="polls">
+            @for (p of polls(); track p.id) {
+              <app-poll-card
+                [poll]="p"
+                [members]="memberMap()"
+                [myId]="myId()"
+                [now]="now()"
+                (changed)="loadPolls()"
+              />
+            } @empty {
+              <p class="muted">Ask the group to pick a date, a place or what to bring.</p>
+            }
+          </mat-card-content>
+        </mat-card>
+      }
     } @else {
       <app-page-state kind="loading" />
     }
@@ -194,6 +225,18 @@ interface Group {
       display: flex;
       flex-direction: column;
       gap: 16px;
+    }
+    .polls-header {
+      align-items: center;
+      justify-content: space-between;
+    }
+    .polls {
+      display: grid;
+      gap: 16px;
+    }
+    .polls app-poll-card + app-poll-card {
+      padding-block-start: 16px;
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
     }
     .back {
       align-self: flex-start;
@@ -271,6 +314,13 @@ interface Group {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      color: inherit;
+      text-decoration: none;
+      border-radius: 16px;
+      padding-inline-end: 6px;
+    }
+    .person:hover {
+      background: var(--mat-sys-surface-container-high);
     }
   `,
 })
@@ -283,6 +333,7 @@ export class EventDetailPage {
   private readonly notify = inject(NotifyService);
   private readonly dialog = inject(MatDialog);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly pollsData = inject(PollsData);
 
   readonly id = input.required<string>();
 
@@ -296,12 +347,22 @@ export class EventDetailPage {
   protected readonly error = signal(false);
   protected readonly notFound = signal(false);
   protected readonly busy = signal(false);
-  private readonly now = signal(Date.now());
+  protected readonly now = signal(Date.now());
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly meta = computed(() => CATEGORY_META[this.event()!.category]);
   protected readonly when = computed(() => formatEventWhen(this.event()!));
   protected readonly cancelled = computed(() => this.event()?.status === 'cancelled');
+  /** Open polls first, then resolved ones (each newest first). */
+  protected readonly polls = computed(() => {
+    const now = this.now();
+    const all = this.allPolls();
+    return [...all.filter((p) => isPollOpen(p, now)), ...all.filter((p) => !isPollOpen(p, now))];
+  });
+  private readonly allPolls = signal<Poll[]>([]);
+  protected readonly memberMap = computed(
+    () => new Map(this.members().map((m) => [m.user_id, m] as const)),
+  );
   protected readonly canManage = computed(() => {
     const e = this.event();
     return !!e && this.access.canManage(e);
@@ -346,6 +407,7 @@ export class EventDetailPage {
       const id = this.id();
       untracked(() => {
         this.event.set(null);
+        this.allPolls.set([]);
         this.notFound.set(false);
         void this.load();
       });
@@ -353,10 +415,42 @@ export class EventDetailPage {
         .changes(id)
         .pipe(debounceTime(400))
         .subscribe(() => void this.load());
-      onCleanup(() => sub.unsubscribe());
+      const clubId = untracked(() => this.club.clubId());
+      const pollSub = clubId
+        ? this.pollsData
+            .changes(clubId, `event:${id}`)
+            .pipe(debounceTime(250))
+            .subscribe(() => void this.loadPolls())
+        : null;
+      onCleanup(() => {
+        sub.unsubscribe();
+        pollSub?.unsubscribe();
+      });
     });
     const tick = setInterval(() => this.now.set(Date.now()), 60_000);
     this.destroyRef.onDestroy(() => clearInterval(tick));
+  }
+
+  async loadPolls(): Promise<void> {
+    const id = this.id();
+    try {
+      const polls = await this.pollsData.forEvent(id);
+      if (id === this.id()) this.allPolls.set(polls);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  protected async newPoll(): Promise<void> {
+    const e = this.event();
+    const clubId = this.club.clubId();
+    if (!e || !clubId) return;
+    const id = await openPollCreate(this.dialog, {
+      clubId,
+      eventId: e.id,
+      where: `For ${e.title}`,
+    });
+    if (id) await this.loadPolls();
   }
 
   async load(): Promise<void> {

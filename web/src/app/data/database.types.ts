@@ -840,6 +840,203 @@ export type Database = {
           },
         ];
       };
+      poll_options: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          label: string;
+          poll_id: string;
+          position: number;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          label: string;
+          poll_id: string;
+          position: number;
+          updated_at?: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          label?: string;
+          poll_id?: string;
+          position?: number;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'poll_options_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'poll_options_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'poll_options_poll_id_fkey';
+            columns: ['poll_id'];
+            isOneToOne: false;
+            referencedRelation: 'polls';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      poll_votes: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          option_id: string;
+          poll_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          option_id: string;
+          poll_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          option_id?: string;
+          poll_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'poll_votes_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'poll_votes_option_id_fkey';
+            columns: ['option_id'];
+            isOneToOne: false;
+            referencedRelation: 'poll_options';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'poll_votes_poll_id_fkey';
+            columns: ['poll_id'];
+            isOneToOne: false;
+            referencedRelation: 'polls';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'poll_votes_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      polls: {
+        Row: {
+          channel_id: string | null;
+          closes_at: string | null;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          event_id: string | null;
+          id: string;
+          question: string;
+          request_id: string;
+          resolved_at: string | null;
+          resolved_by: string | null;
+          updated_at: string;
+          check_poll_writable: undefined | null;
+          poll_is_open: boolean | null;
+        };
+        ComputedFields: 'check_poll_writable' | 'poll_is_open';
+        Insert: {
+          channel_id?: string | null;
+          closes_at?: string | null;
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id?: string | null;
+          id?: string;
+          question: string;
+          request_id: string;
+          resolved_at?: string | null;
+          resolved_by?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          channel_id?: string | null;
+          closes_at?: string | null;
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id?: string | null;
+          id?: string;
+          question?: string;
+          request_id?: string;
+          resolved_at?: string | null;
+          resolved_by?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'polls_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'polls_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'polls_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'polls_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'polls_resolved_by_fkey';
+            columns: ['resolved_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       profiles: {
         Row: {
           avatar_path: string | null;
@@ -850,6 +1047,7 @@ export type Database = {
           first_name: string;
           id: string;
           last_name: string;
+          nickname: string | null;
           theme: string;
           updated_at: string;
         };
@@ -863,6 +1061,7 @@ export type Database = {
           first_name?: string;
           id: string;
           last_name?: string;
+          nickname?: string | null;
           theme?: string;
           updated_at?: string;
         };
@@ -875,6 +1074,7 @@ export type Database = {
           first_name?: string;
           id?: string;
           last_name?: string;
+          nickname?: string | null;
           theme?: string;
           updated_at?: string;
         };
@@ -1096,6 +1296,25 @@ export type Database = {
     Functions: {
       accept_invitation_token: { Args: { p_token: string }; Returns: string };
       active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
+      add_poll_option: {
+        Args: { p_label: string; p_poll_id: string };
+        Returns: {
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          label: string;
+          poll_id: string;
+          position: number;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'poll_options';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       assign_organizer: {
         Args: { p_week_id: string };
         Returns: {
@@ -1172,11 +1391,21 @@ export type Database = {
       };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
       check_dispatch_secret: { Args: { p_secret: string }; Returns: undefined };
+      check_poll_writable: {
+        Args: {
+          p_poll: Omit<
+            Database['public']['Tables']['polls']['Row'],
+            Database['public']['Tables']['polls']['ComputedFields']
+          >;
+        };
+        Returns: undefined;
+      };
       claim_job: {
         Args: { p_club_id: string; p_job_key: string; p_period_key: string };
         Returns: boolean;
       };
       claim_push_deliveries: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
+      close_due_polls: { Args: { p_now?: string }; Returns: number };
       club_week_start: { Args: { p_at?: string; p_club_id: string }; Returns: string };
       complete_push_deliveries: { Args: { p_results: Json; p_secret: string }; Returns: undefined };
       compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
@@ -1267,8 +1496,40 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      create_poll: {
+        Args: {
+          p_channel_id: string;
+          p_closes_at?: string;
+          p_club_id: string;
+          p_event_id: string;
+          p_options: string[];
+          p_question: string;
+          p_request_id: string;
+        };
+        Returns: {
+          channel_id: string | null;
+          closes_at: string | null;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          event_id: string | null;
+          id: string;
+          question: string;
+          request_id: string;
+          resolved_at: string | null;
+          resolved_by: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'polls';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       day_name: { Args: { p_day: number }; Returns: string };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
+      delete_poll: { Args: { p_poll_id: string }; Returns: undefined };
       delete_push_subscription: { Args: { p_endpoint: string }; Returns: undefined };
       edit_message: {
         Args: { p_body: string; p_message_id: string };
@@ -1380,6 +1641,8 @@ export type Database = {
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
+      member_full_name: { Args: { p_user_id: string }; Returns: string };
+      member_short_name: { Args: { p_user_id: string }; Returns: string };
       next_in_rotation: {
         Args: { p_after_position: number; p_club_id: string };
         Returns: {
@@ -1410,6 +1673,16 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      poll_is_open: {
+        Args: {
+          p_poll: Omit<
+            Database['public']['Tables']['polls']['Row'],
+            Database['public']['Tables']['polls']['ComputedFields']
+          >;
+        };
+        Returns: boolean;
+      };
+      poll_winners: { Args: { p_poll_id: string }; Returns: string };
       post_system_message: {
         Args: { p_body: string; p_club_id: string; p_payload?: Json; p_slug: string };
         Returns: undefined;
@@ -1442,6 +1715,29 @@ export type Database = {
         SetofOptions: {
           from: '*';
           to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      resolve_poll: {
+        Args: { p_poll_id: string };
+        Returns: {
+          channel_id: string | null;
+          closes_at: string | null;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          event_id: string | null;
+          id: string;
+          question: string;
+          request_id: string;
+          resolved_at: string | null;
+          resolved_by: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'polls';
           isOneToOne: true;
           isSetofReturn: false;
         };
@@ -1513,10 +1809,33 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      set_nickname: {
+        Args: { p_nickname: string; p_user_id: string };
+        Returns: {
+          avatar_path: string | null;
+          avatar_url: string | null;
+          birthday: string | null;
+          created_at: string;
+          email: string;
+          first_name: string;
+          id: string;
+          last_name: string;
+          nickname: string | null;
+          theme: string;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'profiles';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       set_notification_preference: {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
+      set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
       set_rsvp: {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };

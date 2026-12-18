@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { displayName } from '../../core/club.service';
+import { displayName, shortName } from '../../core/club.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { addDays, formatDate } from '../../shared/time/club-time';
 import type { MemberRow } from '../members/members.data';
@@ -45,7 +45,7 @@ import {
                     [name]="name(m)"
                     [size]="28"
                   />
-                  <span class="name">{{ m.profile.first_name || name(m) }}</span>
+                  <span class="name">{{ short(m.profile) }}</span>
                 </span>
               </th>
               @for (d of days; track d) {
@@ -119,6 +119,7 @@ export class WeekMatrix {
   protected readonly dayLong = DAY_LONG;
   protected readonly meta = STATE_META;
   protected readonly name = (m: MemberRow) => displayName(m.profile);
+  protected readonly short = shortName;
 
   protected readonly dates = computed(() =>
     DAYS.map((d) => formatDate(addDays(this.weekStart(), d - 1), { day: 'numeric' })),

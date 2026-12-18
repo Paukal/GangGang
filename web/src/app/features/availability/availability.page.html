@@ -200,7 +200,7 @@
           <p class="missing">
             <span class="muted">Not answered yet:</span>
             @for (m of summary()!.missing; track m.user_id; let last = $last) {
-              {{ m.first_name || 'Unnamed' }}{{ last ? '' : ', ' }}
+              {{ m.nickname || m.first_name || 'Unnamed' }}{{ last ? '' : ', ' }}
             }
           </p>
         }
@@ -230,7 +230,7 @@
                 <li>
                   <span class="emoji" aria-hidden="true">{{ moodEmoji(m.score) }}</span>
                   <span>
-                    <strong>{{ m.member?.profile?.first_name ?? 'Member' }}</strong>
+                    <strong>{{ m.member ? short(m.member.profile) : 'Member' }}</strong>
                     @if (!m.is_visible) {
                       <span class="muted">(only you)</span>
                     }
