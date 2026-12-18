@@ -1,5 +1,5 @@
 # Deploys database migrations and Edge Functions to the hosted Supabase project.
-# The frontend is deployed separately by Cloudflare Pages' GitHub integration.
+# The frontend is deployed separately by Cloudflare Workers Builds (GitHub integration).
 #
 # Required repository secrets (Settings → Secrets and variables → Actions):
 #   SUPABASE_ACCESS_TOKEN   personal access token (supabase.com/dashboard/account/tokens)
@@ -10,7 +10,7 @@ name: Deploy Supabase
 on:
   push:
     branches: [main]
-    paths: ['supabase/**']
+    paths: ['supabase/**', '.github/workflows/supabase-deploy.yml']
   workflow_dispatch:
 
 concurrency:
@@ -44,11 +44,11 @@ jobs:
         run: supabase link --project-ref "$PROJECT_REF"
       # CLI v3 targets the LOCAL database unless --remote is given.
       - if: steps.configured.outputs.ok == 'true'
-        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --remote --yes --password "$SUPABASE_DB_PASSWORD"
       - if: steps.configured.outputs.ok == 'true'
         run: |
           if ls supabase/functions/*/index.ts >/dev/null 2>&1; then
-            supabase functions deploy --use-api --remote="$PROJECT_REF"
+            supabase functions deploy --use-api --yes --remote="$PROJECT_REF"
           else
             echo "No Edge Functions to deploy."
           fi
