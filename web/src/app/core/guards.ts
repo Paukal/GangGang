@@ -17,7 +17,12 @@ export const authGuard: CanActivateFn = async (_route, state) => {
 export const memberGuard: CanActivateFn = async () => {
   const club = inject(ClubService);
   const router = inject(Router);
-  await club.ensureLoaded();
+  try {
+    await club.ensureLoaded();
+  } catch (e) {
+    // The no-access page re-checks and shows the error.
+    console.error(e);
+  }
   return club.hasAccess() ? true : router.createUrlTree(['/no-access']);
 };
 
