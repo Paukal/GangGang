@@ -47,3 +47,25 @@ describe('club-time', () => {
     expect(formatWeekRange('2026-12-28')).toBe('28 Dec 2026 – 3 Jan 2027');
   });
 });
+
+describe('club-local instants', () => {
+  it('round-trips winter and summer times', async () => {
+    const { clubInstant, clubLocalParts } = await import('./club-time');
+    expect(clubInstant('2026-12-23', '19:00')).toBe('2026-12-23T17:00:00.000Z');
+    expect(clubInstant('2026-07-08', '19:00')).toBe('2026-07-08T16:00:00.000Z');
+    expect(clubLocalParts('2026-12-23T17:00:00.000Z')).toEqual({
+      date: '2026-12-23',
+      time: '19:00',
+    });
+    expect(clubLocalParts('2026-07-08T16:00:00Z')).toEqual({ date: '2026-07-08', time: '19:00' });
+  });
+
+  it('handles the DST change days', async () => {
+    const { clubInstant } = await import('./club-time');
+    // 29 Mar 2026: 03:00 → 04:00 local. 02:30 is still winter time (UTC+2).
+    expect(clubInstant('2026-03-29', '02:30')).toBe('2026-03-29T00:30:00.000Z');
+    expect(clubInstant('2026-03-29', '05:00')).toBe('2026-03-29T02:00:00.000Z');
+    // 25 Oct 2026: 04:00 → 03:00 local.
+    expect(clubInstant('2026-10-25', '12:00')).toBe('2026-10-25T10:00:00.000Z');
+  });
+});

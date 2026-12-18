@@ -36,12 +36,12 @@
       <mat-icon>chevron_right</mat-icon>
     </a>
   }
-  @if (iAmOrganizer() && organizer()?.status === 'assigned') {
-    <a class="attention" routerLink="/availability">
+  @if (needsEvent()) {
+    <a class="attention" routerLink="/events/new">
       <mat-icon>star</mat-icon>
       <span class="grow">
         <strong>You're organizing this week</strong>
-        <span class="muted">Check the best days and plan the gathering.</span>
+        <span class="muted">Pick one of the best days and create the event.</span>
       </span>
       <mat-icon>chevron_right</mat-icon>
     </a>
@@ -132,12 +132,21 @@
       </mat-card-content>
     </mat-card>
 
-    <mat-card appearance="outlined">
+    <mat-card appearance="outlined" class="events">
       <mat-card-header>
         <mat-icon matCardAvatar aria-hidden="true">celebration</mat-icon>
         <mat-card-title>Upcoming events</mat-card-title>
       </mat-card-header>
-      <mat-card-content class="muted">Events arrive in the next update.</mat-card-content>
+      <mat-card-content>
+        @for (e of upcoming().slice(0, 3); track e.id) {
+          <app-event-card [event]="e" [myId]="myId()" />
+        } @empty {
+          <span class="muted">Nothing planned yet.</span>
+        }
+      </mat-card-content>
+      <mat-card-actions>
+        <a mat-button routerLink="/events">All events</a>
+      </mat-card-actions>
     </mat-card>
   </section>
 
@@ -149,6 +158,10 @@
     <a mat-stroked-button routerLink="/rotation">
       <mat-icon>autorenew</mat-icon>
       Rotation
+    </a>
+    <a mat-stroked-button routerLink="/monthly-table">
+      <mat-icon>restaurant</mat-icon>
+      Monthly Table
     </a>
     @if (club.isAdmin()) {
       <a mat-stroked-button routerLink="/admin">

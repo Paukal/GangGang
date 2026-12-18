@@ -18,7 +18,7 @@ Architecture, schema and roadmap: [`docs/PLAN.md`](docs/PLAN.md). Conventions: [
 |---|---|---|
 | 1 | Foundation: Google sign-in, invitation links, profiles, members, admin, shell, CI | ✅ done, verified locally |
 | 2 | Availability, mood, organizer rotation, weekly automation | ✅ done, verified locally (notifications stored; delivery in Phase 4) |
-| 3 | Events, RSVP, Google Calendar links, Monthly Table | ⏳ |
+| 3 | Events, RSVP, Google Calendar links, Monthly Table | ✅ done, verified locally |
 | 4 | Chat, in-app / push / email notifications | ⏳ |
 | 5 | Stabilization, security review, device testing | ⏳ |
 

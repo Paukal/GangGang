@@ -22,16 +22,28 @@ import {
   type WeekSummary,
 } from '../availability/availability.model';
 import { RotationData, type Assignment } from '../rotation/rotation.data';
+import { EventCard } from '../events/event-card';
+import { EventsData } from '../events/events.data';
+import type { EventView } from '../events/events.model';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatButtonModule, MatCardModule, MatIconModule, Avatar, PageState],
+  imports: [
+    RouterLink,
+    MatButtonModule,
+    MatCardModule,
+    MatIconModule,
+    Avatar,
+    PageState,
+    EventCard,
+  ],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss',
 })
 export class Dashboard {
   private readonly availability = inject(AvailabilityData);
   private readonly rotation = inject(RotationData);
+  private readonly events = inject(EventsData);
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
 
@@ -45,6 +57,7 @@ export class Dashboard {
   protected readonly summary = signal<WeekSummary | null>(null);
   protected readonly organizer = signal<Assignment | null>(null);
   protected readonly submitted = signal(false);
+  protected readonly upcoming = signal<EventView[]>([]);
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly iAmOrganizer = computed(() => this.organizer()?.user_id === this.myId());
@@ -65,6 +78,18 @@ export class Dashboard {
       count: this.summary()!.days[d - 1].available,
     })),
   );
+  /** Organizer without a gathering planned for their week yet. */
+  protected readonly needsEvent = computed(
+    () =>
+      this.iAmOrganizer() &&
+      this.organizer()?.status === 'assigned' &&
+      !this.upcoming().some(
+        (e) =>
+          e.week_start === this.monday &&
+          e.status === 'scheduled' &&
+          e.category !== 'monthly_table',
+      ),
+  );
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
 
@@ -79,11 +104,13 @@ export class Dashboard {
     this.loadError.set(false);
     try {
       const week = await this.availability.ensureCurrentWeek(clubId);
-      const [summary, organizer, rows] = await Promise.all([
+      const [summary, organizer, rows, upcoming] = await Promise.all([
         this.availability.getSummary(week.id),
         this.rotation.assignmentForWeek(week.id),
         this.availability.getAvailability(week.id),
+        this.events.upcoming(clubId, 5),
       ]);
+      this.upcoming.set(upcoming);
       this.week.set(week);
       this.summary.set(summary);
       this.organizer.set(organizer);

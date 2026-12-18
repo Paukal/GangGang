@@ -79,3 +79,44 @@ export function formatDate(
 ): string {
   return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...opts }).format(toUtc(date));
 }
+
+/** Date ('YYYY-MM-DD') and wall-clock time ('HH:MM') of an instant in the club's zone. */
+export function clubLocalParts(
+  iso: string,
+  timeZone = CLUB_TIME_ZONE,
+): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    time: `${get('hour')}:${get('minute')}`,
+  };
+}
+
+/**
+ * The instant (ISO, UTC) of a club-local date and wall-clock time, DST-aware.
+ * A time skipped by the spring-forward change resolves to the hour after.
+ */
+export function clubInstant(date: string, time: string, timeZone = CLUB_TIME_ZONE): string {
+  const [y, mo, d] = date.split('-').map(Number);
+  const [h, mi] = time.split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  // Offset of the zone at a given instant, in ms (e.g. +2h for Vilnius in winter).
+  const offsetAt = (instant: number) => {
+    const p = clubLocalParts(new Date(instant).toISOString(), timeZone);
+    const [py, pmo, pd] = p.date.split('-').map(Number);
+    const [ph, pmi] = p.time.split(':').map(Number);
+    return Date.UTC(py, pmo - 1, pd, ph, pmi) - Math.floor(instant / 60_000) * 60_000;
+  };
+  let guess = wall - offsetAt(wall);
+  guess = wall - offsetAt(guess);
+  return new Date(guess).toISOString();
+}

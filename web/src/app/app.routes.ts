@@ -51,12 +51,31 @@ export const routes: Routes = [
       {
         path: 'events',
         title: 'Events · GangGang',
-        loadComponent: () => import('./features/placeholder/coming-soon').then((m) => m.ComingSoon),
-        data: {
-          title: 'Events',
-          icon: 'celebration',
-          description: 'Events, RSVPs and Monthly Table are on the way.',
-        },
+        loadComponent: () => import('./features/events/events.page').then((m) => m.EventsPage),
+      },
+      {
+        path: 'events/new',
+        title: 'New event · GangGang',
+        loadComponent: () =>
+          import('./features/events/event-form.page').then((m) => m.EventFormPage),
+      },
+      {
+        path: 'events/:id',
+        title: 'Event · GangGang',
+        loadComponent: () =>
+          import('./features/events/event-detail.page').then((m) => m.EventDetailPage),
+      },
+      {
+        path: 'events/:id/edit',
+        title: 'Edit event · GangGang',
+        loadComponent: () =>
+          import('./features/events/event-form.page').then((m) => m.EventFormPage),
+      },
+      {
+        path: 'monthly-table',
+        title: 'Monthly Table · GangGang',
+        loadComponent: () =>
+          import('./features/events/monthly-table.page').then((m) => m.MonthlyTablePage),
       },
       {
         path: 'chat',

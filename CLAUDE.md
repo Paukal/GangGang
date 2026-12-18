@@ -35,6 +35,8 @@ table up to date). Setup and deploy: `README.md`.
   and fully qualify names.
 - Club-scoped tables carry `club_id`. Weeks are keyed by Monday (`date`, Europe/Vilnius).
   Instants are `timestamptz`.
+- Permission checks in plpgsql must be NULL-safe: `x in (a, NULL)` and `col = NULL` are NULL, and
+  `if not NULL` does **not** raise. Wrap boolean checks in `coalesce(..., false)` or use `exists`.
 - Business rules that must be atomic/idempotent go in SQL functions (RPC/cron). Use unique
   constraints + `on conflict do nothing` for idempotency. Edge Functions only for secrets
   and external I/O (auth admin, push, email).

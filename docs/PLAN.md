@@ -1,6 +1,6 @@
 # GangGang — Architecture & Implementation Plan
 
-Status: **Approved 2026-12-18. Phases 1–2 implemented and verified locally**
+Status: **Approved 2026-12-18. Phases 1–3 implemented and verified locally**
 Date: 2026-12-18
 
 GangGang is a private, mobile-first PWA for managing a small social club (8–20 members),
@@ -338,3 +338,8 @@ I'll prepare everything I can in code. These steps need your accounts:
 | 14 | Scheduler cadence | pg_cron every 15 min → `run_scheduled_jobs()`; steps idempotent via `scheduled_job_runs`; reminders skipped once the deadline has passed. |
 | 15 | Who can invite | Any **active** member (max 20 open links each); inviter or admin can revoke. Admins still remove members. |
 | 16 | Sign-ups | Auth sign-ups on (Google creates accounts). Accounts without a membership see "No access" and RLS returns nothing. Local dev keeps seeded email/password demo accounts; the form is hidden unless `APP_ENV=local`. |
+| 17 | Event writes | RPC-only (`create_event`, `update_event`, `cancel_event`, `set_rsvp`, topic RPCs); clients have SELECT only. `create_event` takes a client `request_id` (unique) so a double submit creates one event. |
+| 18 | Event week | Events store `week_start` (club-local Monday of `starts_at`) instead of `week_id`, so future events don't force week rows (and organizer assignment) to exist early. |
+| 19 | Event rights | Admins: anything. Week organizer: non-Monthly-Table events starting in their week; organizer attends by default. Monthly Table host can edit it and select topics. Paused members can RSVP. |
+| 20 | Event notifications | New → all active members except creator; time/place change and cancellation → active members except creator and those who declined; reminder ~24 h before → attending/maybe; Monthly Table topic call ~3 days before; organizer nudge at summary time when the week has no event. |
+| 21 | Topics | Up to 5 suggestions per member per Monthly Table; suggesting counts as a vote; voting closes when the event starts; host/admin selects topics (archive shows selected ones). |

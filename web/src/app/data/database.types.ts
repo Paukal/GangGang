@@ -120,6 +120,242 @@ export type Database = {
         };
         Relationships: [];
       };
+      discussion_topic_votes: {
+        Row: {
+          created_at: string;
+          topic_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          topic_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          topic_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'discussion_topic_votes_topic_id_fkey';
+            columns: ['topic_id'];
+            isOneToOne: false;
+            referencedRelation: 'discussion_topics';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'discussion_topic_votes_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      discussion_topics: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          details: string;
+          event_id: string;
+          id: string;
+          proposed_by: string | null;
+          selected: boolean;
+          title: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          details?: string;
+          event_id: string;
+          id?: string;
+          proposed_by?: string | null;
+          selected?: boolean;
+          title: string;
+          updated_at?: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          details?: string;
+          event_id?: string;
+          id?: string;
+          proposed_by?: string | null;
+          selected?: boolean;
+          title?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'discussion_topics_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'discussion_topics_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'discussion_topics_proposed_by_fkey';
+            columns: ['proposed_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      event_attendance: {
+        Row: {
+          created_at: string;
+          event_id: string;
+          rsvp: Database['public']['Enums']['rsvp_state'];
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          event_id: string;
+          rsvp: Database['public']['Enums']['rsvp_state'];
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          event_id?: string;
+          rsvp?: Database['public']['Enums']['rsvp_state'];
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_attendance_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_attendance_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      events: {
+        Row: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+          can_manage_event: boolean | null;
+          event_audience: string[] | null;
+          event_end: string | null;
+          format_event_when: string | null;
+        };
+        ComputedFields: 'can_manage_event' | 'event_audience' | 'event_end' | 'format_event_when';
+        Insert: {
+          cancel_reason?: string | null;
+          cancelled_at?: string | null;
+          category?: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          description?: string;
+          ends_at?: string | null;
+          external_url?: string | null;
+          host_id?: string | null;
+          id?: string;
+          location?: string;
+          organizer_id?: string | null;
+          request_id: string;
+          starts_at: string;
+          status?: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at?: string;
+          week_start: string;
+        };
+        Update: {
+          cancel_reason?: string | null;
+          cancelled_at?: string | null;
+          category?: Database['public']['Enums']['event_category'];
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          description?: string;
+          ends_at?: string | null;
+          external_url?: string | null;
+          host_id?: string | null;
+          id?: string;
+          location?: string;
+          organizer_id?: string | null;
+          request_id?: string;
+          starts_at?: string;
+          status?: Database['public']['Enums']['event_status'];
+          title?: string;
+          updated_at?: string;
+          week_start?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'events_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'events_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'events_host_id_fkey';
+            columns: ['host_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'events_organizer_id_fkey';
+            columns: ['organizer_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       invitations: {
         Row: {
           accepted_at: string | null;
@@ -604,13 +840,101 @@ export type Database = {
       };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
+      can_create_event: {
+        Args: {
+          p_category: Database['public']['Enums']['event_category'];
+          p_club_id: string;
+          p_starts_at: string;
+        };
+        Returns: boolean;
+      };
+      can_manage_event: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+        };
+        Returns: boolean;
+      };
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
+      cancel_event: {
+        Args: { p_event_id: string; p_reason?: string };
+        Returns: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       claim_job: {
         Args: { p_club_id: string; p_job_key: string; p_period_key: string };
         Returns: boolean;
       };
       club_week_start: { Args: { p_at?: string; p_club_id: string }; Returns: string };
       compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
+      create_event: {
+        Args: {
+          p_category: Database['public']['Enums']['event_category'];
+          p_club_id: string;
+          p_description: string;
+          p_ends_at: string;
+          p_external_url: string;
+          p_host_id: string;
+          p_location: string;
+          p_request_id: string;
+          p_starts_at: string;
+          p_title: string;
+        };
+        Returns: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       create_invitation: {
         Args: { p_club_id: string; p_email?: string; p_name?: string };
         Returns: {
@@ -635,6 +959,7 @@ export type Database = {
         };
       };
       day_name: { Args: { p_day: number }; Returns: string };
+      delete_topic: { Args: { p_topic_id: string }; Returns: undefined };
       enqueue_notifications: {
         Args: {
           p_body: string;
@@ -685,6 +1010,33 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      event_audience: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+        };
+        Returns: string[];
+      };
+      event_end: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+        };
+        Returns: string;
+      };
+      format_event_when: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+        };
+        Returns: string;
+      };
       get_invitation: { Args: { p_token: string }; Returns: Json };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
@@ -694,6 +1046,36 @@ export type Database = {
           rotation_position: number;
           user_id: string;
         }[];
+      };
+      open_topic_event: {
+        Args: { p_event_id: string };
+        Returns: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
       };
       override_organizer: {
         Args: { p_user_id: string; p_week_id: string };
@@ -726,6 +1108,26 @@ export type Database = {
           week_start: string;
         }[];
       };
+      propose_topic: {
+        Args: { p_details?: string; p_event_id: string; p_title: string };
+        Returns: {
+          club_id: string;
+          created_at: string;
+          details: string;
+          event_id: string;
+          id: string;
+          proposed_by: string | null;
+          selected: boolean;
+          title: string;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'discussion_topics';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       request_organizer_replacement: {
         Args: { p_note?: string; p_week_id: string };
         Returns: {
@@ -752,9 +1154,16 @@ export type Database = {
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
+      run_event_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
+      select_topic: { Args: { p_selected: boolean; p_topic_id: string }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
+      set_rsvp: {
+        Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };
+        Returns: undefined;
+      };
+      set_topic_vote: { Args: { p_topic_id: string; p_vote: boolean }; Returns: undefined };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       submit_week: {
         Args: {
@@ -789,14 +1198,58 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      update_event: {
+        Args: {
+          p_category: Database['public']['Enums']['event_category'];
+          p_description: string;
+          p_ends_at: string;
+          p_event_id: string;
+          p_external_url: string;
+          p_host_id: string;
+          p_location: string;
+          p_starts_at: string;
+          p_title: string;
+        };
+        Returns: {
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          category: Database['public']['Enums']['event_category'];
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          description: string;
+          ends_at: string | null;
+          external_url: string | null;
+          host_id: string | null;
+          id: string;
+          location: string;
+          organizer_id: string | null;
+          request_id: string;
+          starts_at: string;
+          status: Database['public']['Enums']['event_status'];
+          title: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      validate_event_host: { Args: { p_club_id: string; p_host_id: string }; Returns: undefined };
       week_summary: { Args: { p_week_id: string }; Returns: Json };
     };
     Enums: {
       assignment_source: 'rotation' | 'override' | 'swap';
       assignment_status: 'assigned' | 'replacement_requested';
       availability_state: 'available' | 'maybe' | 'unavailable';
+      event_category: 'weekly' | 'monthly_table' | 'trip' | 'other';
+      event_status: 'scheduled' | 'cancelled';
       member_role: 'admin' | 'member';
       member_status: 'invited' | 'active' | 'paused' | 'former';
+      rsvp_state: 'attending' | 'maybe' | 'not_attending';
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -911,8 +1364,11 @@ export const Constants = {
       assignment_source: ['rotation', 'override', 'swap'],
       assignment_status: ['assigned', 'replacement_requested'],
       availability_state: ['available', 'maybe', 'unavailable'],
+      event_category: ['weekly', 'monthly_table', 'trip', 'other'],
+      event_status: ['scheduled', 'cancelled'],
       member_role: ['admin', 'member'],
       member_status: ['invited', 'active', 'paused', 'former'],
+      rsvp_state: ['attending', 'maybe', 'not_attending'],
     },
   },
 } as const;
