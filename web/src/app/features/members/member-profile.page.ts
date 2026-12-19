@@ -72,6 +72,7 @@ import { MembersData, type MemberDetail } from './members.data';
               [name]="name()"
               [size]="88"
               [presenceOf]="m.user_id"
+              [agoLabel]="false"
             />
           </button>
           <div class="names">

@@ -125,6 +125,7 @@ export type Database = {
           created_at: string;
           deleted_at: string | null;
           edited_at: string | null;
+          emoji_size: number | null;
           id: string;
           kind: string;
           mentions: string[];
@@ -143,6 +144,7 @@ export type Database = {
           created_at?: string;
           deleted_at?: string | null;
           edited_at?: string | null;
+          emoji_size?: number | null;
           id?: string;
           kind?: string;
           mentions?: string[];
@@ -159,6 +161,7 @@ export type Database = {
           created_at?: string;
           deleted_at?: string | null;
           edited_at?: string | null;
+          emoji_size?: number | null;
           id?: string;
           kind?: string;
           mentions?: string[];
@@ -1831,6 +1834,7 @@ export type Database = {
           created_at: string;
           deleted_at: string | null;
           edited_at: string | null;
+          emoji_size: number | null;
           id: string;
           kind: string;
           mentions: string[];
@@ -2085,6 +2089,32 @@ export type Database = {
       };
       schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
+      send_big_emoji: {
+        Args: { p_channel_id: string; p_client_id?: string; p_emoji: string; p_size: number };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          id: string;
+          kind: string;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       send_message: {
         Args: {
           p_body: string;
@@ -2101,6 +2131,7 @@ export type Database = {
           created_at: string;
           deleted_at: string | null;
           edited_at: string | null;
+          emoji_size: number | null;
           id: string;
           kind: string;
           mentions: string[];

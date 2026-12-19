@@ -56,6 +56,7 @@ import { MembersData, type MemberRow } from './members.data';
                     [url]="m.profile.avatar_url"
                     [name]="name(m)"
                     [presenceOf]="m.user_id"
+                    [agoLabel]="false"
                   />
                   <span class="lines">
                     <span class="title">{{ name(m) }}</span>
@@ -93,6 +94,7 @@ import { MembersData, type MemberRow } from './members.data';
                   [url]="m.profile.avatar_url"
                   [name]="name(m)"
                   [presenceOf]="m.user_id"
+                  [agoLabel]="false"
                 />
                 <span matListItemTitle>{{ name(m) }}</span>
                 <!-- prettier-ignore -->
@@ -171,6 +173,11 @@ import { MembersData, type MemberRow } from './members.data';
       font-size: 18px;
       inline-size: 18px;
       block-size: 18px;
+      // Material pulls icons left; undo it so both sides have equal space, and drop the
+      // bubble 1px so its square (not the tail) centres on the text.
+      margin-inline-start: 0;
+      position: relative;
+      inset-block-start: 1px;
     }
   `,
 })

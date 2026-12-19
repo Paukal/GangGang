@@ -166,6 +166,23 @@ export class ChatData {
     return data as Message;
   }
 
+  /** One emoji at size 1–3 (held quick-emoji button). */
+  async sendBigEmoji(
+    channelId: string,
+    emoji: string,
+    size: number,
+    clientId: string,
+  ): Promise<Message> {
+    const { data, error } = await this.supabase.rpc('send_big_emoji', {
+      p_channel_id: channelId,
+      p_emoji: emoji,
+      p_size: size,
+      p_client_id: clientId,
+    });
+    if (error) throw error;
+    return data as Message;
+  }
+
   /** Uploads a shrunk photo into my folder for this channel; returns its path. */
   async uploadPhoto(
     clubId: string,

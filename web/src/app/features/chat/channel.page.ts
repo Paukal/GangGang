@@ -68,6 +68,7 @@ import { ChatService } from './chat.service';
 
 /** A message plus local send state (optimistic sends). */
 const HEART = '❤️';
+const QUICK_EMOJI_KEY = 'gg-quick-emoji';
 const LAUGH = '😆';
 /** ":D" typed and then followed by a space or punctuation. */
 const SMILEY_TYPED = /(^|\s):D([\s.,!?])/g;
@@ -227,6 +228,12 @@ interface Item {
             <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
             {{ muted() ? 'Unmute notifications' : 'Mute notifications' }}
           </button>
+          <button mat-menu-item type="button" (click)="pickQuick()">
+            <span class="chat-menu-emoji" matMenuItemIcon aria-hidden="true">
+              {{ quickEmoji() }}
+            </span>
+            Quick emoji
+          </button>
           <button mat-menu-item type="button" (click)="markUnread()">
             <mat-icon>mark_chat_unread</mat-icon>
             Mark as unread
@@ -329,6 +336,7 @@ interface Item {
                   <div class="body">
                     <div
                       class="bubble"
+                      [class.chat-bubble-big]="m.emoji_size && !m.deleted_at"
                       [class.deleted]="m.deleted_at"
                       [class.failed]="m.failed"
                       (contextmenu)="onContextMenu($event, m)"
@@ -352,7 +360,9 @@ interface Item {
                         @if (m.localPhotos?.length || photosOf(m).length) {
                           <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
                         }
-                        @if (m.body) {
+                        @if (m.emoji_size) {
+                          <span class="chat-big" [attr.data-size]="m.emoji_size">{{ m.body }}</span>
+                        } @else if (m.body) {
                           <!-- prettier-ignore -->
                           <span class="text">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else {{{ part.text }}}}</span>
                         }
@@ -480,12 +490,7 @@ interface Item {
       @if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost()) {
-        <form
-          class="composer chat-composer"
-          [formGroup]="form"
-          (ngSubmit)="submit()"
-          [style.grid-template-columns]="c.kind === 'direct' ? 'auto minmax(0, 1fr) auto' : null"
-        >
+        <form class="composer chat-composer" [formGroup]="form" (ngSubmit)="submit()">
           @if (mentionOptions().length) {
             <app-mention-picker [people]="mentionOptions()" (pick)="pickMention($event)" />
           }
@@ -521,27 +526,41 @@ interface Item {
             hidden
             (change)="onPhotosPicked($event)"
           />
-          <button
-            mat-icon-button
-            type="button"
-            class="photo-btn"
-            (click)="photoInput.click()"
-            [disabled]="!!editing() || picked().length >= 2 || preparing()"
-            aria-label="Add photos"
-          >
-            <mat-icon>add_photo_alternate</mat-icon>
-          </button>
-          @if (c.kind !== 'direct') {
+          <!-- While typing, the photo/poll buttons fold into one ">" that opens them again. -->
+          @if (toolsFolded()) {
             <button
               mat-icon-button
               type="button"
-              class="poll-btn"
-              (click)="newPoll()"
-              [disabled]="!!editing()"
-              aria-label="New poll"
+              class="tools-btn"
+              (mousedown)="$event.preventDefault()"
+              (click)="toolsOpen.set(true)"
+              aria-label="More: photos and polls"
             >
-              <mat-icon>ballot</mat-icon>
+              <mat-icon>chevron_right</mat-icon>
             </button>
+          } @else {
+            <button
+              mat-icon-button
+              type="button"
+              class="photo-btn"
+              (click)="photoInput.click()"
+              [disabled]="!!editing() || picked().length >= 2 || preparing()"
+              aria-label="Add photos"
+            >
+              <mat-icon>add_photo_alternate</mat-icon>
+            </button>
+            @if (c.kind !== 'direct') {
+              <button
+                mat-icon-button
+                type="button"
+                class="poll-btn"
+                (click)="newPoll()"
+                [disabled]="!!editing()"
+                aria-label="New poll"
+              >
+                <mat-icon>ballot</mat-icon>
+              </button>
+            }
           }
           <textarea
             #box
@@ -552,19 +571,51 @@ interface Item {
             placeholder="Message"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
-            (input)="replaceSmileys(); autosize(); onTyping(); onMentionInput(); saveDraft()"
+            (input)="
+              replaceSmileys();
+              autosize();
+              onTyping();
+              onMentionInput();
+              saveDraft();
+              toolsOpen.set(false)
+            "
             (click)="onMentionInput()"
           ></textarea>
           <!-- mousedown: keep the focus (and the phone keyboard) in the message box -->
-          <button
-            mat-icon-button
-            type="submit"
-            (mousedown)="$event.preventDefault()"
-            [disabled]="!canSubmit()"
-            [attr.aria-label]="editing() ? 'Save' : 'Send'"
-          >
-            <mat-icon>{{ editing() ? 'check' : 'send' }}</mat-icon>
-          </button>
+          @if (canSubmit() || editing()) {
+            <button
+              mat-icon-button
+              type="submit"
+              (mousedown)="$event.preventDefault()"
+              [disabled]="!canSubmit()"
+              [attr.aria-label]="editing() ? 'Save' : 'Send'"
+            >
+              <mat-icon>{{ editing() ? 'check' : 'send' }}</mat-icon>
+            </button>
+          } @else {
+            <!-- Nothing typed: one tap sends your quick emoji; long-press picks another. -->
+            <!-- Tap: send it. Hold: it inflates; let go to send it big (change it in ⋮). -->
+            @if (inflate(); as s) {
+              <span class="chat-inflate" [style.--s]="s" aria-hidden="true">
+                {{ quickEmoji() }}
+              </span>
+            }
+            <button
+              mat-icon-button
+              type="button"
+              class="quick-emoji"
+              (mousedown)="$event.preventDefault()"
+              (pointerdown)="holdStart($event)"
+              (pointerup)="holdEnd()"
+              (pointerleave)="holdCancel()"
+              (pointercancel)="holdCancel()"
+              (contextmenu)="$event.preventDefault()"
+              (click)="quickClick()"
+              [attr.aria-label]="'Send ' + quickEmoji() + '. Hold to send it bigger'"
+            >
+              <span aria-hidden="true">{{ quickEmoji() }}</span>
+            </button>
+          }
         </form>
       } @else {
         <p class="note muted">Only admins post announcements.</p>
@@ -827,15 +878,15 @@ interface Item {
       transform: translateX(-50%);
     }
     .composer {
-      display: grid;
-      grid-template-columns: auto auto minmax(0, 1fr) auto;
-      align-items: end;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
       gap: 4px;
       padding-block-start: 8px;
       border-block-start: 1px solid var(--mat-sys-outline-variant);
     }
     .picked {
-      grid-column: 1 / -1;
+      flex-basis: 100%;
       display: flex;
       gap: 8px;
       padding-block-end: 4px;
@@ -874,7 +925,7 @@ interface Item {
       block-size: 16px;
     }
     .editing {
-      grid-column: 1 / -1;
+      flex-basis: 100%;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -882,9 +933,14 @@ interface Item {
       color: var(--mat-sys-primary);
     }
     textarea {
+      flex: 1;
+      min-inline-size: 0;
+      box-sizing: border-box;
+      block-size: 40px;
       resize: none;
       max-block-size: 160px;
-      padding: 10px 14px;
+      padding: 7px 14px;
+      line-height: 24px;
       border-radius: 20px;
       border: 1px solid var(--mat-sys-outline);
       background: var(--mat-sys-surface);
@@ -984,6 +1040,13 @@ export class ChannelPage {
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
   protected readonly bodyValue = signal('');
+  /** Photo/poll buttons shown again while typing (the ">" button). */
+  protected readonly toolsOpen = signal(false);
+  protected readonly toolsFolded = computed(
+    () => !!this.bodyValue().trim() && !this.toolsOpen() && !this.editing(),
+  );
+  /** Your one-tap emoji (saved on this device). */
+  protected readonly quickEmoji = signal(localStorage.getItem(QUICK_EMOJI_KEY) || '👍');
   protected readonly canSubmit = computed(() => {
     const editing = this.editing();
     if (this.bodyValue().trim()) return true;
@@ -1566,8 +1629,9 @@ export class ChannelPage {
   protected autosize(): void {
     const el = this.box()?.nativeElement;
     if (!el) return;
+    // border-box: the height includes the 1px borders that scrollHeight leaves out.
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
   }
 
   /** ":D" → 😆 as soon as it's followed by a space or punctuation. */
@@ -1580,6 +1644,97 @@ export class ChannelPage {
     if (replaced === before) return;
     this.form.controls.body.setValue(replaced + el.value.slice(caret));
     el.setSelectionRange(replaced.length, replaced.length);
+  }
+
+  /** One tap: send your quick emoji as a message. */
+  protected sendQuick(size: number | null = null): void {
+    if (this.editing()) return;
+    this.form.controls.body.setValue(this.quickEmoji());
+    this.nextEmojiSize = size;
+    void this.submit();
+  }
+
+  // Hold to inflate: after a short press the emoji grows (1× → 3.2×) over ~1.6 s, with a
+  // buzz at each size step; letting go sends it at that size (1–3).
+  protected readonly inflate = signal<number | null>(null);
+  private nextEmojiSize: number | null = null;
+  private holdTimer?: ReturnType<typeof setTimeout>;
+  private holdTick?: ReturnType<typeof setInterval>;
+  private holdStartAt = 0;
+  private holdLevel = 0;
+  private swallowClick = false;
+
+  protected holdStart(e: PointerEvent): void {
+    if (e.button > 0 || this.editing()) return;
+    this.holdCancel();
+    this.holdTimer = setTimeout(() => {
+      this.holdStartAt = performance.now();
+      this.holdLevel = 1;
+      this.inflate.set(1);
+      navigator.vibrate?.(10);
+      this.holdTick = setInterval(() => {
+        const p = Math.min(1, (performance.now() - this.holdStartAt) / 1600);
+        this.inflate.set(1 + p * 2.2);
+        const level = p < 0.34 ? 1 : p < 0.67 ? 2 : 3;
+        if (level !== this.holdLevel) {
+          this.holdLevel = level;
+          navigator.vibrate?.(level === 3 ? 25 : 12);
+        }
+      }, 40);
+    }, 220);
+  }
+
+  protected holdEnd(): void {
+    const level = this.inflate() !== null ? this.holdLevel : 0;
+    this.stopHold();
+    if (!level) return; // a plain tap: the click sends it
+    this.swallowClick = true;
+    setTimeout(() => (this.swallowClick = false), 400);
+    this.sendQuick(level);
+  }
+
+  /** Finger slid off or the press was interrupted: nothing is sent. */
+  protected holdCancel(): void {
+    if (this.inflate() !== null) {
+      this.swallowClick = true;
+      setTimeout(() => (this.swallowClick = false), 400);
+    }
+    this.stopHold();
+  }
+
+  protected quickClick(): void {
+    if (this.swallowClick) return;
+    this.sendQuick();
+  }
+
+  private stopHold(): void {
+    clearTimeout(this.holdTimer);
+    clearInterval(this.holdTick);
+    this.inflate.set(null);
+  }
+
+  /** The ⋮ menu's "Quick emoji": pick another from the reaction row or the full picker. */
+  protected pickQuick(): void {
+    const data: MessageActionsData = {
+      mine: this.quickEmoji(),
+      canReact: true,
+      canCopy: false,
+      canEdit: false,
+      canDelete: false,
+      reactors: [],
+    };
+    this.sheet
+      .open<MessageActionsSheet, MessageActionsData, MessageAction>(MessageActionsSheet, {
+        data,
+        ariaLabel: 'Choose your quick emoji',
+      })
+      .afterDismissed()
+      .subscribe((a) => {
+        if (a?.type !== 'react' || !a.emoji) return;
+        this.quickEmoji.set(a.emoji);
+        localStorage.setItem(QUICK_EMOJI_KEY, a.emoji);
+        this.notify.success(`Quick emoji: ${a.emoji}`);
+      });
   }
 
   async submit(): Promise<void> {
@@ -1626,6 +1781,7 @@ export class ChannelPage {
       payload: {},
       photos: [],
       mentions,
+      emoji_size: this.takeEmojiSize(body),
       localPhotos: picked.map((p) => ({ url: p.url, w: p.photo.width, h: p.photo.height })),
       edited_at: null,
       deleted_at: null,
@@ -1638,17 +1794,31 @@ export class ChannelPage {
     await this.deliver(draft);
   }
 
+  /** The size of a held quick emoji (only if the message is still just that emoji). */
+  private takeEmojiSize(body: string): number | null {
+    const size = this.nextEmojiSize;
+    this.nextEmojiSize = null;
+    return size && body === this.quickEmoji() ? size : null;
+  }
+
   private async deliver(draft: Row): Promise<void> {
     try {
       const photos = await this.uploadPending(draft);
       // Same client id on retry: the server returns the existing message, no duplicate.
-      const saved = await this.data.send(
-        draft.channel_id,
-        draft.body,
-        draft.client_id!,
-        photos,
-        draft.mentions ?? [],
-      );
+      const saved = draft.emoji_size
+        ? await this.data.sendBigEmoji(
+            draft.channel_id,
+            draft.body,
+            draft.emoji_size,
+            draft.client_id!,
+          )
+        : await this.data.send(
+            draft.channel_id,
+            draft.body,
+            draft.client_id!,
+            photos,
+            draft.mentions ?? [],
+          );
       this.pendingPhotos.delete(draft.client_id!);
       // Free the local previews once the stored photos have had time to show.
       const local = draft.localPhotos ?? [];
