@@ -1,0 +1,182 @@
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { ClubService } from '../../core/club.service';
+import { SUPABASE } from '../../core/supabase';
+import { CLUB_TIME_ZONE } from '../../shared/time/club-time';
+import type { Json, Tables } from '../../data/database.types';
+import type { ChatPhoto } from '../chat/chat.data';
+
+export type OutMode = 'out' | 'free';
+export type OutAnswer = 'coming' | 'cant';
+export type OutStatus = Tables<'out_statuses'> & {
+  responses: { user_id: string; answer: OutAnswer }[];
+};
+
+/** How long a status lasts: minutes, or 0 = tonight (until 04:00). */
+export const OUT_DURATIONS = [
+  { minutes: 60, label: '1 h' },
+  { minutes: 120, label: '2 h' },
+  { minutes: 240, label: '4 h' },
+  { minutes: 0, label: 'Tonight' },
+] as const;
+
+export const OUT_ICON: Record<OutMode, string> = { out: '🍻', free: '🙋' };
+
+/**
+ * "I'm out" / "I'm free": the club's active statuses, kept live. Used by Home, the story
+ * viewer and the ring around profile pictures.
+ */
+@Injectable({ providedIn: 'root' })
+export class OutService {
+  private readonly supabase = inject(SUPABASE);
+  private readonly club = inject(ClubService);
+
+  private readonly all = signal<OutStatus[]>([]);
+  /** Ticks every 30 s so statuses disappear when their time is up. */
+  private readonly now = signal(Date.now());
+  private channel: RealtimeChannel | null = null;
+  private reloadTimer?: ReturnType<typeof setTimeout>;
+
+  /** Active statuses, newest first. */
+  readonly active = computed(() => {
+    const now = this.now();
+    return this.all().filter((s) => !s.ended_at && Date.parse(s.until) > now);
+  });
+  /** user id → their active status */
+  readonly byUser = computed(() => new Map(this.active().map((s) => [s.user_id, s])));
+
+  constructor() {
+    setInterval(() => this.now.set(Date.now()), 30_000);
+    effect((onCleanup) => {
+      const clubId = this.club.clubId();
+      if (!clubId) {
+        this.all.set([]);
+        return;
+      }
+      void this.load(clubId);
+      this.channel = this.supabase
+        .channel(`out:${clubId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'out_statuses', filter: `club_id=eq.${clubId}` },
+          () => this.reloadSoon(clubId),
+        )
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'out_responses' }, () =>
+          this.reloadSoon(clubId),
+        )
+        .subscribe();
+      onCleanup(() => {
+        if (this.channel) void this.supabase.removeChannel(this.channel);
+        this.channel = null;
+      });
+    });
+  }
+
+  private reloadSoon(clubId: string): void {
+    clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => void this.load(clubId), 250);
+  }
+
+  async load(clubId = this.club.clubId()): Promise<void> {
+    if (!clubId) return;
+    const { data, error } = await this.supabase
+      .from('out_statuses')
+      .select('*, responses:out_responses(user_id, answer)')
+      .eq('club_id', clubId)
+      .is('ended_at', null)
+      .gt('until', new Date().toISOString())
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.warn('Could not load statuses', error);
+      return;
+    }
+    this.now.set(Date.now());
+    this.all.set(data as OutStatus[]);
+  }
+
+  /** A status by id, active or not (from what's loaded, else the database). */
+  async find(id: string): Promise<OutStatus | null> {
+    const hit = this.all().find((s) => s.id === id);
+    if (hit) return hit;
+    const { data } = await this.supabase
+      .from('out_statuses')
+      .select('*, responses:out_responses(user_id, answer)')
+      .eq('id', id)
+      .maybeSingle();
+    return (data as OutStatus | null) ?? null;
+  }
+
+  /** The chat the status is posted in (Meet, else General): photos are uploaded there. */
+  async postChannel(clubId: string): Promise<{ id: string; slug: string } | null> {
+    const { data, error } = await this.supabase
+      .from('chat_channels')
+      .select('id, slug')
+      .eq('club_id', clubId)
+      .in('slug', ['weekly', 'general'])
+      .eq('is_archived', false);
+    if (error) throw error;
+    return data.find((c) => c.slug === 'weekly') ?? data[0] ?? null;
+  }
+
+  async start(
+    clubId: string,
+    mode: OutMode,
+    note: string,
+    minutes: number,
+    photo: ChatPhoto | null,
+  ): Promise<OutStatus> {
+    const { data, error } = await this.supabase.rpc('start_out', {
+      p_club_id: clubId,
+      p_mode: mode,
+      p_note: note,
+      p_minutes: minutes,
+      p_photo: (photo as unknown as Json) ?? undefined,
+    });
+    if (error) throw error;
+    await this.load(clubId);
+    return { ...(data as Tables<'out_statuses'>), responses: [] };
+  }
+
+  async end(id: string): Promise<void> {
+    const { error } = await this.supabase.rpc('end_out', { p_status_id: id });
+    if (error) throw error;
+    this.all.update((list) => list.filter((s) => s.id !== id));
+  }
+
+  /** My answer; null takes it back. Updates the screen straight away. */
+  async respond(id: string, me: string, answer: OutAnswer | null): Promise<void> {
+    const before = this.all();
+    this.all.update((list) =>
+      list.map((s) =>
+        s.id !== id
+          ? s
+          : {
+              ...s,
+              responses: [
+                ...s.responses.filter((r) => r.user_id !== me),
+                ...(answer ? [{ user_id: me, answer }] : []),
+              ],
+            },
+      ),
+    );
+    const { error } = await this.supabase.rpc('respond_out', {
+      p_status_id: id,
+      // null takes the answer back (the function has no default, so send it explicitly).
+      p_answer: answer as string,
+    });
+    if (error) {
+      this.all.set(before);
+      throw error;
+    }
+  }
+}
+
+/** "until 23:00" or "tonight". */
+export function outUntilLabel(s: Pick<OutStatus, 'until'>): string {
+  const t = new Intl.DateTimeFormat('en-GB', {
+    timeZone: CLUB_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(s.until));
+  return t === '04:00' ? 'tonight' : `until ${t}`;
+}

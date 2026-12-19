@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.3.0 · 2026-12-19
+
+- New: "I'm out" / "I'm free". Already somewhere, or just got free? Tap + at the top of Home, say where or what, pick how long (1 h, 2 h, 4 h or tonight) and add a photo if you like. Everyone gets a notification, it's posted in the Meet chat, and your profile picture gets a coloured ring. Others open it full screen like a story and tap "I'm coming" (you're told) or "Can't today". Turn these notifications off in Notification settings → Spontaneous plans.
+- Big emoji are bigger: holding the quick emoji inflates it twice as big as before, and big emoji in the chat show about twice their old size.
+- The message bar is slimmer, with a small even gap above and below the message box.
+- A club emoji as your quick emoji gets a round outline, so it's clear it's a button, and sits centred next to the message box.
+
 ## 6.2.0 · 2026-12-19
 
 - Reply to a message: long-press it → Reply. Your message shows a quote of the original; tap the quote to jump to it. The person you replied to gets a notification, even if they muted the chat.

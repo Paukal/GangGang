@@ -60,7 +60,7 @@ select is(
     'delete_club_emoji(uuid)','delete_message(uuid)','delete_photo_comment(uuid)','delete_poll(uuid)',
     'delete_push_subscription(text)',
     
-    'edit_message(uuid,text)',
+    'edit_message(uuid,text)','end_out(uuid)',
     'ensure_current_week(uuid)','ensure_future_week(uuid,date)',
     'get_invitation(text)',
     'is_club_admin(uuid)',
@@ -69,7 +69,7 @@ select is(
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
     
-    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)',
+    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_out(uuid,text)',
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
     
@@ -79,7 +79,7 @@ select is(
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     
-    'shares_club_with(uuid)','start_call(uuid,boolean)','stop_live_location(uuid)',
+    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb)','stop_live_location(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',

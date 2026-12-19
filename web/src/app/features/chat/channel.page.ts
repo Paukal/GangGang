@@ -656,7 +656,7 @@ interface Item {
             </div>
           }
           @if (editing(); as e) {
-            <div class="editing">
+            <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
               Editing message
               <button mat-button type="button" (click)="cancelEdit()">Cancel</button>
@@ -818,6 +818,7 @@ interface Item {
               mat-icon-button
               type="button"
               class="quick-emoji"
+              [class.custom]="quickIsClub()"
               (mousedown)="$event.preventDefault()"
               (pointerdown)="holdStart($event)"
               (pointerup)="holdEnd()"
@@ -842,7 +843,10 @@ interface Item {
     :host {
       display: flex;
       flex-direction: column;
-      block-size: calc(100dvh - var(--app-chrome-block-size, 160px));
+      /* Reaches 10px into the page's 16px bottom padding: the message bar keeps a small,
+         even 6px gap above and below the message box. */
+      block-size: calc(100dvh - var(--app-chrome-block-size, 160px) + 10px);
+      margin-block-end: -10px;
       min-block-size: 320px;
       position: relative;
     }
@@ -1096,7 +1100,7 @@ interface Item {
       flex-wrap: wrap;
       align-items: flex-end;
       gap: 4px;
-      padding-block-start: 8px;
+      padding-block-start: 6px;
       border-block-start: 1px solid var(--mat-sys-outline-variant);
     }
     .picked {
@@ -1137,14 +1141,6 @@ interface Item {
       font-size: 16px;
       inline-size: 16px;
       block-size: 16px;
-    }
-    .editing {
-      flex-basis: 100%;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font: var(--mat-sys-label-medium);
-      color: var(--mat-sys-primary);
     }
     textarea {
       flex: 1;
@@ -1285,6 +1281,8 @@ export class ChannelPage {
   );
   /** Your one-tap emoji (saved on this device). */
   protected readonly quickEmoji = signal(localStorage.getItem(QUICK_EMOJI_KEY) || '👍');
+  /** The quick emoji is a club emoji picture (:name:) rather than an emoji character. */
+  protected readonly quickIsClub = computed(() => /^:[\w-]+:$/.test(this.quickEmoji()));
   protected readonly canSubmit = computed(() => {
     const editing = this.editing();
     if (this.bodyValue().trim()) return true;
@@ -1963,7 +1961,7 @@ export class ChannelPage {
     void this.submit();
   }
 
-  // Hold to inflate: after a short press the emoji grows (1× → 3.2×) over ~1.6 s, with a
+  // Hold to inflate: after a short press the emoji grows (1× → 6.4×) over ~1.6 s, with a
   // buzz at each size step; letting go sends it at that size (1–3).
   protected readonly inflate = signal<number | null>(null);
   private nextEmojiSize: number | null = null;
@@ -1983,7 +1981,7 @@ export class ChannelPage {
       navigator.vibrate?.(10);
       this.holdTick = setInterval(() => {
         const p = Math.min(1, (performance.now() - this.holdStartAt) / 1600);
-        this.inflate.set(1 + p * 2.2);
+        this.inflate.set(1 + p * 5.4);
         const level = p < 0.34 ? 1 : p < 0.67 ? 2 : 3;
         if (level !== this.holdLevel) {
           this.holdLevel = level;

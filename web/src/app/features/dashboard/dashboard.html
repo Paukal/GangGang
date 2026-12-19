@@ -15,6 +15,30 @@
 } @else if (loadError()) {
   <app-page-state kind="error" title="Couldn't load this week" (retry)="load()" />
 } @else {
+  <section class="out-now" aria-label="Spontaneous plans">
+    <button type="button" class="out-item" (click)="startOut()">
+      <span class="out-add" aria-hidden="true"><mat-icon>add</mat-icon></span>
+      <span class="out-name">{{ myOut() ? 'New status' : "I'm out / free" }}</span>
+    </button>
+    @for (s of outList(); track s.id; let i = $index) {
+      <button type="button" class="out-item" (click)="openOut(i)">
+        <app-avatar
+          [path]="member(s.user_id)?.profile?.avatar_path ?? null"
+          [url]="member(s.user_id)?.profile?.avatar_url ?? null"
+          [name]="name(member(s.user_id)?.profile)"
+          [size]="56"
+          [storyOf]="s.user_id"
+        />
+        <span class="out-name">
+          {{ s.user_id === myId() ? 'You' : shortName(member(s.user_id)?.profile) }}
+        </span>
+        <span class="out-note">
+          {{ outIcon(s) }} {{ s.note || (s.mode === 'out' ? 'Out' : 'Free') }}
+        </span>
+      </button>
+    }
+  </section>
+
   <section class="pinned" aria-labelledby="pinned-title">
     <div class="section-head">
       <h2 id="pinned-title">Upcoming events</h2>

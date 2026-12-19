@@ -172,3 +172,51 @@ a.person:hover span {
 a.org-person:hover .org-name {
   text-decoration: underline;
 }
+
+/* "I'm out / I'm free" row: like stories, scrolls sideways. */
+.out-now {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 6px 4px 4px;
+  margin-block-end: 8px;
+  scrollbar-width: none;
+}
+.out-item {
+  flex: none;
+  inline-size: 72px;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+.out-add {
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  block-size: 56px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px dashed var(--mat-sys-outline);
+  color: var(--mat-sys-primary);
+}
+.out-name,
+.out-note {
+  max-inline-size: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.out-name {
+  font: var(--mat-sys-label-medium);
+}
+.out-note {
+  margin-block-start: -2px;
+  font: var(--mat-sys-label-small);
+  color: var(--mat-sys-on-surface-variant);
+}

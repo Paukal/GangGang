@@ -39,6 +39,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
     items: [
       { key: 'chat_message', label: 'New chat messages' },
       { key: 'call', label: 'Calls and missed calls' },
+      { key: 'spontaneous', label: "Spontaneous plans (I'm out / I'm free)" },
       { key: 'announcement', label: 'Announcements' },
       { key: 'poll', label: 'New polls' },
       { key: 'poll_reminder', label: 'Polls closing soon' },
@@ -75,6 +76,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   celebration: 'cake',
   missed_messages: 'mark_chat_unread',
   call: 'call',
+  spontaneous: 'local_bar',
 };
 
 @Injectable({ providedIn: 'root' })

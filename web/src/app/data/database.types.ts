@@ -1221,6 +1221,114 @@ export type Database = {
           },
         ];
       };
+      out_responses: {
+        Row: {
+          answer: string;
+          created_at: string;
+          status_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          answer: string;
+          created_at?: string;
+          status_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          answer?: string;
+          created_at?: string;
+          status_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'out_responses_status_id_fkey';
+            columns: ['status_id'];
+            isOneToOne: false;
+            referencedRelation: 'out_statuses';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'out_responses_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      out_statuses: {
+        Row: {
+          chat_message_id: string | null;
+          club_id: string;
+          created_at: string;
+          ended_at: string | null;
+          id: string;
+          mode: string;
+          note: string;
+          photo: Json | null;
+          pushed: boolean;
+          until: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          chat_message_id?: string | null;
+          club_id: string;
+          created_at?: string;
+          ended_at?: string | null;
+          id?: string;
+          mode: string;
+          note?: string;
+          photo?: Json | null;
+          pushed?: boolean;
+          until: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          chat_message_id?: string | null;
+          club_id?: string;
+          created_at?: string;
+          ended_at?: string | null;
+          id?: string;
+          mode?: string;
+          note?: string;
+          photo?: Json | null;
+          pushed?: boolean;
+          until?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'out_statuses_chat_message_id_fkey';
+            columns: ['chat_message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'out_statuses_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'out_statuses_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       poll_options: {
         Row: {
           club_id: string;
@@ -2261,6 +2369,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      end_out: { Args: { p_status_id: string }; Returns: undefined };
       enqueue_notifications: {
         Args: {
           p_body: string;
@@ -2545,6 +2654,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      respond_out: { Args: { p_answer: string; p_status_id: string }; Returns: undefined };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
@@ -2826,6 +2936,35 @@ export type Database = {
         SetofOptions: {
           from: '*';
           to: 'calls';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      start_out: {
+        Args: {
+          p_club_id: string;
+          p_minutes: number;
+          p_mode: string;
+          p_note: string;
+          p_photo?: Json;
+        };
+        Returns: {
+          chat_message_id: string | null;
+          club_id: string;
+          created_at: string;
+          ended_at: string | null;
+          id: string;
+          mode: string;
+          note: string;
+          photo: Json | null;
+          pushed: boolean;
+          until: string;
+          updated_at: string;
+          user_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'out_statuses';
           isOneToOne: true;
           isSetofReturn: false;
         };

@@ -223,6 +223,21 @@ h3 {
     -webkit-touch-callout: none;
     user-select: none;
   }
+  // A club emoji picture: centred as a block (no text-line offset, no lift) inside a thin
+  // round outline, so it reads as a button.
+  .quick-emoji.custom.mat-mdc-icon-button {
+    border: 1.5px solid var(--mat-sys-outline);
+    box-sizing: border-box;
+    app-emoji {
+      transform: none;
+    }
+    app-emoji img {
+      display: block;
+      inline-size: 22px;
+      block-size: 22px;
+      border-radius: 4px;
+    }
+  }
 }
 // Held quick emoji: grows above the button like a balloon while the finger is down.
 .chat-inflate {
@@ -232,7 +247,7 @@ h3 {
   z-index: 3;
   font-size: 32px;
   line-height: 1;
-  transform-origin: 70% 100%;
+  transform-origin: 100% 100%; // grows up and to the left, never past the screen edge
   transform: scale(var(--s, 1));
   pointer-events: none;
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.25));
@@ -279,13 +294,14 @@ h3 {
   display: block;
   line-height: 1.1;
   &[data-size='1'] {
-    font-size: 48px;
+    font-size: 96px;
   }
   &[data-size='2'] {
-    font-size: 72px;
+    font-size: 140px;
   }
+  // The biggest still fits a 320px phone next to the sender's picture.
   &[data-size='3'] {
-    font-size: 104px;
+    font-size: min(180px, 46vw);
   }
   // Club emoji pictures: the same size as an emoji character at that size.
   app-emoji img {
@@ -776,4 +792,14 @@ html[data-app-wall='paint']::after {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Chat: "Editing message" bar above the message box. */
+.chat-editing {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--mat-sys-label-medium);
+  color: var(--mat-sys-primary);
 }

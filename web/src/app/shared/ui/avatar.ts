@@ -9,6 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { PresenceService } from '../../core/presence.service';
+import { OutService } from '../../features/out/out.service';
 import { SUPABASE } from '../../core/supabase';
 
 /** Signed URLs for the private avatars bucket, cached and de-duplicated. */
@@ -55,6 +56,8 @@ export class AvatarUrlService {
   `,
   host: {
     '[style.--size.px]': 'size()',
+    '[class.story-out]': "story() === 'out'",
+    '[class.story-free]': "story() === 'free'",
     '[attr.title]': 'label()',
     role: 'img',
     '[attr.aria-label]': 'label()',
@@ -68,6 +71,19 @@ export class AvatarUrlService {
       flex: none;
       /* Round, so rings drawn around it (box-shadow) stay round; the dot isn't clipped. */
       border-radius: 50%;
+    }
+    /* "I'm out" / "I'm free" right now: a coloured ring, like a story. */
+    :host(.story-out),
+    :host(.story-free) {
+      box-shadow:
+        0 0 0 2px var(--mat-sys-surface),
+        0 0 0 4px var(--app-story-ring);
+    }
+    :host(.story-out) {
+      --app-story-ring: var(--mat-sys-tertiary);
+    }
+    :host(.story-free) {
+      --app-story-ring: var(--mat-sys-primary);
     }
     .face {
       display: grid;
@@ -132,6 +148,14 @@ export class Avatar {
   readonly presenceOf = input<string | null>(null);
   /** Show "5m" when offline. Off where an "Active 5 minutes ago" line sits next to it. */
   readonly agoLabel = input(true);
+  /** Member id for the "I'm out / free" ring (defaults to presenceOf). */
+  readonly storyOf = input<string | null>(null);
+
+  private readonly outs = inject(OutService);
+  protected readonly story = computed(() => {
+    const id = this.storyOf() ?? this.presenceOf();
+    return id ? (this.outs.byUser().get(id)?.mode ?? null) : null;
+  });
 
   private readonly presence = inject(PresenceService);
   protected readonly online = computed(() => this.presence.isOnline(this.presenceOf()));
