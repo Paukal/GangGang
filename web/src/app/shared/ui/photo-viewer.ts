@@ -86,19 +86,26 @@ export function hasAvatarPhoto(
   return !!path || !!url?.startsWith('https://');
 }
 
-/** A member's profile photo full screen: uploaded photo, else their Google picture. */
-export async function openAvatarPhoto(
-  dialog: MatDialog,
+/** Full-size address of a member's profile photo: uploaded photo, else their Google picture. */
+export async function avatarPhotoSrc(
   urls: AvatarUrlService,
   path: string | null | undefined,
   url: string | null | undefined,
-): Promise<void> {
-  let src: string | null = null;
-  if (path?.startsWith('https://')) src = path;
-  else if (path) src = await urls.url(path);
-  if (!src && url?.startsWith('https://')) {
-    // Google account pictures come as small thumbnails ("=s96-c"); ask for a large one.
-    src = url.replace(/=s\d+(-c)?$/, '=s1024');
+): Promise<string | null> {
+  if (path?.startsWith('https://')) return path;
+  if (path) {
+    const signed = await urls.url(path);
+    if (signed) return signed;
   }
-  if (src) openPhotoViewer(dialog, [src]);
+  // Google account pictures come as small thumbnails ("=s96-c"); ask for a large one.
+  if (url?.startsWith('https://')) return url.replace(/=s\d+(-c)?$/, '=s1024');
+  return null;
+}
+
+/** The key likes and comments are stored under (matches profile_photo_key in SQL). */
+export function avatarPhotoKey(
+  path: string | null | undefined,
+  url: string | null | undefined,
+): string | null {
+  return path || (url?.startsWith('https://') ? url : null);
 }

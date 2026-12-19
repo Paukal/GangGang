@@ -21,7 +21,9 @@ import { NotifyService } from '../../core/notify.service';
 import { SUPABASE } from '../../core/supabase';
 import { ThemeService, type ThemePref } from '../../core/theme.service';
 import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
-import { hasAvatarPhoto, openAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { hasAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { PhotoStats } from '../members/photo-stats';
+import { openProfilePhoto } from '../members/profile-photo.dialog';
 import { MatDialog } from '@angular/material/dialog';
 import { NotificationService } from '../notifications/notification.service';
 import { MembersData } from '../members/members.data';
@@ -30,6 +32,7 @@ import { resizeImage } from './resize-image';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    PhotoStats,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
@@ -59,9 +62,20 @@ export class ProfilePage {
   protected readonly hasPhoto = computed(() =>
     hasAvatarPhoto(this.profile()?.avatar_path, this.profile()?.avatar_url),
   );
-  protected openPhoto(): void {
+  /** Bumped when the photo dialog closes, so the like/comment counts refresh. */
+  protected readonly photoVersion = signal(0);
+  protected async openPhoto(comments = false): Promise<void> {
     const p = this.profile();
-    void openAvatarPhoto(this.dialog, this.avatarUrls, p?.avatar_path, p?.avatar_url);
+    if (!p) return;
+    await openProfilePhoto(
+      this.dialog,
+      this.avatarUrls,
+      p.id,
+      p.avatar_path,
+      p.avatar_url,
+      comments,
+    );
+    this.photoVersion.update((v) => v + 1);
   }
 
   protected readonly profile = this.club.profile;

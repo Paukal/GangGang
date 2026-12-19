@@ -21,7 +21,9 @@ import { NotifyService } from '../../core/notify.service';
 import { PresenceService, activeLabel } from '../../core/presence.service';
 import { formatDate } from '../../shared/time/club-time';
 import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
-import { hasAvatarPhoto, openAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { hasAvatarPhoto } from '../../shared/ui/photo-viewer';
+import { PhotoStats } from './photo-stats';
+import { openProfilePhoto } from './profile-photo.dialog';
 import { MatDialog } from '@angular/material/dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
@@ -31,6 +33,7 @@ import { MembersData, type MemberDetail } from './members.data';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    PhotoStats,
     FormsModule,
     RouterLink,
     MatButtonModule,
@@ -79,6 +82,13 @@ import { MembersData, type MemberDetail } from './members.data';
             @if (active(); as a) {
               <p class="active" [class.now]="online()">{{ a }}</p>
             }
+            <app-photo-stats
+              [ownerId]="m.user_id"
+              [path]="m.profile.avatar_path"
+              [url]="m.profile.avatar_url"
+              [version]="photoVersion()"
+              (opened)="openPhoto(true)"
+            />
             <p class="badges">
               @if (m.role === 'admin') {
                 <span class="badge">Administrator</span>
@@ -318,9 +328,21 @@ export class MemberProfilePage {
   protected readonly hasPhoto = computed(() =>
     hasAvatarPhoto(this.member()?.profile.avatar_path, this.member()?.profile.avatar_url),
   );
-  protected openPhoto(): void {
-    const p = this.member()?.profile;
-    void openAvatarPhoto(this.dialog, this.avatarUrls, p?.avatar_path, p?.avatar_url);
+  /** Bumped when the photo dialog closes, so the like/comment counts refresh. */
+  protected readonly photoVersion = signal(0);
+  protected async openPhoto(comments = false): Promise<void> {
+    const m = this.member();
+    if (!m) return;
+    const p = m.profile;
+    await openProfilePhoto(
+      this.dialog,
+      this.avatarUrls,
+      m.user_id,
+      p.avatar_path,
+      p.avatar_url,
+      comments,
+    );
+    this.photoVersion.update((v) => v + 1);
   }
   private readonly chat = inject(ChatData);
   private readonly router = inject(Router);

@@ -22,6 +22,15 @@
       <div>
         <div class="name">{{ name() }}</div>
         <div class="muted">{{ profile()?.email }}</div>
+        @if (profile(); as p) {
+          <app-photo-stats
+            [ownerId]="p.id"
+            [path]="p.avatar_path"
+            [url]="p.avatar_url"
+            [version]="photoVersion()"
+            (opened)="openPhoto(true)"
+          />
+        }
         @if (club.membership(); as m) {
           <div class="muted">
             {{ m.role === 'admin' ? 'Administrator' : 'Member' }} since {{ m.member_since }}
@@ -86,6 +95,26 @@
       <mat-button-toggle value="system">System</mat-button-toggle>
       <mat-button-toggle value="light">Light</mat-button-toggle>
       <mat-button-toggle value="dark">Dark</mat-button-toggle>
+    </mat-button-toggle-group>
+    <h3 class="wall-title">Chat wallpaper</h3>
+    <mat-button-toggle-group
+      aria-label="Chat wallpaper"
+      [value]="theme.wallpaper()"
+      (change)="theme.setWallpaper($event.value)"
+      hideSingleSelectionIndicator
+    >
+      <mat-button-toggle value="plain">
+        <span class="wall-swatch" data-wall="plain" aria-hidden="true"></span>
+        Plain
+      </mat-button-toggle>
+      <mat-button-toggle value="paint">
+        <span class="wall-swatch" data-wall="paint" aria-hidden="true"></span>
+        Paint
+      </mat-button-toggle>
+      <mat-button-toggle value="aurora">
+        <span class="wall-swatch" data-wall="aurora" aria-hidden="true"></span>
+        Aurora
+      </mat-button-toggle>
     </mat-button-toggle-group>
   </mat-card-content>
 </mat-card>

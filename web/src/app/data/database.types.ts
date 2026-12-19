@@ -1162,6 +1162,92 @@ export type Database = {
           },
         ];
       };
+      profile_photo_comments: {
+        Row: {
+          body: string;
+          created_at: string;
+          id: string;
+          owner_id: string;
+          photo_key: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          body: string;
+          created_at?: string;
+          id?: string;
+          owner_id: string;
+          photo_key: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          body?: string;
+          created_at?: string;
+          id?: string;
+          owner_id?: string;
+          photo_key?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'profile_photo_comments_owner_id_fkey';
+            columns: ['owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'profile_photo_comments_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      profile_photo_likes: {
+        Row: {
+          created_at: string;
+          owner_id: string;
+          photo_key: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          owner_id: string;
+          photo_key: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          owner_id?: string;
+          photo_key?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'profile_photo_likes_owner_id_fkey';
+            columns: ['owner_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'profile_photo_likes_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       profiles: {
         Row: {
           avatar_path: string | null;
@@ -1455,6 +1541,24 @@ export type Database = {
     Functions: {
       accept_invitation_token: { Args: { p_token: string }; Returns: string };
       active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
+      add_photo_comment: {
+        Args: { p_body: string; p_owner_id: string };
+        Returns: {
+          body: string;
+          created_at: string;
+          id: string;
+          owner_id: string;
+          photo_key: string;
+          updated_at: string;
+          user_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'profile_photo_comments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       add_poll_option: {
         Args: { p_label: string; p_poll_id: string };
         Returns: {
@@ -1711,6 +1815,7 @@ export type Database = {
       };
       day_name: { Args: { p_day: number }; Returns: string };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
+      delete_photo_comment: { Args: { p_comment_id: string }; Returns: undefined };
       delete_poll: { Args: { p_poll_id: string }; Returns: undefined };
       delete_push_subscription: { Args: { p_endpoint: string }; Returns: undefined };
       edit_message: {
@@ -1916,6 +2021,7 @@ export type Database = {
           week_start: string;
         }[];
       };
+      profile_photo_key: { Args: { p_owner_id: string }; Returns: string };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       request_organizer_replacement: {
         Args: { p_note?: string; p_week_id: string };
@@ -2133,6 +2239,7 @@ export type Database = {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
+      set_photo_like: { Args: { p_liked: boolean; p_owner_id: string }; Returns: number };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
       set_reaction: { Args: { p_emoji: string; p_message_id: string }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
@@ -2140,6 +2247,7 @@ export type Database = {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };
         Returns: undefined;
       };
+      shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       submit_week: {
         Args: {

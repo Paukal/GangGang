@@ -54,6 +54,7 @@ import {
 import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { PeopleRow, type Person } from './people';
+import { ThemeService } from '../../core/theme.service';
 import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { TypingIndicator, type Typer } from './typing-indicator';
@@ -66,6 +67,18 @@ import {
 import { ChatService } from './chat.service';
 
 /** A message plus local send state (optimistic sends). */
+const HEART = '❤️';
+const LAUGH = '😆';
+/** ":D" typed and then followed by a space or punctuation. */
+const SMILEY_TYPED = /(^|\s):D([\s.,!?])/g;
+/** ":D" at the very end of a message being sent. */
+const SMILEY_END = /(^|\s):D$/;
+
+/** Taps on links, buttons and photos keep their own meaning (no double-tap ❤️). */
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('a, button, app-chat-photos, app-poll-card');
+}
+
 type Row = Message & {
   pending?: boolean;
   failed?: boolean;
@@ -237,143 +250,154 @@ interface Item {
         </mat-menu>
       </header>
 
-      <div class="scroller" #scroller (scroll)="onScroll()">
-        @if (hasOlder()) {
-          <div class="older">
-            <button mat-button type="button" (click)="loadOlder()" [disabled]="loadingOlder()">
-              {{ loadingOlder() ? 'Loading…' : 'Load older messages' }}
-            </button>
-          </div>
-        }
-        @if (c.kind === 'direct') {
-          <p class="chat-dm-note">Messages disappear 24 hours after they're sent.</p>
-        }
-        @if (!items().length && loaded()) {
-          <p class="empty muted">No messages yet. Say hello!</p>
-        }
-        @for (it of items(); track it.key) {
-          @if (it.type === 'day') {
-            <div class="day" role="separator">
-              <span>{{ it.label }}</span>
+      <div class="chat-wall-box chat-wall" [attr.data-wall]="theme.wallpaper()">
+        <div class="scroller" #scroller (scroll)="onScroll()">
+          @if (hasOlder()) {
+            <div class="older">
+              <button mat-button type="button" (click)="loadOlder()" [disabled]="loadingOlder()">
+                {{ loadingOlder() ? 'Loading…' : 'Load older messages' }}
+              </button>
             </div>
-          } @else {
-            @let m = it.msg!;
-            @if (m.kind === 'system') {
-              <div
-                class="system"
-                (contextmenu)="onContextMenu($event, m)"
-                (pointerdown)="pressStart($event, m)"
-                (pointerup)="pressEnd()"
-                (pointercancel)="pressEnd()"
-                (pointermove)="pressMove($event)"
-              >
-                <mat-icon aria-hidden="true">info</mat-icon>
-                <span>
-                  {{ m.body }}
-                  @if (linkOf(m); as url) {
-                    <a [routerLink]="url">Open</a>
-                  }
-                  @if (pollOf(m); as pollId) {
-                    <button type="button" class="link" (click)="viewPoll(pollId)">View poll</button>
-                  }
-                </span>
-                <time class="muted">{{ time(m.created_at) }}</time>
+          }
+          @if (c.kind === 'direct') {
+            <p class="chat-dm-note">Messages disappear 24 hours after they're sent.</p>
+          }
+          @if (!items().length && loaded()) {
+            <p class="empty muted">No messages yet. Say hello!</p>
+          }
+          @for (it of items(); track it.key) {
+            @if (it.type === 'day') {
+              <div class="day" role="separator">
+                <span>{{ it.label }}</span>
               </div>
-              @if (chips().get(m.id); as list) {
-                <ng-container
-                  *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m, system: true }"
-                />
-              }
             } @else {
-              <div
-                class="msg"
-                [class.mine]="m.sender_id === myId()"
-                [class.grouped]="it.grouped"
-                [class.chat-in]="isFresh(m)"
-              >
-                <span class="avatar">
-                  @if (!it.grouped && m.sender_id !== myId()) {
-                    <a
-                      class="who"
-                      [routerLink]="['/members', m.sender_id]"
-                      [attr.aria-label]="'Profile of ' + senderName(m)"
-                    >
-                      <app-avatar
-                        [path]="sender(m)?.profile?.avatar_path ?? null"
-                        [url]="sender(m)?.profile?.avatar_url ?? null"
-                        [name]="senderName(m)"
-                        [size]="32"
-                        [presenceOf]="m.sender_id"
-                      />
-                    </a>
-                  }
-                </span>
-                <div class="body">
-                  <div
-                    class="bubble"
-                    [class.deleted]="m.deleted_at"
-                    [class.failed]="m.failed"
-                    (contextmenu)="onContextMenu($event, m)"
-                    (pointerdown)="pressStart($event, m)"
-                    (pointerup)="pressEnd()"
-                    (pointercancel)="pressEnd()"
-                    (pointermove)="pressMove($event)"
-                  >
+              @let m = it.msg!;
+              @if (m.kind === 'system') {
+                <div
+                  class="system"
+                  (contextmenu)="onContextMenu($event, m)"
+                  (pointerdown)="pressStart($event, m)"
+                  (pointerup)="pressEnd($event, m)"
+                  (dblclick)="onDoubleClick($event, m)"
+                  (pointercancel)="pressEnd()"
+                  (pointermove)="pressMove($event)"
+                >
+                  <mat-icon aria-hidden="true">info</mat-icon>
+                  <span>
+                    {{ m.body }}
+                    @if (linkOf(m); as url) {
+                      <a [routerLink]="url">Open</a>
+                    }
+                    @if (pollOf(m); as pollId) {
+                      <button type="button" class="link" (click)="viewPoll(pollId)">
+                        View poll
+                      </button>
+                    }
+                  </span>
+                  <time class="muted">{{ time(m.created_at) }}</time>
+                </div>
+                @if (chips().get(m.id); as list) {
+                  <ng-container
+                    *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m, system: true }"
+                  />
+                }
+              } @else {
+                <div
+                  class="msg"
+                  [class.mine]="m.sender_id === myId()"
+                  [class.grouped]="it.grouped"
+                  [class.chat-in]="isFresh(m)"
+                >
+                  <span class="avatar">
                     @if (!it.grouped && m.sender_id !== myId()) {
-                      <a class="sender" [routerLink]="['/members', m.sender_id]">
-                        {{ senderName(m) }}
+                      <a
+                        class="who"
+                        [routerLink]="['/members', m.sender_id]"
+                        [attr.aria-label]="'Profile of ' + senderName(m)"
+                      >
+                        <app-avatar
+                          [path]="sender(m)?.profile?.avatar_path ?? null"
+                          [url]="sender(m)?.profile?.avatar_url ?? null"
+                          [name]="senderName(m)"
+                          [size]="32"
+                          [presenceOf]="m.sender_id"
+                        />
                       </a>
                     }
-                    @if (m.deleted_at) {
-                      <span class="muted"><em>Message deleted</em></span>
-                    } @else {
-                      @if (m.localPhotos?.length || photosOf(m).length) {
-                        <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
+                  </span>
+                  <div class="body">
+                    <div
+                      class="bubble"
+                      [class.deleted]="m.deleted_at"
+                      [class.failed]="m.failed"
+                      (contextmenu)="onContextMenu($event, m)"
+                      (pointerdown)="pressStart($event, m)"
+                      (pointerup)="pressEnd($event, m)"
+                      (pointercancel)="pressEnd()"
+                      (pointermove)="pressMove($event)"
+                      (dblclick)="onDoubleClick($event, m)"
+                    >
+                      @if (burst() === m.id) {
+                        <span class="chat-heart" aria-hidden="true">❤️</span>
                       }
-                      @if (m.body) {
-                        <!-- prettier-ignore -->
-                        <span class="text">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else {{{ part.text }}}}</span>
+                      @if (!it.grouped && m.sender_id !== myId()) {
+                        <a class="sender" [routerLink]="['/members', m.sender_id]">
+                          {{ senderName(m) }}
+                        </a>
                       }
-                    }
-                    <span class="meta">
-                      @if (m.edited_at && !m.deleted_at) {
-                        <span>edited ·</span>
-                      }
-                      @if (m.pending) {
-                        <mat-icon inline aria-label="Sending">schedule</mat-icon>
-                      } @else if (m.failed) {
-                        <button type="button" class="retry" (click)="retry(m)">
-                          Not sent · Retry
-                        </button>
+                      @if (m.deleted_at) {
+                        <span class="muted"><em>Message deleted</em></span>
                       } @else {
-                        <time>{{ time(m.created_at) }}</time>
+                        @if (m.localPhotos?.length || photosOf(m).length) {
+                          <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
+                        }
+                        @if (m.body) {
+                          <!-- prettier-ignore -->
+                          <span class="text">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else {{{ part.text }}}}</span>
+                        }
                       }
-                    </span>
+                      <span class="meta">
+                        @if (m.edited_at && !m.deleted_at) {
+                          <span>edited ·</span>
+                        }
+                        @if (m.pending) {
+                          <mat-icon inline aria-label="Sending">schedule</mat-icon>
+                        } @else if (m.failed) {
+                          <button type="button" class="retry" (click)="retry(m)">
+                            Not sent · Retry
+                          </button>
+                        } @else {
+                          <time>{{ time(m.created_at) }}</time>
+                        }
+                      </span>
+                    </div>
+                    @if (chips().get(m.id); as list) {
+                      <ng-container
+                        *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m }"
+                      />
+                    }
                   </div>
-                  @if (chips().get(m.id); as list) {
-                    <ng-container *ngTemplateOutlet="chipRow; context: { $implicit: list, m: m }" />
+                  @if (!m.deleted_at && !m.pending && !m.failed) {
+                    <button
+                      mat-icon-button
+                      type="button"
+                      class="more"
+                      aria-label="React or more actions"
+                      (click)="openActions(m)"
+                    >
+                      <mat-icon>add_reaction</mat-icon>
+                    </button>
                   }
                 </div>
-                @if (!m.deleted_at && !m.pending && !m.failed) {
-                  <button
-                    mat-icon-button
-                    type="button"
-                    class="more"
-                    aria-label="React or more actions"
-                    (click)="openActions(m)"
-                  >
-                    <mat-icon>add_reaction</mat-icon>
-                  </button>
-                }
-              </div>
-            }
-            @if (seenBy().get(m.id); as seen) {
-              <div class="chat-seen">
-                <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
-              </div>
+              }
+              @if (seenBy().get(m.id); as seen) {
+                <div class="chat-seen">
+                  <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
+                </div>
+              }
             }
           }
-        }
+        </div>
       </div>
 
       @if (typers().length) {
@@ -527,12 +551,14 @@ interface Item {
             placeholder="Message"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
-            (input)="autosize(); onTyping(); onMentionInput()"
+            (input)="replaceSmileys(); autosize(); onTyping(); onMentionInput(); saveDraft()"
             (click)="onMentionInput()"
           ></textarea>
+          <!-- mousedown: keep the focus (and the phone keyboard) in the message box -->
           <button
             mat-icon-button
             type="submit"
+            (mousedown)="$event.preventDefault()"
             [disabled]="!canSubmit()"
             [attr.aria-label]="editing() ? 'Save' : 'Send'"
           >
@@ -1016,6 +1042,7 @@ export class ChannelPage {
   });
   private readonly presence = inject(PresenceService);
   private readonly router = inject(Router);
+  protected readonly theme = inject(ThemeService);
   /** When each person last read this channel. */
   private readonly readStates = signal<ReadonlyMap<string, number>>(new Map());
   /** Picked members of a private channel (null for channels open to everyone). */
@@ -1351,6 +1378,7 @@ export class ChannelPage {
     this.loadError.set(false);
     this.loaded.set(false);
     this.editing.set(null);
+    this.form.reset();
     this.lastSeen = null;
     this.stickToBottom = true;
   }
@@ -1382,6 +1410,7 @@ export class ChannelPage {
       }
       const page = await this.data.messages(channel.id);
       this.channel.set(channel);
+      this.restoreDraft();
       this.messages.set(page.reverse());
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
@@ -1540,8 +1569,20 @@ export class ChannelPage {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }
 
+  /** ":D" → 😆 as soon as it's followed by a space or punctuation. */
+  protected replaceSmileys(): void {
+    const el = this.box()?.nativeElement;
+    if (!el || !el.value.includes(':D')) return;
+    const caret = el.selectionStart ?? el.value.length;
+    const before = el.value.slice(0, caret);
+    const replaced = before.replace(SMILEY_TYPED, `$1${LAUGH}$2`);
+    if (replaced === before) return;
+    this.form.controls.body.setValue(replaced + el.value.slice(caret));
+    el.setSelectionRange(replaced.length, replaced.length);
+  }
+
   async submit(): Promise<void> {
-    const body = this.form.controls.body.value.trim();
+    const body = this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
     if (!channel || !this.canSubmit()) return;
     const editing = this.editing();
@@ -1550,6 +1591,7 @@ export class ChannelPage {
 
     if (editing) {
       this.editing.set(null);
+      this.restoreDraft();
       try {
         this.upsert(await this.data.edit(editing.id, body));
       } catch (e) {
@@ -1557,6 +1599,7 @@ export class ChannelPage {
       }
       return;
     }
+    this.clearDraft();
 
     // Mentions still in the text when sent.
     const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
@@ -1763,8 +1806,45 @@ export class ChannelPage {
       this.cancelPress();
   }
 
-  protected pressEnd(): void {
+  protected pressEnd(e?: PointerEvent, m?: Row): void {
     this.cancelPress();
+    // Double tap (touch): ❤️, like Messenger.
+    if (!e || !m || e.pointerType === 'mouse' || this.pressFired || isControl(e.target)) return;
+    const now = Date.now();
+    if (this.lastTap?.id === m.id && now - this.lastTap.at < 320) {
+      this.lastTap = null;
+      e.preventDefault();
+      this.heart(m);
+    } else {
+      this.lastTap = { id: m.id, at: now };
+    }
+  }
+
+  /** Mouse double-click (touch double taps are handled in pressEnd). */
+  protected onDoubleClick(e: MouseEvent, m: Row): void {
+    if (isControl(e.target) || Date.now() - this.heartAt < 600) return;
+    window.getSelection()?.removeAllRanges();
+    this.heart(m);
+  }
+
+  private lastTap: { id: string; at: number } | null = null;
+  private heartAt = 0;
+  /** Message showing the heart burst. */
+  protected readonly burst = signal<string | null>(null);
+  private burstTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Toggles my ❤️ on a message; adding it shows a short heart burst. */
+  private heart(m: Row): void {
+    if (m.pending || m.failed || m.deleted_at || this.channel()?.is_archived) return;
+    this.heartAt = Date.now();
+    const adding = this.myReaction(m) !== HEART;
+    this.toggleReaction(m, HEART);
+    if (!adding) return;
+    navigator.vibrate?.(10);
+    this.burst.set(null);
+    if (this.burstTimer) clearTimeout(this.burstTimer);
+    afterNextRender(() => this.burst.set(m.id), { injector: this.injector });
+    this.burstTimer = setTimeout(() => this.burst.set(null), 800);
   }
 
   private cancelPress(): void {
@@ -1854,6 +1934,40 @@ export class ChannelPage {
   protected cancelEdit(): void {
     this.editing.set(null);
     this.form.reset();
+    this.restoreDraft();
+  }
+
+  // ------------------------------------------------------------- drafts
+  // What you were typing stays in the box when you leave a chat and come back
+  // (saved on this device until you send it).
+
+  private draftKey(): string | null {
+    const id = this.channel()?.id;
+    return id ? `gg-draft:${id}` : null;
+  }
+
+  protected saveDraft(): void {
+    const key = this.draftKey();
+    if (!key || this.editing()) return;
+    const text = this.form.controls.body.value;
+    try {
+      if (text.trim()) localStorage.setItem(key, text);
+      else localStorage.removeItem(key);
+    } catch {
+      // Storage full or blocked: drafts are a nicety.
+    }
+  }
+
+  private restoreDraft(): void {
+    const key = this.draftKey();
+    const text = key ? localStorage.getItem(key) : null;
+    this.form.reset({ body: text ?? '' });
+    afterNextRender(() => this.autosize(), { injector: this.injector });
+  }
+
+  private clearDraft(): void {
+    const key = this.draftKey();
+    if (key) localStorage.removeItem(key);
   }
 
   async remove(m: Row): Promise<void> {
