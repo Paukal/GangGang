@@ -43,18 +43,6 @@
   margin-block-start: 4px;
 }
 
-// Header icon, content and links all start at the same left edge.
-// The icon is only as wide as its glyph (not the 40px avatar slot), so the title sits right
-// next to it, and the header centres the icon on the title block (with or without subtitle).
-mat-card-header {
-  align-items: center;
-}
-mat-icon[matCardAvatar] {
-  inline-size: 24px;
-  block-size: 24px;
-  margin: 0;
-  color: var(--mat-sys-primary);
-}
 mat-card-actions {
   // the text button's own padding lines its label up with the content
   padding-inline: 4px;
@@ -133,8 +121,9 @@ a.person:hover span {
   }
 }
 
-// Organizer card: a small label, then the person as one row (picture, name, last active).
-.organizer-card {
+// Home cards: a small coloured label on top (icon + name), then the content. The organizer
+// card shows the person as one row (picture, name, last active).
+.label-card {
   mat-card-content {
     padding-block-start: 16px;
   }
@@ -151,6 +140,10 @@ a.person:hover span {
       inline-size: 20px;
       block-size: 20px;
     }
+  }
+  .lead {
+    margin: -4px 0 12px;
+    font: var(--mat-sys-title-medium);
   }
 }
 .org-person {

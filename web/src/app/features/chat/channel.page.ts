@@ -150,6 +150,7 @@ interface Item {
               [name]="p.name"
               [size]="48"
               [presenceOf]="p.id"
+              [agoLabel]="false"
             />
           </a>
         }

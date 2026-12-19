@@ -130,12 +130,14 @@ export class Avatar {
   readonly size = input(40);
   /** Member id: shows a green (online) or grey (offline) dot. */
   readonly presenceOf = input<string | null>(null);
+  /** Show "5m" when offline. Off where an "Active 5 minutes ago" line sits next to it. */
+  readonly agoLabel = input(true);
 
   private readonly presence = inject(PresenceService);
   protected readonly online = computed(() => this.presence.isOnline(this.presenceOf()));
   /** Small pictures keep the plain grey dot; the label needs room. */
   protected readonly ago = computed(() =>
-    this.size() >= 28 ? this.presence.shortAgo(this.presenceOf()) : null,
+    this.agoLabel() && this.size() >= 28 ? this.presence.shortAgo(this.presenceOf()) : null,
   );
   protected readonly label = computed(() => {
     const id = this.presenceOf();

@@ -60,7 +60,7 @@
   }
 
   <section class="grid" aria-label="This week">
-    <mat-card appearance="outlined" class="organizer-card">
+    <mat-card appearance="outlined" class="label-card">
       <mat-card-content>
         <p class="overline">
           <mat-icon aria-hidden="true">star</mat-icon>
@@ -74,6 +74,7 @@
               [name]="name(o.profile)"
               [size]="56"
               [presenceOf]="o.user_id"
+              [agoLabel]="false"
             />
             <span class="org-lines">
               <span class="org-name">{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
@@ -93,17 +94,15 @@
       </mat-card-actions>
     </mat-card>
 
-    <mat-card appearance="outlined">
-      <mat-card-header>
-        <mat-icon matCardAvatar aria-hidden="true">groups</mat-icon>
-        <mat-card-title>Group availability</mat-card-title>
-        @if (summary(); as s) {
-          <mat-card-subtitle>
-            {{ s.submitted_count }} of {{ s.member_count }} responded
-          </mat-card-subtitle>
-        }
-      </mat-card-header>
+    <mat-card appearance="outlined" class="label-card">
       <mat-card-content>
+        <p class="overline">
+          <mat-icon aria-hidden="true">groups</mat-icon>
+          Group availability
+        </p>
+        @if (summary(); as s) {
+          <p class="lead">{{ s.submitted_count }} of {{ s.member_count }} responded</p>
+        }
         @if (bestDays().length) {
           <p class="muted label">Most popular</p>
           <div class="chips">
@@ -126,12 +125,12 @@
       </mat-card-actions>
     </mat-card>
 
-    <mat-card appearance="outlined">
-      <mat-card-header>
-        <mat-icon matCardAvatar aria-hidden="true">mood</mat-icon>
-        <mat-card-title>Group mood</mat-card-title>
-      </mat-card-header>
+    <mat-card appearance="outlined" class="label-card">
       <mat-card-content>
+        <p class="overline">
+          <mat-icon aria-hidden="true">mood</mat-icon>
+          Group mood
+        </p>
         @if (summary()?.mood; as m) {
           @if (m.count) {
             <div class="person">
