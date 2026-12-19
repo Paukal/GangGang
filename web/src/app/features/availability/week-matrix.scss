@@ -49,6 +49,13 @@ thead th {
   display: flex;
   align-items: center;
   gap: 8px;
+  // Tap a person to open their profile.
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+a.who:hover .name {
+  text-decoration: underline;
 }
 
 td:nth-child(2),

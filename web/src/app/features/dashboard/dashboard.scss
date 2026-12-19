@@ -132,3 +132,21 @@ a.person:hover span {
     margin: 0;
   }
 }
+
+.organizer {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  min-inline-size: 0;
+}
+// Picture with the first name (or nickname) underneath.
+a.organizer {
+  flex-direction: column;
+  gap: 4px;
+  font: var(--mat-sys-label-large);
+
+  span {
+    max-inline-size: 96px;
+    text-align: center;
+    overflow-wrap: break-word;
+  }
+}

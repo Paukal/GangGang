@@ -94,6 +94,7 @@ export class Dashboard {
   );
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
+  protected readonly short = shortName;
 
   constructor() {
     void this.load();

@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -19,7 +20,7 @@ import {
 @Component({
   selector: 'app-week-matrix',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule, MatTooltipModule, Avatar],
+  imports: [RouterLink, MatIconModule, MatTooltipModule, Avatar],
   template: `
     <div class="scroll" role="region" aria-label="Group availability" tabindex="0">
       <table>
@@ -38,7 +39,7 @@ import {
           @for (m of members(); track m.user_id) {
             <tr [class.me]="m.user_id === myUserId()">
               <th scope="row" class="member">
-                <span class="who">
+                <a class="who" [routerLink]="['/members', m.user_id]">
                   <app-avatar
                     [path]="m.profile.avatar_path"
                     [url]="m.profile.avatar_url"
@@ -46,7 +47,7 @@ import {
                     [size]="28"
                   />
                   <span class="name">{{ short(m.profile) }}</span>
-                </span>
+                </a>
               </th>
               @for (d of days; track d) {
                 @let state = grid().get(m.user_id)?.[d];

@@ -171,6 +171,8 @@ a[mat-icon-button] {
 // like the bell.
 .me {
   padding: 4px;
+  // …and the picture ends 16px from the edge, like the logo on the left.
+  margin-inline-end: -4px;
 
   app-avatar {
     display: block;

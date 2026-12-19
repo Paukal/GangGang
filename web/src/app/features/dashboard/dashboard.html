@@ -65,23 +65,22 @@
         <mat-icon matCardAvatar aria-hidden="true">star</mat-icon>
         <mat-card-title>Organizer</mat-card-title>
         <mat-card-subtitle>This week</mat-card-subtitle>
-      </mat-card-header>
-      <mat-card-content>
+        <!-- The organizer sits on the right of the title. -->
         @if (organizer(); as o) {
-          <a class="person" [routerLink]="['/members', o.user_id]">
+          <a class="person organizer" [routerLink]="['/members', o.user_id]">
             <app-avatar
               [path]="o.profile.avatar_path"
               [url]="o.profile.avatar_url"
               [name]="name(o.profile)"
-              [size]="40"
+              [size]="48"
               [presenceOf]="o.user_id"
             />
-            <span>{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
+            <span>{{ iAmOrganizer() ? 'You' : short(o.profile) }}</span>
           </a>
         } @else {
-          <span class="muted">Not assigned yet</span>
+          <span class="muted organizer">Not assigned yet</span>
         }
-      </mat-card-content>
+      </mat-card-header>
       <mat-card-actions>
         <a mat-button routerLink="/rotation">Rotation</a>
       </mat-card-actions>
