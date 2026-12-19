@@ -72,7 +72,8 @@ export class MembersPage {
   protected readonly presence = inject(PresenceService);
   protected readonly name = (m: MemberRow) => displayName(m.profile);
   protected readonly active = (m: MemberRow) =>
-    activeLabel(this.presence.isOnline(m.user_id), m.profile.last_seen_at);
+    this.presence.activeText(m.user_id) ??
+    activeLabel(this.presence.isOnline(m.user_id), m.profile.last_seen_at, this.presence.now());
 
   constructor() {
     void this.load();

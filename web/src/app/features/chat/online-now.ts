@@ -15,8 +15,8 @@ import { MembersData, type MemberRow } from '../members/members.data';
       <section aria-label="Online now">
         <h2 class="muted">Online now</h2>
         <ul role="list">
-          @for (m of people(); track m.user_id) {
-            <li>
+          @for (m of people(); track m.user_id; let i = $index) {
+            <li class="gg-pop" [style.--i]="i">
               <a [routerLink]="['/members', m.user_id]" [attr.aria-label]="full(m) + ', online'">
                 <app-avatar
                   [path]="m.profile.avatar_path"

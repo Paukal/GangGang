@@ -295,8 +295,10 @@ export class MemberProfilePage {
   protected readonly name = computed(() => displayName(this.member()?.profile));
   private readonly presence = inject(PresenceService);
   protected readonly online = computed(() => this.presence.isOnline(this.member()?.user_id));
-  protected readonly active = computed(() =>
-    activeLabel(this.online(), this.member()?.profile.last_seen_at),
+  protected readonly active = computed(
+    () =>
+      this.presence.activeText(this.member()?.user_id) ??
+      activeLabel(this.online(), this.member()?.profile.last_seen_at, this.presence.now()),
   );
   protected readonly real = computed(() => realName(this.member()?.profile));
   protected readonly isMe = computed(() => this.member()?.user_id === this.auth.user()?.id);

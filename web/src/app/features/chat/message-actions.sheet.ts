@@ -40,10 +40,11 @@ export type MessageAction =
     @if (data.canReact) {
       @if (!picking()) {
         <div class="quick" role="group" aria-label="React">
-          @for (e of quick; track e) {
+          @for (e of quick; track e; let i = $index) {
             <button
               type="button"
-              class="emoji"
+              class="emoji gg-pop"
+              [style.--i]="i"
               [class.on]="data.mine === e"
               [attr.aria-pressed]="data.mine === e"
               (click)="react(e)"
@@ -52,11 +53,23 @@ export type MessageAction =
             </button>
           }
           @if (data.mine && !quick.includes(data.mine)) {
-            <button type="button" class="emoji on" aria-pressed="true" (click)="react(data.mine)">
+            <button
+              type="button"
+              class="emoji on gg-pop"
+              [style.--i]="quick.length"
+              aria-pressed="true"
+              (click)="react(data.mine)"
+            >
               {{ data.mine }}
             </button>
           }
-          <button type="button" class="emoji more" aria-label="More emoji" (click)="openPicker()">
+          <button
+            type="button"
+            class="emoji more gg-pop"
+            [style.--i]="quick.length + 1"
+            aria-label="More emoji"
+            (click)="openPicker()"
+          >
             <mat-icon>add</mat-icon>
           </button>
         </div>

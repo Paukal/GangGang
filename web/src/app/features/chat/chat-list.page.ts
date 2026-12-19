@@ -1,3 +1,10 @@
+import { MatBottomSheet } from '@angular/material/bottom-sheet';
+import { LongPress } from '../../shared/ui/long-press';
+import {
+  ChannelActionsSheet,
+  type ChannelAction,
+  type ChannelActionsData,
+} from './channel-actions.sheet';
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -12,13 +19,14 @@ import { NotifyService } from '../../core/notify.service';
 import { formatClubInstant, localDate } from '../../shared/time/club-time';
 import { PageState } from '../../shared/ui/page-state';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
-import { expiryLabel, type Channel, type ChannelOverview } from './chat.data';
+import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
 import { OnlineNow } from './online-now';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    LongPress,
     NgTemplateOutlet,
     RouterLink,
     MatButtonModule,
@@ -52,6 +60,7 @@ import { OnlineNow } from './online-now';
             <a
               [routerLink]="['/chat', c.slug]"
               class="channel"
+              (appLongPress)="actions(c)"
               [class.unread]="c.unread && !quiet(c)"
             >
               <mat-icon class="kind" aria-hidden="true">{{ icon(c) }}</mat-icon>
@@ -92,6 +101,7 @@ import { OnlineNow } from './online-now';
               <a
                 [routerLink]="['/chat', c.slug]"
                 class="channel"
+                (appLongPress)="actions(c)"
                 [class.unread]="c.unread && !c.muted"
               >
                 @if (peerOf(c); as p) {
@@ -286,6 +296,40 @@ export class ChatListPage {
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly sheet = inject(MatBottomSheet);
+  private readonly data = inject(ChatData);
+
+  /** Long-press a channel: mark read/unread, mute. */
+  protected actions(c: ChannelOverview): void {
+    const data: ChannelActionsData = {
+      name: c.kind === 'direct' ? this.peerName(c) : c.name,
+      unread: c.unread > 0,
+      muted: c.muted,
+    };
+    this.sheet
+      .open<ChannelActionsSheet, ChannelActionsData, ChannelAction>(ChannelActionsSheet, { data })
+      .afterDismissed()
+      .subscribe((action) => {
+        if (action) void this.apply(c, action);
+      });
+  }
+
+  private async apply(c: ChannelOverview, action: ChannelAction): Promise<void> {
+    try {
+      if (action === 'read') {
+        this.chat.clearUnread(c.id);
+        await this.data.markRead(c.id);
+      } else if (action === 'unread') {
+        await this.data.markUnread(c.id);
+      } else {
+        await this.data.setMuted(c.id, action === 'mute');
+        this.chat.setMutedLocally(c.id, action === 'mute');
+      }
+      await this.chat.refresh();
+    } catch (e) {
+      this.notify.error(e, 'Could not update the channel.');
+    }
+  }
 
   /** Any active member can create channels. */
   protected readonly canCreate = computed(() => this.club.membership()?.status === 'active');

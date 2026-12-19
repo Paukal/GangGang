@@ -127,6 +127,7 @@ export type Database = {
           edited_at: string | null;
           id: string;
           kind: string;
+          mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           sender_id: string | null;
@@ -144,6 +145,7 @@ export type Database = {
           edited_at?: string | null;
           id?: string;
           kind?: string;
+          mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
           sender_id?: string | null;
@@ -159,6 +161,7 @@ export type Database = {
           edited_at?: string | null;
           id?: string;
           kind?: string;
+          mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
           sender_id?: string | null;
@@ -253,6 +256,7 @@ export type Database = {
           channel_id: string;
           created_at: string;
           last_read_at: string;
+          marked_unread: boolean;
           updated_at: string;
           user_id: string;
         };
@@ -261,6 +265,7 @@ export type Database = {
           channel_id: string;
           created_at?: string;
           last_read_at?: string;
+          marked_unread?: boolean;
           updated_at?: string;
           user_id: string;
         };
@@ -268,6 +273,7 @@ export type Database = {
           channel_id?: string;
           created_at?: string;
           last_read_at?: string;
+          marked_unread?: boolean;
           updated_at?: string;
           user_id?: string;
         };
@@ -1719,6 +1725,7 @@ export type Database = {
           edited_at: string | null;
           id: string;
           kind: string;
+          mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           sender_id: string | null;
@@ -1819,6 +1826,7 @@ export type Database = {
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
+      mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
       member_short_name: { Args: { p_user_id: string }; Returns: string };
       message_preview: {
@@ -1969,7 +1977,13 @@ export type Database = {
       schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
       send_message: {
-        Args: { p_body: string; p_channel_id: string; p_client_id?: string; p_photos?: Json };
+        Args: {
+          p_body: string;
+          p_channel_id: string;
+          p_client_id?: string;
+          p_mentions?: string[];
+          p_photos?: Json;
+        };
         Returns: {
           body: string;
           channel_id: string;
@@ -1980,6 +1994,7 @@ export type Database = {
           edited_at: string | null;
           id: string;
           kind: string;
+          mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           sender_id: string | null;

@@ -65,7 +65,7 @@ select is(
     'get_invitation(text)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)',
-    'mark_channel_read(uuid,timestamp with time zone)','open_direct_chat(uuid,uuid)',
+    'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','open_direct_chat(uuid,uuid)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
     
@@ -73,7 +73,7 @@ select is(
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)',
     
-    'send_message(uuid,text,uuid,jsonb)','send_test_push()',
+    'send_message(uuid,text,uuid,jsonb,uuid[])','send_test_push()',
     'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_poll_vote(uuid,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',

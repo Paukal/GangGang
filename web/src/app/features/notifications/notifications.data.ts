@@ -34,6 +34,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'announcement', label: 'Announcements' },
       { key: 'poll', label: 'New polls' },
       { key: 'reaction', label: 'Reactions to my messages' },
+      { key: 'mention', label: 'Mentions of me' },
     ],
   },
 ];
@@ -53,6 +54,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   announcement: 'campaign',
   poll: 'ballot',
   reaction: 'add_reaction',
+  mention: 'alternate_email',
 };
 
 @Injectable({ providedIn: 'root' })

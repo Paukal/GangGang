@@ -196,3 +196,73 @@ h3 {
     outline-offset: 2px;
   }
 }
+
+// Chat: "@Name" in messages, the mention list's anchor, and the private chat note.
+.chat-mention {
+  font-weight: 700;
+}
+.chat-composer {
+  position: relative;
+}
+.chat-dm-note {
+  margin: 4px auto 12px;
+  max-inline-size: 260px;
+  text-align: center;
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// Long-press targets: no iOS link preview or text selection while holding.
+.long-press {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+// ------------------------------------------------------------- motion
+// Small, quick transitions. Nothing moves when the phone asks for reduced motion.
+@keyframes gg-pop {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes gg-rise {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  // Pops in; --i staggers a row (quick reactions open one by one, like an accordion).
+  .gg-pop {
+    animation: gg-pop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+    animation-delay: calc(var(--i, 0) * 30ms);
+  }
+  // Messages that arrive while the chat is open.
+  .chat-in {
+    animation: gg-rise 220ms ease-out both;
+  }
+  // "Seen by" pictures pop as they move down to the newest message read.
+  .chat-seen > * {
+    animation: gg-pop 240ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+  }
+  // Page changes: a short cross-fade.
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 160ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

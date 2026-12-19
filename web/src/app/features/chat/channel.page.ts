@@ -15,7 +15,7 @@ import {
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, debounceTime, firstValueFrom } from 'rxjs';
 import { Clipboard } from '@angular/cdk/clipboard';
@@ -27,7 +27,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthService } from '../../core/auth.service';
-import { ClubService, displayName } from '../../core/club.service';
+import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { formatClubInstant, formatDate, localDate } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
@@ -52,6 +52,7 @@ import {
   type TypingLink,
 } from './chat.data';
 import { ChatPhotos } from './chat-photos';
+import { MentionPicker } from './mention-picker';
 import { PeopleRow, type Person } from './people';
 import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
@@ -110,6 +111,7 @@ interface Item {
     ChatPhotos,
     TypingIndicator,
     PeopleRow,
+    MentionPicker,
   ],
   template: `
     @if (notFound()) {
@@ -167,7 +169,9 @@ interface Item {
               </button>
             }
           </h1>
-          @if (c.description || expiry()) {
+          @if (c.kind === 'direct') {
+            <p class="muted">{{ peerActive() ?? 'Disappears after 24 h' }}</p>
+          } @else if (c.description || expiry()) {
             <p class="muted">
               @if (expiry(); as e) {
                 <span class="expiry">
@@ -209,6 +213,10 @@ interface Item {
             <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
             {{ muted() ? 'Unmute notifications' : 'Mute notifications' }}
           </button>
+          <button mat-menu-item type="button" (click)="markUnread()">
+            <mat-icon>mark_chat_unread</mat-icon>
+            Mark as unread
+          </button>
           @if (canManage()) {
             <button mat-menu-item type="button" (click)="openSettings(false)">
               <mat-icon>tune</mat-icon>
@@ -236,6 +244,9 @@ interface Item {
               {{ loadingOlder() ? 'Loading…' : 'Load older messages' }}
             </button>
           </div>
+        }
+        @if (c.kind === 'direct') {
+          <p class="chat-dm-note">Messages disappear 24 hours after they're sent.</p>
         }
         @if (!items().length && loaded()) {
           <p class="empty muted">No messages yet. Say hello!</p>
@@ -274,7 +285,12 @@ interface Item {
                 />
               }
             } @else {
-              <div class="msg" [class.mine]="m.sender_id === myId()" [class.grouped]="it.grouped">
+              <div
+                class="msg"
+                [class.mine]="m.sender_id === myId()"
+                [class.grouped]="it.grouped"
+                [class.chat-in]="isFresh(m)"
+              >
                 <span class="avatar">
                   @if (!it.grouped && m.sender_id !== myId()) {
                     <a
@@ -315,7 +331,8 @@ interface Item {
                         <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
                       }
                       @if (m.body) {
-                        <span class="text">{{ m.body }}</span>
+                        <!-- prettier-ignore -->
+                        <span class="text">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else {{{ part.text }}}}</span>
                       }
                     }
                     <span class="meta">
@@ -372,7 +389,7 @@ interface Item {
           @for (c of list; track c.emoji) {
             <button
               type="button"
-              class="chip"
+              class="chip gg-pop"
               [class.on]="c.mine"
               [attr.aria-pressed]="c.mine"
               [attr.aria-label]="c.emoji + ' ' + c.count + ': ' + c.names"
@@ -439,11 +456,14 @@ interface Item {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost()) {
         <form
-          class="composer"
+          class="composer chat-composer"
           [formGroup]="form"
           (ngSubmit)="submit()"
           [style.grid-template-columns]="c.kind === 'direct' ? 'auto minmax(0, 1fr) auto' : null"
         >
+          @if (mentionOptions().length) {
+            <app-mention-picker [people]="mentionOptions()" (pick)="pickMention($event)" />
+          }
           @if (editing(); as e) {
             <div class="editing">
               <mat-icon inline>edit</mat-icon>
@@ -506,7 +526,9 @@ interface Item {
             [attr.aria-label]="'Message ' + c.name"
             placeholder="Message"
             (keydown.enter)="onEnter($event)"
-            (input)="autosize(); onTyping()"
+            (keydown.escape)="mentionQuery.set(null)"
+            (input)="autosize(); onTyping(); onMentionInput()"
+            (click)="onMentionInput()"
           ></textarea>
           <button
             mat-icon-button
@@ -993,6 +1015,7 @@ export class ChannelPage {
     return this.club.isAdmin() || c.created_by === this.myId();
   });
   private readonly presence = inject(PresenceService);
+  private readonly router = inject(Router);
   /** When each person last read this channel. */
   private readonly readStates = signal<ReadonlyMap<string, number>>(new Map());
   /** Picked members of a private channel (null for channels open to everyone). */
@@ -1017,6 +1040,96 @@ export class ChannelPage {
   }
 
   /** The other person in a private chat. */
+  /** "Active 5 minutes ago" for the other person in a private chat. */
+  protected readonly peerActive = computed(() => this.presence.activeText(this.peer()?.id));
+
+  // ------------------------------------------------------------- @mentions
+
+  /** Text typed after "@" (null when not mentioning). */
+  protected readonly mentionQuery = signal<string | null>(null);
+  /** People picked from the list for the message being written. */
+  private readonly mentionIds = new Set<string>();
+
+  protected readonly mentionOptions = computed(() => {
+    const q = this.mentionQuery();
+    const c = this.channel();
+    if (q === null || !c || c.kind === 'direct') return [];
+    const me = this.myId();
+    const needle = q.toLowerCase();
+    return [...this.members().values()]
+      .filter((m) => m.status === 'active' && m.user_id !== me && this.inChannel(m.user_id))
+      .filter(
+        (m) =>
+          !needle ||
+          displayName(m.profile)
+            .toLowerCase()
+            .split(/\s+/)
+            .some((w) => w.startsWith(needle)) ||
+          displayName(m.profile).toLowerCase().startsWith(needle),
+      )
+      .map((m) => this.person(m.user_id))
+      .filter((p): p is Person => !!p)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 6);
+  });
+
+  /** Opens the list when the word at the caret starts with "@". */
+  protected onMentionInput(): void {
+    const el = this.box()?.nativeElement;
+    if (!el) return;
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const match = /(?:^|\s)@([^\s@]{0,30})$/.exec(before);
+    this.mentionQuery.set(match ? match[1]! : null);
+  }
+
+  protected pickMention(p: Person): void {
+    const el = this.box()?.nativeElement;
+    if (!el) return;
+    const caret = el.selectionStart ?? el.value.length;
+    const before = el.value.slice(0, caret).replace(/@([^\s@]{0,30})$/, '');
+    const tag = `@${this.mentionName(p.id)} `;
+    const value = before + tag + el.value.slice(caret);
+    this.form.controls.body.setValue(value);
+    this.mentionIds.add(p.id);
+    this.mentionQuery.set(null);
+    afterNextRender(
+      () => {
+        el.focus();
+        const at = before.length + tag.length;
+        el.setSelectionRange(at, at);
+        this.autosize();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /** The name inserted after "@": nickname or first name. */
+  private mentionName(userId: string): string {
+    const m = this.members().get(userId);
+    return (m && shortName(m.profile)) || 'Member';
+  }
+
+  /** Message text split so "@Name" of mentioned people can be highlighted. */
+  protected bodyParts(m: Row): { text: string; mention: boolean }[] {
+    const ids = m.mentions ?? [];
+    if (!ids.length || !m.body.includes('@')) return [{ text: m.body, mention: false }];
+    const names = new Set<string>();
+    for (const id of ids) {
+      const member = this.members().get(id);
+      if (!member) continue;
+      names.add(shortName(member.profile));
+      names.add(displayName(member.profile));
+    }
+    const list = [...names].filter(Boolean).sort((a, b) => b.length - a.length);
+    if (!list.length) return [{ text: m.body, mention: false }];
+    const escaped = list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(@(?:${escaped.join('|')}))`, 'g');
+    return m.body
+      .split(re)
+      .filter((t) => t !== '')
+      .map((text) => ({ text, mention: list.some((n) => text === `@${n}`) }));
+  }
+
   protected readonly peer = computed(() => {
     if (this.channel()?.kind !== 'direct') return null;
     const me = this.myId();
@@ -1247,7 +1360,14 @@ export class ChannelPage {
     if (clubId) void this.open(clubId, this.slug());
   }
 
+  /** When this channel was opened: messages after it slide in, older ones don't. */
+  private openedAt = Date.now();
+  protected isFresh(m: Row): boolean {
+    return Date.parse(m.created_at) > this.openedAt;
+  }
+
   private async open(clubId: string, slug: string): Promise<Channel | null> {
+    this.openedAt = Date.now();
     try {
       const [channel, members] = await Promise.all([
         this.data.channelBySlug(clubId, slug),
@@ -1351,14 +1471,32 @@ export class ChannelPage {
     }
   }
 
+  /** Set when leaving via "Mark as unread", so nothing marks it read on the way out. */
+  private leaving = false;
+
   private async markRead(): Promise<void> {
     const channel = this.channel();
-    if (!channel || document.visibilityState !== 'visible') return;
+    if (!channel || this.leaving || document.visibilityState !== 'visible') return;
     this.chat.clearUnread(channel.id);
     try {
       await this.data.markRead(channel.id);
     } catch (e) {
       console.warn('markRead failed', e);
+    }
+  }
+
+  /** Show this channel as unread for me, and go back to the channel list. */
+  protected async markUnread(): Promise<void> {
+    const channel = this.channel();
+    if (!channel) return;
+    this.leaving = true;
+    try {
+      await this.data.markUnread(channel.id);
+      await this.router.navigate(['/chat']);
+      void this.chat.refresh();
+    } catch (e) {
+      this.leaving = false;
+      this.notify.error(e, 'Could not mark it as unread.');
     }
   }
 
@@ -1387,6 +1525,11 @@ export class ChannelPage {
     const ke = e as KeyboardEvent;
     if (ke.shiftKey || ke.isComposing) return;
     e.preventDefault();
+    const first = this.mentionOptions()[0];
+    if (first) {
+      this.pickMention(first);
+      return;
+    }
     void this.submit();
   }
 
@@ -1415,6 +1558,10 @@ export class ChannelPage {
       return;
     }
 
+    // Mentions still in the text when sent.
+    const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
+    this.mentionIds.clear();
+    this.mentionQuery.set(null);
     const clientId = crypto.randomUUID();
     const now = new Date().toISOString();
     const picked = this.picked();
@@ -1434,6 +1581,7 @@ export class ChannelPage {
       body,
       payload: {},
       photos: [],
+      mentions,
       localPhotos: picked.map((p) => ({ url: p.url, w: p.photo.width, h: p.photo.height })),
       edited_at: null,
       deleted_at: null,
@@ -1450,7 +1598,13 @@ export class ChannelPage {
     try {
       const photos = await this.uploadPending(draft);
       // Same client id on retry: the server returns the existing message, no duplicate.
-      const saved = await this.data.send(draft.channel_id, draft.body, draft.client_id!, photos);
+      const saved = await this.data.send(
+        draft.channel_id,
+        draft.body,
+        draft.client_id!,
+        photos,
+        draft.mentions ?? [],
+      );
       this.pendingPhotos.delete(draft.client_id!);
       // Free the local previews once the stored photos have had time to show.
       const local = draft.localPhotos ?? [];

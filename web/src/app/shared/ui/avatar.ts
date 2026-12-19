@@ -46,7 +46,11 @@ export class AvatarUrlService {
       }
     </span>
     @if (presenceOf()) {
-      <span class="dot" [class.on]="online()" aria-hidden="true"></span>
+      @if (ago(); as a) {
+        <span class="ago" aria-hidden="true">{{ a }}</span>
+      } @else {
+        <span class="dot" [class.on]="online()" aria-hidden="true"></span>
+      }
     }
   `,
   host: {
@@ -98,6 +102,21 @@ export class AvatarUrlService {
     .dot.on {
       background: var(--app-online);
     }
+    /* Offline: how long ago, e.g. "5m", in place of the grey dot. */
+    .ago {
+      position: absolute;
+      inset-inline-end: -4px;
+      inset-block-end: -2px;
+      padding: 0 4px;
+      border-radius: 8px;
+      border: 2px solid var(--mat-sys-surface);
+      background: var(--mat-sys-surface-container-highest);
+      color: var(--mat-sys-on-surface-variant);
+      font: var(--mat-sys-label-small);
+      font-size: 10px;
+      line-height: 13px;
+      white-space: nowrap;
+    }
   `,
 })
 export class Avatar {
@@ -114,9 +133,16 @@ export class Avatar {
 
   private readonly presence = inject(PresenceService);
   protected readonly online = computed(() => this.presence.isOnline(this.presenceOf()));
-  protected readonly label = computed(() =>
-    this.presenceOf() ? `${this.name()}${this.online() ? ' (online)' : ''}` : this.name(),
+  /** Small pictures keep the plain grey dot; the label needs room. */
+  protected readonly ago = computed(() =>
+    this.size() >= 28 ? this.presence.shortAgo(this.presenceOf()) : null,
   );
+  protected readonly label = computed(() => {
+    const id = this.presenceOf();
+    if (!id) return this.name();
+    const active = this.presence.activeText(id);
+    return active ? `${this.name()} (${active.toLowerCase()})` : this.name();
+  });
 
   protected readonly src = signal<string | null>(null);
   protected readonly initials = computed(

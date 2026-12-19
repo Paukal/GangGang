@@ -110,6 +110,12 @@ export interface MoodComment {
     }
     .like.on mat-icon {
       font-variation-settings: 'FILL' 1;
+      animation: gg-pop 280ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .like.on mat-icon {
+        animation: none;
+      }
     }
     .like:disabled {
       cursor: default;

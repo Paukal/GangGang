@@ -151,12 +151,14 @@ export class ChatData {
     body: string,
     clientId: string,
     photos: ChatPhoto[] = [],
+    mentions: string[] = [],
   ): Promise<Message> {
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
       p_body: body,
       p_client_id: clientId,
       p_photos: photos as unknown as Json,
+      p_mentions: mentions,
     });
     if (error) throw error;
     return data as Message;
@@ -290,6 +292,12 @@ export class ChatData {
         .subscribe();
       return () => void this.supabase.removeChannel(channel);
     });
+  }
+
+  /** Show a channel as unread for me until I open it again. */
+  async markUnread(channelId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('mark_channel_unread', { p_channel_id: channelId });
+    if (error) throw error;
   }
 
   /** When each person last read the channel (for "seen by"). */
