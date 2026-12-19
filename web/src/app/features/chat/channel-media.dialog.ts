@@ -129,7 +129,8 @@ export class ChannelMediaDialog {
       const page = await this.chat.channelPhotos(this.data.channelId, PAGE, this.before);
       this.more.set(page.length === PAGE);
       this.before = page.at(-1)?.created_at ?? this.before;
-      const added = page.flatMap((m) => m.photos);
+      // Voice messages aren't media to look at.
+      const added = page.flatMap((m) => m.photos).filter((p) => p.kind !== 'audio');
       this.photos.update((p) => [...p, ...added]);
       const urls = await Promise.all(added.map((p) => this.chat.photoUrl(p.path)));
       this.urls.update((u) => {

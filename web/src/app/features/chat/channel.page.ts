@@ -60,6 +60,8 @@ import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-setti
 import { TypingIndicator, type Typer } from './typing-indicator';
 import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
 import { shrinkVideo, type ShrunkVideo } from './shrink-video';
+import { canRecordVoice, MAX_VOICE_SECONDS, VoiceRecorder, type VoiceClip } from './voice-recorder';
+import { VoiceNote } from './voice-note';
 import type { LocalMedia } from './chat-photos';
 import {
   MessageActionsSheet,
@@ -96,6 +98,7 @@ interface Picked {
   url: string;
   photo?: ShrunkPhoto;
   video?: ShrunkVideo;
+  audio?: VoiceClip;
 }
 
 interface Chip {
@@ -129,6 +132,7 @@ interface Item {
     PageState,
     PollCard,
     ChatPhotos,
+    VoiceNote,
     TypingIndicator,
     PeopleRow,
     MentionPicker,
@@ -292,7 +296,7 @@ interface Item {
               @let m = it.msg!;
               @if (m.kind === 'system') {
                 <div
-                  class="system"
+                  class="system chat-message-body"
                   (contextmenu)="onContextMenu($event, m)"
                   (pointerdown)="pressStart($event, m)"
                   (pointerup)="pressEnd($event, m)"
@@ -345,7 +349,7 @@ interface Item {
                   </span>
                   <div class="body">
                     <div
-                      class="bubble"
+                      class="bubble chat-message-body"
                       [class.chat-bubble-big]="m.emoji_size && !m.deleted_at"
                       [class.deleted]="m.deleted_at"
                       [class.failed]="m.failed"
@@ -368,7 +372,19 @@ interface Item {
                         <span class="muted"><em>Message deleted</em></span>
                       } @else {
                         @if (m.localPhotos?.length || photosOf(m).length) {
-                          <app-chat-photos [photos]="photosOf(m)" [local]="m.localPhotos ?? null" />
+                          @if (voiceOf(m); as v) {
+                            <app-voice-note
+                              [path]="v.path"
+                              [localUrl]="v.localUrl"
+                              [duration]="v.duration"
+                              [peaks]="v.peaks"
+                            />
+                          } @else {
+                            <app-chat-photos
+                              [photos]="photosOf(m)"
+                              [local]="m.localPhotos ?? null"
+                            />
+                          }
                         }
                         @if (m.emoji_size) {
                           <span class="chat-big" [attr.data-size]="m.emoji_size">{{ m.body }}</span>
@@ -505,7 +521,42 @@ interface Item {
       @if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost()) {
-        <form class="composer chat-composer" [formGroup]="form" (ngSubmit)="submit()">
+        <form
+          class="composer chat-composer"
+          [class.chat-recording]="voice.active()"
+          [formGroup]="form"
+          (ngSubmit)="submit()"
+        >
+          @if (voice.active()) {
+            <!-- Recording a voice message: discard, timer + level, send. -->
+            <div class="chat-voice-bar" role="group" aria-label="Recording a voice message">
+              <button
+                mat-icon-button
+                type="button"
+                (click)="cancelVoice()"
+                aria-label="Discard voice message"
+              >
+                <mat-icon>delete</mat-icon>
+              </button>
+              <span class="chat-voice-dot" aria-hidden="true"></span>
+              <span class="chat-voice-time" aria-live="off">
+                {{ clock(voice.seconds()) }} / {{ clock(maxVoice) }}
+              </span>
+              <span class="chat-voice-level" aria-hidden="true">
+                <span [style.inline-size.%]="voice.level() * 100"></span>
+              </span>
+              <button
+                mat-icon-button
+                type="button"
+                class="chat-voice-send"
+                (mousedown)="$event.preventDefault()"
+                (click)="sendVoice()"
+                aria-label="Send voice message"
+              >
+                <mat-icon>send</mat-icon>
+              </button>
+            </div>
+          }
           @if (mentionOptions().length) {
             <app-mention-picker [people]="mentionOptions()" (pick)="pickMention($event)" />
           }
@@ -557,7 +608,7 @@ interface Item {
               class="tools-btn"
               (mousedown)="$event.preventDefault()"
               (click)="toolsOpen.set(true)"
-              aria-label="More: photos, camera and polls"
+              aria-label="More: photos, camera, voice and polls"
             >
               <mat-icon>chevron_right</mat-icon>
             </button>
@@ -582,6 +633,18 @@ interface Item {
             >
               <mat-icon>photo_camera</mat-icon>
             </button>
+            @if (canVoice) {
+              <button
+                mat-icon-button
+                type="button"
+                class="mic-btn"
+                (click)="startVoice()"
+                [disabled]="!!editing() || picked().length > 0 || preparing()"
+                aria-label="Record a voice message"
+              >
+                <mat-icon>mic</mat-icon>
+              </button>
+            }
             @if (c.kind !== 'direct') {
               <button
                 mat-icon-button
@@ -1072,6 +1135,10 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
+  /** Voice message recorder (one at a time). */
+  protected readonly voice = new VoiceRecorder();
+  protected readonly canVoice = canRecordVoice();
+  protected readonly maxVoice = MAX_VOICE_SECONDS;
   /** 0–1 while a picked video is being shrunk. */
   protected readonly videoProgress = signal<number | null>(null);
   protected readonly round = Math.round;
@@ -1466,6 +1533,7 @@ export class ChannelPage {
       clearInterval(tick);
       clearTimeout(this.resendTimer);
       window.removeEventListener('online', onOnline);
+      this.voice.cancel();
       this.clearPicked();
       document.removeEventListener('visibilitychange', onVisible);
       this.readRequests.complete();
@@ -1833,15 +1901,24 @@ export class ChannelPage {
       mentions,
       emoji_size: this.takeEmojiSize(body),
       localPhotos: picked.map((p) =>
-        p.video
+        p.audio
           ? {
               url: p.url,
-              w: p.video.width,
-              h: p.video.height,
-              poster: p.video.poster,
-              duration: p.video.duration,
+              w: 0,
+              h: 0,
+              audio: true,
+              duration: p.audio.duration,
+              peaks: p.audio.peaks,
             }
-          : { url: p.url, w: p.photo!.width, h: p.photo!.height },
+          : p.video
+            ? {
+                url: p.url,
+                w: p.video.width,
+                h: p.video.height,
+                poster: p.video.poster,
+                duration: p.video.duration,
+              }
+            : { url: p.url, w: p.photo!.width, h: p.photo!.height },
       ),
       edited_at: null,
       deleted_at: null,
@@ -1953,6 +2030,18 @@ export class ChannelPage {
     if (!photos.length || !me) return [];
     const out: ChatPhoto[] = [];
     for (const p of photos) {
+      if (p.audio) {
+        const a = p.audio;
+        const path = await this.data.uploadPhoto(
+          draft.club_id,
+          draft.channel_id,
+          me,
+          a.blob,
+          a.ext,
+        );
+        out.push({ kind: 'audio', path, w: 0, h: 0, duration: a.duration, peaks: a.peaks });
+        continue;
+      }
       const v = p.video;
       const media = v ?? p.photo!;
       const path = await this.data.uploadPhoto(
@@ -2174,6 +2263,63 @@ export class ChannelPage {
       this.preparing.set(false);
       this.videoProgress.set(null);
     }
+  }
+
+  /** The 🎤 button: starts recording (asks for the microphone the first time). */
+  protected async startVoice(): Promise<void> {
+    this.voice.onLimit = () => void this.sendVoice();
+    try {
+      await this.voice.start();
+    } catch (e) {
+      const name = (e as DOMException).name;
+      this.notify.error(
+        e,
+        name === 'NotAllowedError'
+          ? 'Microphone access is blocked. Allow it for GangGang in your phone or browser settings.'
+          : "Couldn't start recording.",
+      );
+    }
+  }
+
+  protected cancelVoice(): void {
+    this.voice.cancel();
+  }
+
+  /** Stops recording and sends it like a photo message (uploads, then posts). */
+  protected async sendVoice(): Promise<void> {
+    if (!this.voice.active()) return;
+    const clip = await this.voice.stop();
+    if (!clip) {
+      this.notify.success('Too short. Hold on a little longer.');
+      return;
+    }
+    this.clearPicked();
+    this.picked.set([{ url: URL.createObjectURL(clip.blob), audio: clip }]);
+    await this.submit();
+  }
+
+  /** A voice message's recording, stored or still sending. */
+  protected voiceOf(
+    m: Row,
+  ): { path: string | null; localUrl: string | null; duration: number; peaks: string } | null {
+    const local = m.localPhotos?.find((p) => p.audio);
+    if (local) {
+      return {
+        path: null,
+        localUrl: local.url,
+        duration: local.duration ?? 0,
+        peaks: local.peaks ?? '',
+      };
+    }
+    const a = photosOf(m).find((p) => p.kind === 'audio');
+    return a
+      ? { path: a.path, localUrl: null, duration: a.duration ?? 0, peaks: a.peaks ?? '' }
+      : null;
+  }
+
+  protected clock(seconds: number): string {
+    const s = Math.floor(seconds);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   /** The camera button: tap for a photo, hold for a video (code loads only when opened). */

@@ -152,6 +152,18 @@
         }
       </mat-card-content>
     </mat-card>
+
+    @if (club.clubId(); as clubId) {
+      <mat-card appearance="outlined" class="label-card">
+        <mat-card-content>
+          <p class="overline">
+            <mat-icon aria-hidden="true">bolt</mat-icon>
+            Latest activity
+          </p>
+          <app-activity-feed [clubId]="clubId" [members]="members()" />
+        </mat-card-content>
+      </mat-card>
+    }
   </section>
 
   <section aria-label="Quick actions" class="actions">

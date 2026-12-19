@@ -21,6 +21,18 @@ import {
 
 export type CameraResult = { photo: ShrunkPhoto } | { video: ShrunkVideo };
 
+/**
+ * Microphone for recording a clip, not for a call: call processing (echo cancellation, noise
+ * suppression) makes voices sound muffled. Gain control stays on so quiet voices are heard.
+ */
+const VOICE: MediaTrackConstraints = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: true,
+  channelCount: { ideal: 1 },
+  sampleRate: { ideal: 48000 },
+};
+
 /** How long the shutter must be held before it records instead of taking a photo. */
 const HOLD_MS = 300;
 const RING = 2 * Math.PI * 34;
@@ -36,7 +48,7 @@ const RING = 2 * Math.PI * 34;
       [class.mirror]="facing() === 'user'"
       autoplay
       playsinline
-      muted
+      [muted]="true"
     ></video>
 
     @if (problem(); as p) {
@@ -246,7 +258,10 @@ export class CameraDialog implements OnDestroy {
     const video = { facingMode: this.facing(), width: { ideal: 1280 }, height: { ideal: 720 } };
     try {
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ video, audio: this.canRecord });
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          video,
+          audio: this.canRecord ? VOICE : false,
+        });
       } catch (e) {
         // Microphone refused: photos and silent videos still work.
         if ((e as DOMException).name !== 'NotAllowedError' || !this.canRecord) throw e;
@@ -254,6 +269,10 @@ export class CameraDialog implements OnDestroy {
       }
       if (this.closed) return this.stopStream();
       const el = this.preview().nativeElement;
+      // Never play the microphone back through the speaker (the attribute alone isn't enough).
+      el.muted = true;
+      el.defaultMuted = true;
+      el.volume = 0;
       el.srcObject = this.stream;
       await el.play().catch(() => undefined);
       this.ready.set(true);

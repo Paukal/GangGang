@@ -6,7 +6,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const KEEP_AS_IS_BYTES = 3 * 1024 * 1024;
 const LONG_SIDE = 1280;
 const VIDEO_BITS = 2_000_000;
-const AUDIO_BITS = 96_000;
+const AUDIO_BITS = 128_000;
 
 export interface ShrunkVideo {
   blob: Blob;

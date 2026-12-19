@@ -20,6 +20,9 @@ export interface LocalMedia {
   h: number;
   poster?: string;
   duration?: number;
+  /** Voice message (shown by app-voice-note, not here). */
+  audio?: boolean;
+  peaks?: string;
 }
 
 /** The photos/videos of one message: 1 large or 2 side by side. Tap to view full screen. */

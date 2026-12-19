@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 5.0.0 · 2026-12-19
+
+- Voice messages: tap 🎤 in the message bar, talk (up to 2 minutes), then send. Tap ▶ to listen; tap the waveform to jump ahead.
+- New "Latest activity" on Home: see when someone changes their profile photo, comments on someone's photo or shares their mood.
+- Long-pressing a message to react no longer selects the text or emoji like text.
+- Camera videos: clearer sound, and you no longer hear yourself through the speaker while filming.
+
 ## 4.2.0 · 2026-12-19
 
 - Short videos in chat: send clips of up to 5 seconds. Longer videos are cut to their first 5 seconds.

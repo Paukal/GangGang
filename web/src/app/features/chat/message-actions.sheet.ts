@@ -122,6 +122,10 @@ export type MessageAction =
     :host {
       display: block;
       padding-block: 8px;
+      /* The finger may still be down when the sheet opens: don't select the emoji under it. */
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
     .quick {
       display: flex;

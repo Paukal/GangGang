@@ -297,6 +297,72 @@ export type Database = {
           },
         ];
       };
+      club_activity: {
+        Row: {
+          actor_id: string;
+          club_id: string;
+          created_at: string;
+          id: string;
+          kind: string;
+          score: number | null;
+          target_id: string | null;
+          updated_at: string;
+          week_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          actor_id: string;
+          club_id: string;
+          created_at?: string;
+          id?: string;
+          kind: string;
+          score?: number | null;
+          target_id?: string | null;
+          updated_at?: string;
+          week_id?: string | null;
+        };
+        Update: {
+          actor_id?: string;
+          club_id?: string;
+          created_at?: string;
+          id?: string;
+          kind?: string;
+          score?: number | null;
+          target_id?: string | null;
+          updated_at?: string;
+          week_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'club_activity_actor_id_fkey';
+            columns: ['actor_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'club_activity_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'club_activity_target_id_fkey';
+            columns: ['target_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'club_activity_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       club_members: {
         Row: {
           club_id: string;

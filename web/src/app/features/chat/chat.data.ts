@@ -39,7 +39,7 @@ export interface ChannelOverview {
     sender_first_name: string | null;
     sender_id?: string | null;
     /** Photo or video message (body may be empty). */
-    media?: 'photo' | 'video' | null;
+    media?: 'photo' | 'video' | 'audio' | null;
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
@@ -88,10 +88,11 @@ export interface ChatPhoto {
   path: string;
   w: number;
   h: number;
-  /** Set for videos (up to 5 s); `poster` is a small inline preview frame. */
-  kind?: 'video';
+  /** Videos (up to 5 s, `poster` is a small inline frame) and voice messages (`peaks`). */
+  kind?: 'video' | 'audio';
   duration?: number;
   poster?: string;
+  peaks?: string;
 }
 
 export function photosOf(m: Pick<Message, 'photos'>): ChatPhoto[] {

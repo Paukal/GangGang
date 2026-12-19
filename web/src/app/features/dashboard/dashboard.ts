@@ -25,6 +25,7 @@ import {
 import { RotationData, type Assignment } from '../rotation/rotation.data';
 import { EventCard } from '../events/event-card';
 import { TopComments } from '../availability/top-comments';
+import { ActivityFeed } from './activity-feed';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
 import type { EventView } from '../events/events.model';
@@ -40,6 +41,7 @@ import type { EventView } from '../events/events.model';
     PageState,
     EventCard,
     TopComments,
+    ActivityFeed,
   ],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss',
