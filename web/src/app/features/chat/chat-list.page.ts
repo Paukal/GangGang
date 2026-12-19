@@ -412,8 +412,10 @@ export class ChatListPage {
     if (!m) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
     // Photo-only messages have no text.
-    const text = m.body || '📷 Photo';
-    return m.kind === 'system' ? text : `${m.sender_first_name ?? 'Someone'}: ${text}`;
+    const text = m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+    if (m.kind === 'system') return text;
+    const mine = !!m.sender_id && m.sender_id === this.club.membership()?.user_id;
+    return `${mine ? 'You' : (m.sender_first_name ?? 'Someone')}: ${text}`;
   }
 
   /** A private chat's newest reaction, when it's newer than its last message. */
@@ -433,7 +435,10 @@ export class ChatListPage {
     const r = this.newerReaction(c);
     if (!r) return this.preview(c);
     if (r.user_id === this.club.membership()?.user_id)
-      return `You reacted ${r.emoji} to their message`;
+      return r.own_message
+        ? `You reacted ${r.emoji} to your own message`
+        : `You reacted ${r.emoji} to their message`;
+    if (r.own_message) return `Reacted ${r.emoji} to their own message`;
     return r.on_mine ? `Reacted ${r.emoji} to your message` : `Reacted ${r.emoji} to a message`;
   }
 

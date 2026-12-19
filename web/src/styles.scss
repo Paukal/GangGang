@@ -503,3 +503,19 @@ html[data-app-wall='paint']::before {
 html[data-app-wall='paint']::after {
   background: color-mix(in srgb, var(--mat-sys-tertiary) 22%, transparent);
 }
+
+// Chat composer: ▶ on a picked video, and "Preparing video… 40%".
+.chat-thumb-play {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  color-scheme: dark;
+  color: var(--mat-sys-on-surface);
+  filter: drop-shadow(0 1px 2px var(--mat-sys-scrim));
+}
+.chat-preparing {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}

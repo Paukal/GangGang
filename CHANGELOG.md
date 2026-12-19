@@ -7,6 +7,15 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 4.2.0 · 2026-12-19
+
+- Short videos in chat: send clips of up to 5 seconds. Longer videos are cut to their first 5 seconds.
+- Two buttons in the message bar: the gallery for photos and videos, and a camera. In the camera, tap for a photo or hold for a video.
+- Videos play full screen with sound.
+- Chat list: when you wrote the last message it now says "You: …" instead of your name.
+- Private chats: reacting to your own message now shows "You reacted 😂 to your own message" (or "Reacted 😂 to their own message").
+- New Media button in each chat's ⋮ menu: all photos and videos posted in that chat, newest first.
+
 ## 4.1.0 · 2026-12-19
 
 - Away from the app for a day? At 18:00 you get one reminder of the messages you missed. Turn it off in Notification settings.

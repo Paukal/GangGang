@@ -10,12 +10,22 @@ import {
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { openPhotoViewer } from '../../shared/ui/photo-viewer';
+import { openPhotoViewer, type ViewerItem } from '../../shared/ui/photo-viewer';
 import { ChatData, type ChatPhoto } from './chat.data';
 
-/** The photos of one message: 1 large or 2 side by side. Tap to view full screen. */
+/** A photo or video still sending: object URL (photo) or preview frame (video). */
+export interface LocalMedia {
+  url: string;
+  w: number;
+  h: number;
+  poster?: string;
+  duration?: number;
+}
+
+/** The photos/videos of one message: 1 large or 2 side by side. Tap to view full screen. */
 @Component({
   selector: 'app-chat-photos',
+  imports: [MatIconModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @for (p of shown(); track p.key; let i = $index) {
@@ -24,9 +34,15 @@ import { ChatData, type ChatPhoto } from './chat.data';
         class="photo"
         [style.aspect-ratio]="ratio(p)"
         (click)="open(i)"
-        [attr.aria-label]="'Open photo ' + (i + 1)"
+        [attr.aria-label]="(p.poster ? 'Play video ' : 'Open photo ') + (i + 1)"
       >
-        @if (urls()[i]; as url) {
+        @if (p.poster) {
+          <img [src]="p.poster" alt="" />
+          <span class="play" aria-hidden="true"><mat-icon>play_arrow</mat-icon></span>
+          @if (p.duration) {
+            <span class="len">0:{{ p.duration < 9.5 ? '0' : '' }}{{ round(p.duration) }}</span>
+          }
+        } @else if (urls()[i]; as url) {
           <img [src]="url" alt="" loading="lazy" />
         }
       </button>
@@ -46,6 +62,7 @@ import { ChatData, type ChatPhoto } from './chat.data';
       grid-template-columns: 1fr 1fr;
     }
     .photo {
+      position: relative;
       display: block;
       inline-size: 100%;
       max-block-size: 320px;
@@ -60,6 +77,35 @@ import { ChatData, type ChatPhoto } from './chat.data';
       block-size: 100%;
       object-fit: cover;
     }
+    /* Video: ▶ in the middle, length in the corner (always on a dark backdrop). */
+    .play {
+      position: absolute;
+      inset: 50% auto auto 50%;
+      translate: -50% -50%;
+      display: grid;
+      place-items: center;
+      inline-size: 48px;
+      block-size: 48px;
+      border-radius: 50%;
+      color-scheme: dark;
+      background: color-mix(in srgb, var(--mat-sys-scrim) 55%, transparent);
+      color: var(--mat-sys-on-surface);
+    }
+    .play mat-icon {
+      font-size: 32px;
+      inline-size: 32px;
+      block-size: 32px;
+    }
+    .len {
+      position: absolute;
+      inset: auto 6px 6px auto;
+      padding: 1px 6px;
+      border-radius: 8px;
+      color-scheme: dark;
+      background: color-mix(in srgb, var(--mat-sys-scrim) 55%, transparent);
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-label-small);
+    }
   `,
   host: { '[class.two]': 'shown().length > 1' },
 })
@@ -70,13 +116,27 @@ export class ChatPhotos {
   /** Stored photos (signed URLs are fetched). */
   readonly photos = input<ChatPhoto[]>([]);
   /** Local previews of a message still sending (object URLs). */
-  readonly local = input<{ url: string; w: number; h: number }[] | null>(null);
+  readonly local = input<LocalMedia[] | null>(null);
 
   protected readonly shown = computed(() => {
     const local = this.local();
-    if (local?.length) return local.map((p, i) => ({ key: 'l' + i, w: p.w, h: p.h }));
-    return this.photos().map((p) => ({ key: p.path, w: p.w, h: p.h }));
+    if (local?.length)
+      return local.map((p, i) => ({
+        key: 'l' + i,
+        w: p.w,
+        h: p.h,
+        poster: p.poster,
+        duration: p.duration,
+      }));
+    return this.photos().map((p) => ({
+      key: p.path,
+      w: p.w,
+      h: p.h,
+      poster: p.kind === 'video' ? p.poster : undefined,
+      duration: p.duration,
+    }));
   });
+  protected readonly round = Math.round;
   protected readonly urls = signal<(string | null)[]>([]);
 
   constructor() {
@@ -103,8 +163,14 @@ export class ChatPhotos {
   }
 
   protected open(index: number): void {
-    const urls = this.urls().filter((u): u is string => !!u);
-    if (!urls.length) return;
-    openPhotoViewer(this.dialog, urls, index);
+    const shown = this.shown();
+    const items: ViewerItem[] = [];
+    this.urls().forEach((url, i) => {
+      if (!url) return;
+      const poster = shown[i]?.poster;
+      items.push(poster ? { video: url, poster } : url);
+    });
+    if (!items.length) return;
+    openPhotoViewer(this.dialog, items, index);
   }
 }

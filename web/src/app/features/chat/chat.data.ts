@@ -37,11 +37,22 @@ export interface ChannelOverview {
     created_at: string;
     deleted: boolean;
     sender_first_name: string | null;
+    sender_id?: string | null;
+    /** Photo or video message (body may be empty). */
+    media?: 'photo' | 'video' | null;
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
   /** Private chats: the newest reaction, if any. */
-  last_reaction?: { emoji: string; user_id: string; at: string; on_mine: boolean } | null;
+  last_reaction?: {
+    emoji: string;
+    user_id: string;
+    at: string;
+    /** On a message you wrote. */
+    on_mine: boolean;
+    /** On a message the reactor wrote themselves. */
+    own_message?: boolean;
+  } | null;
 }
 
 export const PAGE_SIZE = 40;
@@ -72,11 +83,15 @@ export function daysLeft(expiresAt: string, now = Date.now()): number {
   return Math.max(1, Math.ceil((Date.parse(expiresAt) - now) / 86_400_000));
 }
 
-/** A photo attached to a message (stored in the private chat-photos bucket). */
+/** A photo or short video attached to a message (stored in the private chat-photos bucket). */
 export interface ChatPhoto {
   path: string;
   w: number;
   h: number;
+  /** Set for videos (up to 5 s); `poster` is a small inline preview frame. */
+  kind?: 'video';
+  duration?: number;
+  poster?: string;
 }
 
 export function photosOf(m: Pick<Message, 'photos'>): ChatPhoto[] {
@@ -191,6 +206,7 @@ export class ChatData {
     blob: Blob,
     ext: string,
   ): Promise<string> {
+    // Photos and short videos share the bucket; its allowed types are checked on upload.
     const path = `${clubId}/${channelId}/${userId}/${crypto.randomUUID()}.${ext}`;
     const { error } = await this.supabase.storage
       .from('chat-photos')
@@ -204,6 +220,26 @@ export class ChatData {
     if (!paths.length) return;
     const { error } = await this.supabase.storage.from('chat-photos').remove(paths);
     if (error) throw error;
+  }
+
+  /** Messages with photos in a channel, newest first (Channel ⋮ → Media). */
+  async channelPhotos(
+    channelId: string,
+    limit: number,
+    before?: string,
+  ): Promise<{ created_at: string; photos: ChatPhoto[] }[]> {
+    let q = this.supabase
+      .from('chat_messages')
+      .select('created_at, photos')
+      .eq('channel_id', channelId)
+      .is('deleted_at', null)
+      .neq('photos', '[]')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) q = q.lt('created_at', before);
+    const { data, error } = await q;
+    if (error) throw error;
+    return (data ?? []).map((m) => ({ created_at: m.created_at, photos: photosOf(m) }));
   }
 
   private readonly photoUrls = new Map<string, { url: Promise<string | null>; expires: number }>();

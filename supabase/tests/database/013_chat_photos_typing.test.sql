@@ -70,7 +70,7 @@ select throws_ok($$ select public.send_message(pg_temp.general(), 'x', null, jso
                       jsonb_build_object('path', pg_temp.path('00000000-0000-4000-8000-0000000013b1', 'p1.webp')),
                       jsonb_build_object('path', pg_temp.path('00000000-0000-4000-8000-0000000013b1', 'p1.webp')),
                       jsonb_build_object('path', pg_temp.path('00000000-0000-4000-8000-0000000013b1', 'p2.webp')))) $$,
-  'P0001', 'Up to 2 photos per message', 'at most 2 photos');
+  'P0001', 'Up to 2 photos or videos per message', 'at most 2 photos');
 select throws_ok($$ select public.send_message(pg_temp.general(), 'x', null, jsonb_build_array(
                       jsonb_build_object('path', pg_temp.path('00000000-0000-4000-8000-0000000013b1', 'missing.webp')))) $$,
   'P0001', 'Photo not found', 'photos must exist');

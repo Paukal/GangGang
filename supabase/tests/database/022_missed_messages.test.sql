@@ -30,7 +30,7 @@ create function pg_temp.channel(p_slug text) returns uuid language sql security 
   select id from public.chat_channels where club_id = '00000000-0000-4000-8000-0000000022f1' and slug = p_slug
 $$;
 grant execute on function pg_temp.channel(text) to authenticated;
--- 18:30 Vilnius today, as an instant.
+-- A Vilnius time today, as an instant.
 create function pg_temp.at(p_time time) returns timestamptz language sql as $$
   select ((now() at time zone 'Europe/Vilnius')::date + p_time) at time zone 'Europe/Vilnius'
 $$;
@@ -44,9 +44,10 @@ select public.send_message((public.open_direct_chat('00000000-0000-4000-8000-000
                                                     '00000000-0000-4000-8000-0000000022b1')).id, 'psst');
 reset role;
 -- Bob and Cid away for 2 days, Dan was here an hour ago; Cid muted Meet.
-update public.profiles set last_seen_at = now() - interval '2 days'
+-- Times relative to today's 18:30 run, so the test doesn't depend on the clock.
+update public.profiles set last_seen_at = pg_temp.at('18:30') - interval '2 days'
  where id in ('00000000-0000-4000-8000-0000000022b1', '00000000-0000-4000-8000-0000000022c1');
-update public.profiles set last_seen_at = now() - interval '1 hour'
+update public.profiles set last_seen_at = pg_temp.at('18:00')
  where id = '00000000-0000-4000-8000-0000000022d1';
 insert into public.chat_channel_members (channel_id, user_id, muted)
 values (pg_temp.channel('weekly'), '00000000-0000-4000-8000-0000000022c1', true)

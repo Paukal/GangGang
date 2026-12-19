@@ -4,13 +4,20 @@ import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/d
 import { MatIconModule } from '@angular/material/icon';
 import { AvatarUrlService } from './avatar';
 
-/** Full-screen photo; tap the other half to switch when there are two. */
+/** A photo URL, or a video (plays with sound and controls). */
+export type ViewerItem = string | { video: string; poster?: string };
+
+/** Full-screen photo or video; tap beside it to switch when there are more. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatDialogModule, MatButtonModule, MatIconModule],
   template: `
-    <div class="stage" (click)="next()" (keydown.arrowRight)="next()" tabindex="-1">
-      <img [src]="data.urls[index()]" alt="Photo" referrerpolicy="no-referrer" />
+    <div class="stage" (click)="onStage($event)" (keydown.arrowRight)="next()" tabindex="-1">
+      @if (video(); as v) {
+        <video [src]="v.video" [poster]="v.poster ?? ''" controls autoplay playsinline loop></video>
+      } @else {
+        <img [src]="data.urls[index()]" alt="Photo" referrerpolicy="no-referrer" />
+      }
     </div>
     <button mat-icon-button mat-dialog-close class="close" aria-label="Close">
       <mat-icon>close</mat-icon>
@@ -35,7 +42,8 @@ import { AvatarUrlService } from './avatar';
       block-size: 100%;
       outline: none;
     }
-    img {
+    img,
+    video {
       max-inline-size: 100%;
       max-block-size: 100%;
       object-fit: contain;
@@ -56,8 +64,18 @@ import { AvatarUrlService } from './avatar';
   `,
 })
 export class PhotoViewer {
-  protected readonly data = inject<{ urls: string[]; index: number }>(MAT_DIALOG_DATA);
+  protected readonly data = inject<{ urls: ViewerItem[]; index: number }>(MAT_DIALOG_DATA);
   protected readonly index = signal(this.data.index);
+
+  protected video(): { video: string; poster?: string } | null {
+    const item = this.data.urls[this.index()];
+    return typeof item === 'string' ? null : item;
+  }
+
+  /** Taps on the video itself are for its controls. */
+  protected onStage(e: Event): void {
+    if ((e.target as HTMLElement).tagName !== 'VIDEO') this.next();
+  }
 
   protected next(): void {
     if (this.data.urls.length > 1) this.index.update((i) => (i + 1) % this.data.urls.length);
@@ -65,7 +83,7 @@ export class PhotoViewer {
 }
 
 /** Opens photos full screen (black background, close button). */
-export function openPhotoViewer(dialog: MatDialog, urls: string[], index = 0): void {
+export function openPhotoViewer(dialog: MatDialog, urls: ViewerItem[], index = 0): void {
   if (!urls.length) return;
   dialog.open(PhotoViewer, {
     data: { urls, index: Math.min(index, urls.length - 1) },

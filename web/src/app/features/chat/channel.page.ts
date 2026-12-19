@@ -59,6 +59,8 @@ import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { TypingIndicator, type Typer } from './typing-indicator';
 import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
+import { shrinkVideo, type ShrunkVideo } from './shrink-video';
+import type { LocalMedia } from './chat-photos';
 import {
   MessageActionsSheet,
   type MessageAction,
@@ -85,13 +87,15 @@ type Row = Message & {
   failed?: boolean;
   /** No connection: sends itself when it's back. */
   waiting?: boolean;
-  /** Previews while the photos upload. */
-  localPhotos?: { url: string; w: number; h: number }[];
+  /** Previews while the photos/videos upload. */
+  localPhotos?: LocalMedia[];
 };
 
+/** A photo or video chosen for the next message (url: object URL, or the video's frame). */
 interface Picked {
   url: string;
-  photo: ShrunkPhoto;
+  photo?: ShrunkPhoto;
+  video?: ShrunkVideo;
 }
 
 interface Chip {
@@ -235,6 +239,10 @@ interface Item {
               {{ quickEmoji() }}
             </span>
             Quick emoji
+          </button>
+          <button mat-menu-item type="button" (click)="openMedia()">
+            <mat-icon>photo_library</mat-icon>
+            Media
           </button>
           <button mat-menu-item type="button" (click)="markUnread()">
             <mat-icon>mark_chat_unread</mat-icon>
@@ -513,11 +521,14 @@ interface Item {
               @for (p of picked(); track p.url; let i = $index) {
                 <span class="thumb">
                   <img [src]="p.url" alt="" />
+                  @if (p.video) {
+                    <mat-icon class="chat-thumb-play" aria-hidden="true">play_circle</mat-icon>
+                  }
                   <button
                     type="button"
                     class="unpick"
                     (click)="unpick(i)"
-                    [attr.aria-label]="'Remove photo ' + (i + 1)"
+                    [attr.aria-label]="(p.video ? 'Remove video ' : 'Remove photo ') + (i + 1)"
                   >
                     <mat-icon>close</mat-icon>
                   </button>
@@ -525,10 +536,15 @@ interface Item {
               }
             </div>
           }
+          @if (videoProgress() !== null) {
+            <p class="chat-preparing" aria-live="polite">
+              Preparing video… {{ round((videoProgress() ?? 0) * 100) }}%
+            </p>
+          }
           <input
             #photoInput
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             multiple
             hidden
             (change)="onPhotosPicked($event)"
@@ -541,7 +557,7 @@ interface Item {
               class="tools-btn"
               (mousedown)="$event.preventDefault()"
               (click)="toolsOpen.set(true)"
-              aria-label="More: photos and polls"
+              aria-label="More: photos, camera and polls"
             >
               <mat-icon>chevron_right</mat-icon>
             </button>
@@ -552,9 +568,19 @@ interface Item {
               class="photo-btn"
               (click)="photoInput.click()"
               [disabled]="!!editing() || picked().length >= 2 || preparing()"
-              aria-label="Add photos"
+              aria-label="Photos and videos from the gallery"
             >
-              <mat-icon>add_photo_alternate</mat-icon>
+              <mat-icon>photo_library</mat-icon>
+            </button>
+            <button
+              mat-icon-button
+              type="button"
+              class="camera-btn"
+              (click)="openCameraPicker()"
+              [disabled]="!!editing() || picked().length >= 2 || preparing()"
+              aria-label="Camera: take a photo or a video"
+            >
+              <mat-icon>photo_camera</mat-icon>
             </button>
             @if (c.kind !== 'direct') {
               <button
@@ -1046,6 +1072,9 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
+  /** 0–1 while a picked video is being shrunk. */
+  protected readonly videoProgress = signal<number | null>(null);
+  protected readonly round = Math.round;
   protected readonly bodyValue = signal('');
   /** Photo/poll buttons shown again while typing (the ">" button). */
   protected readonly toolsOpen = signal(false);
@@ -1361,7 +1390,7 @@ export class ChannelPage {
   private readonly typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastTypingSent = 0;
   /** Photos of messages still sending or failed, for retry. */
-  private readonly pendingPhotos = new Map<string, ShrunkPhoto[]>();
+  private readonly pendingPhotos = new Map<string, Picked[]>();
   private stickToBottom = true;
 
   constructor() {
@@ -1592,6 +1621,18 @@ export class ChannelPage {
   }
 
   /** Show this channel as unread for me, and go back to the channel list. */
+  /** ⋮ → Media: all photos of this chat. Code loads only when opened. */
+  protected async openMedia(): Promise<void> {
+    const ch = this.channel();
+    if (!ch) return;
+    const { ChannelMediaDialog } = await import('./channel-media.dialog');
+    this.dialog.open(ChannelMediaDialog, {
+      data: { channelId: ch.id, title: this.peer()?.name ?? ch.name },
+      width: '560px',
+      maxWidth: '95vw',
+    });
+  }
+
   protected async markUnread(): Promise<void> {
     const channel = this.channel();
     if (!channel) return;
@@ -1778,11 +1819,7 @@ export class ChannelPage {
     const now = new Date().toISOString();
     const picked = this.picked();
     this.picked.set([]);
-    if (picked.length)
-      this.pendingPhotos.set(
-        clientId,
-        picked.map((p) => p.photo),
-      );
+    if (picked.length) this.pendingPhotos.set(clientId, picked);
     const draft: Row = {
       id: clientId,
       client_id: clientId,
@@ -1795,7 +1832,17 @@ export class ChannelPage {
       photos: [],
       mentions,
       emoji_size: this.takeEmojiSize(body),
-      localPhotos: picked.map((p) => ({ url: p.url, w: p.photo.width, h: p.photo.height })),
+      localPhotos: picked.map((p) =>
+        p.video
+          ? {
+              url: p.url,
+              w: p.video.width,
+              h: p.video.height,
+              poster: p.video.poster,
+              duration: p.video.duration,
+            }
+          : { url: p.url, w: p.photo!.width, h: p.photo!.height },
+      ),
       edited_at: null,
       deleted_at: null,
       created_at: now,
@@ -1906,8 +1953,20 @@ export class ChannelPage {
     if (!photos.length || !me) return [];
     const out: ChatPhoto[] = [];
     for (const p of photos) {
-      const path = await this.data.uploadPhoto(draft.club_id, draft.channel_id, me, p.blob, p.ext);
-      out.push({ path, w: p.width, h: p.height });
+      const v = p.video;
+      const media = v ?? p.photo!;
+      const path = await this.data.uploadPhoto(
+        draft.club_id,
+        draft.channel_id,
+        me,
+        media.blob,
+        media.ext,
+      );
+      out.push(
+        v
+          ? { kind: 'video', path, w: v.width, h: v.height, duration: v.duration, poster: v.poster }
+          : { path, w: media.width, h: media.height },
+      );
     }
     this.uploadedPaths.set(id, out);
     return out;
@@ -2091,18 +2150,48 @@ export class ChannelPage {
     input.value = '';
     if (!files.length) return;
     const room = 2 - this.picked().length;
-    if (files.length > room) this.notify.success('Up to 2 photos per message.');
+    if (files.length > room) this.notify.success('Up to 2 photos or videos per message.');
     this.preparing.set(true);
     try {
       for (const file of files.slice(0, Math.max(0, room))) {
-        const photo = await shrinkPhoto(file);
-        this.picked.update((list) => [...list, { url: URL.createObjectURL(photo.blob), photo }]);
+        if (file.type.startsWith('video/')) {
+          if (this.picked().some((p) => p.video)) {
+            this.notify.success('One video per message.');
+            continue;
+          }
+          this.videoProgress.set(0);
+          const { video, cut } = await shrinkVideo(file, (f) => this.videoProgress.set(f));
+          this.picked.update((list) => [...list, { url: video.poster, video }]);
+          if (cut) this.notify.success('Videos are cut to their first 5 seconds.');
+        } else {
+          const photo = await shrinkPhoto(file);
+          this.picked.update((list) => [...list, { url: URL.createObjectURL(photo.blob), photo }]);
+        }
       }
     } catch (err) {
-      this.notify.error(err, 'Could not use that photo.');
+      this.notify.error(err, 'Could not use that file.');
     } finally {
       this.preparing.set(false);
+      this.videoProgress.set(null);
     }
+  }
+
+  /** The camera button: tap for a photo, hold for a video (code loads only when opened). */
+  protected async openCameraPicker(): Promise<void> {
+    const { openCamera } = await import('./camera.dialog');
+    const result = await openCamera(this.dialog);
+    if (!result) return;
+    if ('video' in result) {
+      if (this.picked().some((p) => p.video)) {
+        this.notify.success('One video per message.');
+        return;
+      }
+      this.picked.update((list) => [...list, { url: result.video.poster, video: result.video }]);
+    } else {
+      const photo = result.photo;
+      this.picked.update((list) => [...list, { url: URL.createObjectURL(photo.blob), photo }]);
+    }
+    this.box()?.nativeElement.focus();
   }
 
   protected unpick(index: number): void {
