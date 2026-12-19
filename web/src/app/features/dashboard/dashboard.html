@@ -61,26 +61,33 @@
 
   <section class="grid" aria-label="This week">
     <mat-card appearance="outlined" class="organizer-card">
-      <mat-card-header>
-        <mat-icon matCardAvatar aria-hidden="true">star</mat-icon>
-        <mat-card-title>Organizer</mat-card-title>
-        <mat-card-subtitle>This week</mat-card-subtitle>
-        <!-- The organizer sits on the right of the title. -->
+      <mat-card-content>
+        <p class="overline">
+          <mat-icon aria-hidden="true">star</mat-icon>
+          Organizer this week
+        </p>
         @if (organizer(); as o) {
-          <a class="person organizer" [routerLink]="['/members', o.user_id]">
+          <a class="org-person" [routerLink]="['/members', o.user_id]">
             <app-avatar
               [path]="o.profile.avatar_path"
               [url]="o.profile.avatar_url"
               [name]="name(o.profile)"
-              [size]="64"
+              [size]="56"
               [presenceOf]="o.user_id"
             />
-            <span>{{ iAmOrganizer() ? 'You' : short(o.profile) }}</span>
+            <span class="org-lines">
+              <span class="org-name">{{ iAmOrganizer() ? 'You' : name(o.profile) }}</span>
+              @if (!iAmOrganizer() && presence.activeText(o.user_id); as a) {
+                <span class="muted org-active" [class.now]="presence.isOnline(o.user_id)">
+                  {{ a }}
+                </span>
+              }
+            </span>
           </a>
         } @else {
-          <span class="muted organizer">Not assigned yet</span>
+          <p class="muted">Not assigned yet</p>
         }
-      </mat-card-header>
+      </mat-card-content>
       <mat-card-actions>
         <a mat-button routerLink="/rotation">Rotation</a>
       </mat-card-actions>

@@ -5,6 +5,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, shortName } from '../../core/club.service';
+import { PresenceService } from '../../core/presence.service';
 import {
   formatClubInstant,
   formatWeekRange,
@@ -94,7 +95,7 @@ export class Dashboard {
   );
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
-  protected readonly short = shortName;
+  protected readonly presence = inject(PresenceService);
 
   constructor() {
     void this.load();
