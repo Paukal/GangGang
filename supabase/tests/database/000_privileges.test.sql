@@ -61,7 +61,7 @@ select is(
     'delete_push_subscription(text)',
     
     'edit_message(uuid,text)',
-    'ensure_current_week(uuid)',
+    'ensure_current_week(uuid)','ensure_future_week(uuid,date)',
     'get_invitation(text)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)',

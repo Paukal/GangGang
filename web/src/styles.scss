@@ -625,3 +625,9 @@ html[data-app-wall='paint']::after {
   block-size: 48px;
   vertical-align: middle;
 }
+
+/* Chat: like Messenger, a faint "add reaction" button on the newest message (phones can't hover). */
+.msg .more.hint {
+  display: inline-block;
+  opacity: 0.45;
+}

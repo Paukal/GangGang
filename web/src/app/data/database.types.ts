@@ -2114,6 +2114,25 @@ export type Database = {
         };
       };
       ensure_default_channels: { Args: { p_club_id: string }; Returns: undefined };
+      ensure_future_week: {
+        Args: { p_club_id: string; p_week_start: string };
+        Returns: {
+          closes_at: string;
+          club_id: string;
+          created_at: string;
+          deadline_at: string;
+          id: string;
+          opens_at: string;
+          updated_at: string;
+          week_start: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'weeks';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       ensure_week: {
         Args: { p_club_id: string; p_week_start: string };
         Returns: {

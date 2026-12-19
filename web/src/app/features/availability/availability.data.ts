@@ -22,6 +22,34 @@ export class AvailabilityData {
     return data as Week;
   }
 
+  /** A future week (created if nobody opened it yet). */
+  async ensureFutureWeek(clubId: string, weekStart: string): Promise<Week> {
+    const { data, error } = await this.supabase.rpc('ensure_future_week', {
+      p_club_id: clubId,
+      p_week_start: weekStart,
+    });
+    if (error) throw error;
+    return data as Week;
+  }
+
+  /** My answers for a week (day → state), or null if I haven't filled it in. */
+  async myDays(
+    clubId: string,
+    weekStart: string,
+    userId: string,
+  ): Promise<Record<number, AvailabilityRow['state']> | null> {
+    const week = await this.getWeek(clubId, weekStart);
+    if (!week) return null;
+    const { data, error } = await this.supabase
+      .from('weekly_availability')
+      .select('day, state')
+      .eq('week_id', week.id)
+      .eq('user_id', userId);
+    if (error) throw error;
+    if (!data?.length) return null;
+    return Object.fromEntries(data.map((r) => [r.day, r.state]));
+  }
+
   async getWeek(clubId: string, weekStart: string): Promise<Week | null> {
     const { data, error } = await this.supabase
       .from('weeks')

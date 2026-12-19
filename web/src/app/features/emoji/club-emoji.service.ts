@@ -93,14 +93,15 @@ export class ClubEmojiService {
     return out.length ? out : [{ text, url: null }];
   }
 
-  async add(clubId: string, file: File, name: string): Promise<ClubEmoji> {
+  /** `prepared`: an already cropped photo (then `file` is only checked for its type). */
+  async add(clubId: string, file: File, name: string, prepared?: Blob): Promise<ClubEmoji> {
     const gif = file.type === 'image/gif';
     if (gif && file.size > MAX_GIF_BYTES) {
       throw new Error('That GIF is too big. Use one under 1 MB.');
     }
     if (!gif && !file.type.startsWith('image/')) throw new Error('Pick an image or a GIF.');
     // GIFs are kept as they are so they stay animated.
-    const blob = gif ? file : await shrink(file);
+    const blob = gif ? file : (prepared ?? (await shrink(file)));
     const ext = gif ? 'gif' : blob.type === 'image/webp' ? 'webp' : 'png';
     const path = `${clubId}/${crypto.randomUUID()}.${ext}`;
     const up = await this.supabase.storage

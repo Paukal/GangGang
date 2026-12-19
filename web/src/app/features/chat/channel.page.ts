@@ -448,6 +448,7 @@ interface Item {
                       mat-icon-button
                       type="button"
                       class="more"
+                      [class.hint]="m.id === reactHintId()"
                       aria-label="React or more actions"
                       (click)="openActions(m)"
                     >
@@ -1483,6 +1484,16 @@ export class ChannelPage {
   protected readonly canPost = computed(
     () => this.channel()?.kind !== 'announcements' || this.club.isAdmin(),
   );
+  /** Latest message from someone else with no reactions yet: its react button stays faintly visible. */
+  protected readonly reactHintId = computed(() => {
+    const me = this.myId();
+    const list = this.messages();
+    const last = list[list.length - 1];
+    if (!last || last.sender_id === me || !last.sender_id || last.deleted_at || last.pending)
+      return null;
+    return this.chips().get(last.id)?.length ? null : last.id;
+  });
+
   protected readonly items = computed<Item[]>(() => {
     const out: Item[] = [];
     let day = '';

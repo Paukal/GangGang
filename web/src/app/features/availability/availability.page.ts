@@ -108,7 +108,14 @@ export class AvailabilityPage {
   protected readonly title = computed(
     () => `Week ${isoWeekNumber(this.ws())} · ${formatWeekRange(this.ws())}`,
   );
-  protected readonly canGoNext = computed(() => this.ws() < addDays(this.currentWeek, 7));
+  /** Any future week can be opened and filled in early. */
+  protected readonly canGoNext = computed(() => true);
+  /** Days can be answered for this week and any future week. */
+  protected readonly editable = computed(() => {
+    const p = this.phase();
+    return p === 'open' || p === 'upcoming';
+  });
+  protected readonly startsOn = computed(() => formatDate(this.ws()));
 
   protected readonly loading = signal(true);
   protected readonly loadError = signal(false);
@@ -186,6 +193,24 @@ export class AvailabilityPage {
     this.dirty.set(true);
   }
 
+  /** Future weeks: copy my answers from this week. */
+  protected async sameAsThisWeek(): Promise<void> {
+    const clubId = this.club.clubId();
+    const me = this.myId();
+    if (!clubId || !me) return;
+    try {
+      const days = await this.data.myDays(clubId, this.currentWeek, me);
+      if (!days) {
+        this.notify.success("You haven't filled in this week yet.");
+        return;
+      }
+      this.draft.set(Object.fromEntries(DAYS.map((d) => [d, days[d] ?? null])) as DayDraft);
+      this.dirty.set(true);
+    } catch (e) {
+      this.notify.error(e, 'Could not copy this week.');
+    }
+  }
+
   protected toggleMood(score: number): void {
     this.mood.update((m) => ({ ...m, score: m.score === score ? null : score }));
     this.dirty.set(true);
@@ -228,7 +253,9 @@ export class AvailabilityPage {
       const [week, members] = await Promise.all([
         ws === this.currentWeek
           ? this.data.ensureCurrentWeek(clubId)
-          : this.data.getWeek(clubId, ws),
+          : ws > this.currentWeek
+            ? this.data.ensureFutureWeek(clubId, ws)
+            : this.data.getWeek(clubId, ws),
         this.members().length
           ? Promise.resolve(this.members())
           : this.membersData.list(clubId, ['active', 'paused']),

@@ -53,7 +53,14 @@
               }
             }
             @case ('upcoming') {
-              Opens Monday 00:00
+              @if (submitted()) {
+                <span class="ok">
+                  <mat-icon inline>check_circle</mat-icon>
+                  Filled in early. You can still make changes.
+                </span>
+              } @else {
+                Starts {{ startsOn() }}. Fill it in early.
+              }
             }
             @case ('closed') {
               This week is over.
@@ -63,12 +70,17 @@
       </mat-card-header>
 
       <mat-card-content>
-        @if (phase() === 'open') {
+        @if (editable()) {
           <div class="quick">
             <button mat-stroked-button type="button" (click)="setAll('available')">
               All available
             </button>
             <button mat-stroked-button type="button" (click)="setAll('unavailable')">None</button>
+            @if (phase() === 'upcoming') {
+              <button mat-stroked-button type="button" (click)="sameAsThisWeek()">
+                Same as this week
+              </button>
+            }
           </div>
         }
 
@@ -83,7 +95,7 @@
                 [attr.aria-labelledby]="'day-' + d"
                 [value]="draft()[d]"
                 (change)="setDay(d, $event.value)"
-                [disabled]="phase() !== 'open'"
+                [disabled]="!editable()"
                 hideSingleSelectionIndicator
                 class="toggle-fill"
               >
@@ -102,51 +114,54 @@
           }
         </ul>
 
-        <section class="mood" aria-labelledby="mood-title">
-          <h3 id="mood-title">
-            Mood this week
-            <span class="muted">(optional)</span>
-          </h3>
-          <div class="mood-options" role="group" aria-labelledby="mood-title">
-            @for (m of moods; track m.score) {
-              <button
-                type="button"
-                class="mood-btn"
-                [class.selected]="mood().score === m.score"
-                [attr.aria-pressed]="mood().score === m.score"
-                [attr.aria-label]="m.label"
+        <!-- Mood is about how you feel now: shown once the week has started. -->
+        @if (phase() !== 'upcoming') {
+          <section class="mood" aria-labelledby="mood-title">
+            <h3 id="mood-title">
+              Mood this week
+              <span class="muted">(optional)</span>
+            </h3>
+            <div class="mood-options" role="group" aria-labelledby="mood-title">
+              @for (m of moods; track m.score) {
+                <button
+                  type="button"
+                  class="mood-btn"
+                  [class.selected]="mood().score === m.score"
+                  [attr.aria-pressed]="mood().score === m.score"
+                  [attr.aria-label]="m.label"
+                  [disabled]="phase() !== 'open'"
+                  (click)="toggleMood(m.score)"
+                >
+                  <span class="emoji" aria-hidden="true">{{ m.emoji }}</span>
+                  <span class="mood-label">{{ m.label }}</span>
+                </button>
+              }
+            </div>
+            @if (mood().score) {
+              <mat-form-field class="comment" subscriptSizing="dynamic">
+                <mat-label>Comment (optional)</mat-label>
+                <input
+                  matInput
+                  maxlength="280"
+                  [ngModel]="mood().comment"
+                  (ngModelChange)="patchMood({ comment: $event })"
+                  [disabled]="phase() !== 'open'"
+                />
+              </mat-form-field>
+              <mat-slide-toggle
+                [checked]="mood().visible"
+                (change)="patchMood({ visible: $event.checked })"
                 [disabled]="phase() !== 'open'"
-                (click)="toggleMood(m.score)"
               >
-                <span class="emoji" aria-hidden="true">{{ m.emoji }}</span>
-                <span class="mood-label">{{ m.label }}</span>
-              </button>
+                Show my mood to other members
+              </mat-slide-toggle>
+              <p class="muted hint">Hidden moods only count toward the group average.</p>
             }
-          </div>
-          @if (mood().score) {
-            <mat-form-field class="comment" subscriptSizing="dynamic">
-              <mat-label>Comment (optional)</mat-label>
-              <input
-                matInput
-                maxlength="280"
-                [ngModel]="mood().comment"
-                (ngModelChange)="patchMood({ comment: $event })"
-                [disabled]="phase() !== 'open'"
-              />
-            </mat-form-field>
-            <mat-slide-toggle
-              [checked]="mood().visible"
-              (change)="patchMood({ visible: $event.checked })"
-              [disabled]="phase() !== 'open'"
-            >
-              Show my mood to other members
-            </mat-slide-toggle>
-            <p class="muted hint">Hidden moods only count toward the group average.</p>
-          }
-        </section>
+          </section>
+        }
       </mat-card-content>
 
-      @if (phase() === 'open') {
+      @if (editable()) {
         <mat-card-actions align="end">
           @if (dirty()) {
             <button mat-button type="button" (click)="discard()">Discard</button>
@@ -207,45 +222,47 @@
       </mat-card-content>
     </mat-card>
 
-    <!-- Mood -->
-    <mat-card appearance="outlined" class="group-mood">
-      <mat-card-header>
-        <mat-card-title>Group mood</mat-card-title>
-      </mat-card-header>
-      <mat-card-content>
-        @if (summary()?.mood; as gm) {
-          @if (gm.count) {
-            <div class="mood-avg">
-              <span class="emoji big" aria-hidden="true">{{ moodEmoji(gm.average) }}</span>
-              <span>
-                <strong>{{ gm.average }}</strong>
-                / 5
-                <span class="muted">
-                  · {{ gm.count }} {{ gm.count === 1 ? 'answer' : 'answers' }}
-                </span>
-              </span>
-            </div>
-            <ul class="mood-list">
-              @for (m of sharedMoods(); track m.user_id) {
-                <li>
-                  <span class="emoji" aria-hidden="true">{{ moodEmoji(m.score) }}</span>
-                  <span>
-                    <strong>{{ m.member ? short(m.member.profile) : 'Member' }}</strong>
-                    @if (!m.is_visible) {
-                      <span class="muted">(only you)</span>
-                    }
-                    @if (m.comment) {
-                      <span class="muted comment-text">· {{ m.comment }}</span>
-                    }
+    <!-- Mood (not for weeks that haven't started) -->
+    @if (phase() !== 'upcoming') {
+      <mat-card appearance="outlined" class="group-mood">
+        <mat-card-header>
+          <mat-card-title>Group mood</mat-card-title>
+        </mat-card-header>
+        <mat-card-content>
+          @if (summary()?.mood; as gm) {
+            @if (gm.count) {
+              <div class="mood-avg">
+                <span class="emoji big" aria-hidden="true">{{ moodEmoji(gm.average) }}</span>
+                <span>
+                  <strong>{{ gm.average }}</strong>
+                  / 5
+                  <span class="muted">
+                    · {{ gm.count }} {{ gm.count === 1 ? 'answer' : 'answers' }}
                   </span>
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="muted">No moods shared yet.</p>
+                </span>
+              </div>
+              <ul class="mood-list">
+                @for (m of sharedMoods(); track m.user_id) {
+                  <li>
+                    <span class="emoji" aria-hidden="true">{{ moodEmoji(m.score) }}</span>
+                    <span>
+                      <strong>{{ m.member ? short(m.member.profile) : 'Member' }}</strong>
+                      @if (!m.is_visible) {
+                        <span class="muted">(only you)</span>
+                      }
+                      @if (m.comment) {
+                        <span class="muted comment-text">· {{ m.comment }}</span>
+                      }
+                    </span>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="muted">No moods shared yet.</p>
+            }
           }
-        }
-      </mat-card-content>
-    </mat-card>
+        </mat-card-content>
+      </mat-card>
+    }
   </div>
 }

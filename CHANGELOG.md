@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 5.3.0 · 2026-12-19
+
+- Fill in your availability for any future week: use the ▶ arrow on Availability, or tap "Same as this week" to copy your answers. Mood is asked once the week starts, and the Monday reminder skips you if you already answered.
+- Club emoji from a photo: crop it first. Drag to move, pinch or use the slider to zoom.
+- Chat: like Messenger, the newest message shows a faint ☺+ so you can react with one tap.
+
 ## 5.2.0 · 2026-12-19
 
 - Share your location in chat: tap ＋ → Send my location, or share it live for 15 minutes or 1 hour. Live sharing moves your pin while GangGang is open on your phone, and you can stop it any time. Tap the map to open it in Maps.

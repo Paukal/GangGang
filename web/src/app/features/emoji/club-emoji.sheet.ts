@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
+import { EmojiCrop } from './emoji-crop';
 import { FormsModule } from '@angular/forms';
 import { MAT_BOTTOM_SHEET_DATA, MatBottomSheetRef } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
@@ -23,7 +24,7 @@ export interface ClubEmojiSheetData {
 /** The club's emoji: tap one to use it, add your own from a photo or GIF, long-press to remove. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [EmojiCrop, FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
   template: `
     <div class="head">
       <h2>Club emoji</h2>
@@ -31,8 +32,12 @@ export interface ClubEmojiSheetData {
     </div>
 
     @if (adding(); as a) {
-      <form class="add" (ngSubmit)="save()">
-        <img class="preview" [src]="a.url" alt="New emoji preview" />
+      <form class="add" [class.cropping]="!a.gif" (ngSubmit)="save()">
+        @if (a.gif) {
+          <img class="preview" [src]="a.url" alt="New emoji preview" />
+        } @else {
+          <app-emoji-crop class="crop" [src]="a.url" />
+        }
         <label class="name">
           <span>Name</span>
           <span class="code">
@@ -165,6 +170,12 @@ export interface ClubEmojiSheetData {
       gap: 12px 16px;
       align-items: start;
     }
+    .add.cropping {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .crop {
+      justify-self: center;
+    }
     .preview {
       inline-size: 72px;
       block-size: 72px;
@@ -216,7 +227,8 @@ export class ClubEmojiSheet {
   protected readonly emoji = inject(ClubEmojiService);
   protected readonly max = MAX_CLUB_EMOJI;
 
-  protected readonly adding = signal<{ file: File; url: string } | null>(null);
+  protected readonly adding = signal<{ file: File; url: string; gif: boolean } | null>(null);
+  private readonly cropper = viewChild(EmojiCrop);
   protected readonly saving = signal(false);
   protected name = '';
   private pressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -285,7 +297,7 @@ export class ClubEmojiSheet {
     if (!file) return;
     this.revoke();
     this.name = suggestName(file.name);
-    this.adding.set({ file, url: URL.createObjectURL(file) });
+    this.adding.set({ file, url: URL.createObjectURL(file), gif: file.type === 'image/gif' });
   }
 
   protected cancelAdd(): void {
@@ -298,7 +310,8 @@ export class ClubEmojiSheet {
     if (!a || !name || this.saving()) return;
     this.saving.set(true);
     try {
-      await this.emoji.add(this.data.clubId, a.file, name);
+      const cropped = a.gif ? undefined : await this.cropper()?.crop();
+      await this.emoji.add(this.data.clubId, a.file, name, cropped);
       this.notify.success(`Added :${name}:`);
       this.revoke();
     } catch (e) {
