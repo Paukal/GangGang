@@ -44,9 +44,15 @@
 }
 
 // Header icon, content and links all start at the same left edge.
+// The icon is only as wide as its glyph (not the 40px avatar slot), so the title sits right
+// next to it, and the header centres the icon on the title block (with or without subtitle).
+mat-card-header {
+  align-items: center;
+}
 mat-icon[matCardAvatar] {
-  display: grid;
-  place-items: center start;
+  inline-size: 24px;
+  block-size: 24px;
+  margin: 0;
   color: var(--mat-sys-primary);
 }
 mat-card-actions {

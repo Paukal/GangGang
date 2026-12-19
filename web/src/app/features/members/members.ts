@@ -162,9 +162,9 @@ import { MembersData, type MemberRow } from './members.data';
     }
     .msg {
       flex-shrink: 0;
-      --mat-button-outlined-container-height: 32px;
-      --mat-button-outlined-horizontal-padding: 10px;
-      --mat-button-outlined-icon-spacing: 4px;
+      --mat-button-outlined-container-height: 36px;
+      --mat-button-outlined-horizontal-padding: 14px;
+      --mat-button-outlined-icon-spacing: 6px;
       --mat-button-outlined-label-text-size: 13px;
     }
     .msg mat-icon {
