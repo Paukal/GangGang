@@ -13,6 +13,8 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { Avatar } from '../../shared/ui/avatar';
+import { Emoji } from '../emoji/emoji';
+import { favoriteReactions } from '../chat/reaction-favorites';
 import { CallService, MAX_VIDEO_PEOPLE, type PeerView } from './call.service';
 
 /** Plays a MediaStream in a <video> element. */
@@ -33,7 +35,7 @@ export class SrcObject {
 @Component({
   selector: 'app-call-screen',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Avatar, MatButtonModule, MatIconModule, SrcObject],
+  imports: [Avatar, Emoji, MatButtonModule, MatIconModule, SrcObject],
   template: `
     @if (calls.call()) {
       <section
@@ -108,6 +110,30 @@ export class SrcObject {
           <p class="note">Voice only: video works with up to {{ maxVideo }} people.</p>
         }
 
+        <!-- Emoji reactions floating up, like likes on a live stream. -->
+        <div class="floaters" aria-hidden="true">
+          @for (f of calls.floaters(); track f.id) {
+            <span class="floater" [style.left.%]="f.x * 100">
+              <app-emoji [value]="f.emoji" />
+            </span>
+          }
+        </div>
+
+        @if (reacting()) {
+          <div class="react-bar" role="group" aria-label="Send a reaction">
+            @for (e of reactions; track e) {
+              <button
+                type="button"
+                class="react-emoji"
+                (click)="calls.react(e)"
+                [attr.aria-label]="'Send ' + e"
+              >
+                <app-emoji [value]="e" />
+              </button>
+            }
+          </div>
+        }
+
         <div class="controls">
           <button
             mat-fab
@@ -143,6 +169,17 @@ export class SrcObject {
               <mat-icon>cameraswitch</mat-icon>
             </button>
           }
+          <button
+            mat-fab
+            class="ctl"
+            [class.on]="reacting()"
+            type="button"
+            (click)="reacting.set(!reacting())"
+            [attr.aria-pressed]="reacting()"
+            aria-label="Reactions"
+          >
+            <mat-icon>add_reaction</mat-icon>
+          </button>
           <button mat-fab class="end" type="button" (click)="calls.hangUp()" aria-label="Hang up">
             <mat-icon>call_end</mat-icon>
           </button>
@@ -265,10 +302,61 @@ export class SrcObject {
       color: var(--mat-sys-on-surface-variant);
       font: var(--mat-sys-body-small);
     }
+    .floaters {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    /* Floating animation: global styles.scss (gg-float-up). */
+    .floater {
+      position: absolute;
+      bottom: 150px;
+      font-size: 36px;
+      line-height: 1;
+    }
+    .react-bar {
+      justify-self: center;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2px;
+      padding: 4px 6px;
+      border-radius: 28px;
+      background: var(--mat-sys-surface-container-high);
+      box-shadow: var(--mat-sys-level2);
+    }
+    .react-emoji {
+      inline-size: 40px;
+      block-size: 40px;
+      border: 0;
+      border-radius: 50%;
+      background: none;
+      font-size: 26px;
+      cursor: pointer;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .react-emoji:active {
+      transform: scale(1.25);
+      background: var(--mat-sys-surface-container-highest);
+    }
+    .ctl.on {
+      background: var(--mat-sys-primary-container);
+      color: var(--mat-sys-on-primary-container);
+    }
     .controls {
       display: flex;
+      flex-wrap: wrap;
       justify-content: center;
-      gap: 16px;
+      gap: 8px;
+    }
+    /* Five buttons fit a 320 px phone. */
+    .controls button {
+      inline-size: 52px;
+      block-size: 52px;
     }
     .ctl {
       --mdc-fab-container-color: var(--mat-sys-surface-container-highest);
@@ -289,6 +377,11 @@ export class SrcObject {
 export class CallScreen {
   protected readonly calls = inject(CallService);
   protected readonly maxVideo = MAX_VIDEO_PEOPLE;
+  protected readonly reacting = signal(false);
+  /** Your favourite reactions plus a couple of call classics. */
+  protected readonly reactions = [
+    ...new Set([...favoriteReactions().slice(0, 4), '👏', '🎉', '❤️', '😂']),
+  ].slice(0, 6);
   private readonly now = signal(Date.now());
 
   protected readonly tiles = computed(() => this.calls.peers());

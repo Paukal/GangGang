@@ -13,7 +13,8 @@ export type Signal =
   | { type: 'answer'; from: string; to: string; sdp: string }
   | { type: 'ice'; from: string; to: string; candidate: RTCIceCandidateInit }
   | { type: 'media'; from: string; mic: boolean; cam: boolean }
-  | { type: 'bye'; from: string };
+  | { type: 'bye'; from: string }
+  | { type: 'react'; from: string; emoji: string };
 
 /** Database side of calls: start/join/leave, relay servers, live changes. */
 @Injectable({ providedIn: 'root' })

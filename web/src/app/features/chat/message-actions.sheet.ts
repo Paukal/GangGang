@@ -14,7 +14,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Emoji } from '../emoji/emoji';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 
-export const QUICK_EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+import { favoriteReactions, noteReaction } from './reaction-favorites';
 
 export interface MessageActionsData {
   /** The caller's current reaction, if any. */
@@ -53,7 +53,7 @@ export type MessageAction =
               [attr.aria-pressed]="data.mine === e"
               (click)="react(e)"
             >
-              {{ e }}
+              <app-emoji [value]="e" />
             </button>
           }
           @if (data.mine && !quick.includes(data.mine)) {
@@ -205,7 +205,11 @@ export class MessageActionsSheet {
   protected readonly data = inject<MessageActionsData>(MAT_BOTTOM_SHEET_DATA);
   private readonly ref =
     inject<MatBottomSheetRef<MessageActionsSheet, MessageAction>>(MatBottomSheetRef);
-  protected readonly quick = QUICK_EMOJI;
+  private readonly clubEmoji = inject(ClubEmojiService);
+  /** Your most-used reactions first; defaults fill the rest. */
+  protected readonly quick = favoriteReactions(
+    (e) => !/^:[a-z0-9_]+:$/.test(e) || !!this.clubEmoji.urlOf(e),
+  );
   protected readonly picking = signal(false);
   protected readonly pickerReady = signal(false);
   private readonly pickerHost = viewChild<ElementRef<HTMLElement>>('pickerHost');
@@ -216,12 +220,11 @@ export class MessageActionsSheet {
   }
 
   protected done(action: MessageAction): void {
+    if (action.type === 'react' && action.emoji && this.data.canReact) noteReaction(action.emoji);
     this.ref.dismiss(action);
   }
 
   /** Loads the full picker (and its emoji list from our own site) on first use. */
-  private readonly clubEmoji = inject(ClubEmojiService);
-
   protected async openPicker(): Promise<void> {
     this.picking.set(true);
     const { Picker } = await import('emoji-picker-element');

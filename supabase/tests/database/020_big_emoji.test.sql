@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(9);
+select plan(11);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000020a1', 'a@big.test', '{"given_name":"Ann"}'),
@@ -36,6 +36,13 @@ select is((select emoji_size from public.chat_messages where body = 'plain'), nu
   from (select public.send_message(pg_temp.general(), 'plain')) s;
 select throws_ok($$ select public.send_big_emoji(pg_temp.general(), 'hello', 2::smallint) $$, 'P0001', null, 'emoji only');
 select throws_ok($$ select public.send_big_emoji(pg_temp.general(), '🔥', 4::smallint) $$, 'P0001', null, 'size 1 to 3');
+-- Club emoji can be sent big too (only the club's own).
+reset role;
+insert into public.club_emoji (club_id, name, path, created_by)
+values ('00000000-0000-4000-8000-0000000020f1', 'party', '00000000-0000-4000-8000-0000000020f1/p.gif', '00000000-0000-4000-8000-0000000020a1');
+select pg_temp.login('00000000-0000-4000-8000-0000000020a1');
+select is((public.send_big_emoji(pg_temp.general(), ':party:', 2::smallint)).emoji_size, 2::smallint, 'a club emoji can be sent big');
+select throws_ok($$ select public.send_big_emoji(pg_temp.general(), ':nope:', 2::smallint) $$, 'P0001', 'Not an emoji', 'unknown club emoji are refused');
 select throws_ok($$ update public.chat_messages set emoji_size = 3 $$, '42501', null, 'the size can''t be written directly');
 select lives_ok($$ select public.edit_message((select id from public.chat_messages where client_id = '00000000-0000-4000-8000-0000000020c1'), 'never mind') $$,
   'the sender edits it');

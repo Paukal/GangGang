@@ -8,8 +8,19 @@ import { MembersData, type MemberRow } from '../members/members.data';
 import { CallData, type CallRow, type Signal } from './call.data';
 import { Ringer } from './ringer';
 
-/** Video is sent only while a call has at most this many people (phones can't do more). */
-export const MAX_VIDEO_PEOPLE = 4;
+/** Video works for the whole call (8 people at most); quality steps down as people join. */
+export const MAX_VIDEO_PEOPLE = 8;
+
+/**
+ * Video sent to each person, by call size. Everyone sends to everyone, so with more people
+ * each copy gets smaller to keep a phone's upload around 1–1.5 Mbit/s.
+ */
+function videoQuality(people: number): { scale: number; bitrate: number; fps: number } {
+  if (people <= 2) return { scale: 1, bitrate: 800_000, fps: 24 };
+  if (people <= 4) return { scale: 1.5, bitrate: 500_000, fps: 20 };
+  if (people <= 6) return { scale: 2.5, bitrate: 260_000, fps: 15 };
+  return { scale: 4, bitrate: 120_000, fps: 12 };
+}
 const HEARTBEAT_MS = 20_000;
 /** An unanswered outgoing private call gives up after this long. */
 const RING_TIMEOUT_MS = 45_000;
@@ -28,6 +39,15 @@ export interface PeerView extends CallPerson {
   mic: boolean;
   cam: boolean;
   state: 'connecting' | 'connected' | 'reconnecting';
+}
+
+/** An emoji floating up the call screen. */
+export interface Floater {
+  id: number;
+  emoji: string;
+  /** Horizontal start, 0–1 across the screen. */
+  x: number;
+  from: string;
 }
 
 export interface Incoming {
@@ -75,6 +95,10 @@ export class CallService {
   /** Calls running in my chats, by chat id ("Join call" in the chat header). */
   readonly active = signal<ReadonlyMap<string, CallRow>>(new Map());
   readonly chatName = signal('');
+  /** Emoji reactions floating up the screen right now. */
+  readonly floaters = signal<Floater[]>([]);
+  private floaterId = 0;
+  private lastReactions: number[] = [];
   /** More people than video allows: everyone is voice-only. */
   readonly videoBlocked = computed(() => this.peers().length + 1 > MAX_VIDEO_PEOPLE);
 
@@ -278,6 +302,28 @@ export class CallService {
     }
   }
 
+  // -- Emoji reactions --------------------------------------------------------------------------
+
+  /** Sends an emoji that floats up on everyone's screen (at most ~6 a second). */
+  react(emoji: string): void {
+    const me = this.me;
+    if (!me || !this.topic) return;
+    const now = Date.now();
+    this.lastReactions = this.lastReactions.filter((t) => now - t < 1000);
+    if (this.lastReactions.length >= 6) return;
+    this.lastReactions.push(now);
+    this.data.send(this.topic, { type: 'react', from: me, emoji });
+    this.float(emoji, me);
+  }
+
+  private float(emoji: string, from: string): void {
+    if (!emoji || emoji.length > 40) return;
+    const f: Floater = { id: ++this.floaterId, emoji, x: 0.15 + Math.random() * 0.7, from };
+    // Keep the screen readable: at most 30 at once.
+    this.floaters.update((list) => [...list.slice(-29), f]);
+    setTimeout(() => this.floaters.update((list) => list.filter((x) => x.id !== f.id)), 3200);
+  }
+
   // -- Media -------------------------------------------------------------------------------------
 
   toggleMic(): void {
@@ -340,6 +386,7 @@ export class CallService {
       for (const peer of this.conns.values()) {
         const sender = peer.pc.getSenders().find((s) => s.track?.kind === 'video');
         await sender?.replaceTrack(track);
+        void this.applyQuality();
       }
       stream.removeTrack(old);
       old.stop();
@@ -458,6 +505,7 @@ export class CallService {
         if (!peer || peer.pc.signalingState !== 'have-local-offer') return;
         await peer.pc.setRemoteDescription({ type: 'answer', sdp: s.sdp });
         await this.flushIce(peer);
+        void this.applyQuality();
         break;
       }
       case 'ice': {
@@ -477,6 +525,10 @@ export class CallService {
       }
       case 'bye': {
         this.dropPeer(s.from);
+        break;
+      }
+      case 'react': {
+        if (this.conns.has(s.from)) this.float(s.emoji, s.from);
         break;
       }
     }
@@ -561,6 +613,28 @@ export class CallService {
     this.ringer.stop();
     if (!this.connectedAt()) this.connectedAt.set(Date.now());
     if (this.videoBlocked() && this.camOn()) void this.toggleCam();
+    void this.applyQuality();
+  }
+
+  /** Sets the size, data rate and frame rate of my video for the current call size. */
+  private async applyQuality(): Promise<void> {
+    const q = videoQuality(this.conns.size + 1);
+    for (const peer of this.conns.values()) {
+      const sender = peer.pc.getSenders().find((x) => x.track?.kind === 'video');
+      if (!sender) continue;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings?.length) continue; // not negotiated yet; applied once connected
+        for (const e of params.encodings) {
+          e.scaleResolutionDownBy = q.scale;
+          e.maxBitrate = q.bitrate;
+          e.maxFramerate = q.fps;
+        }
+        await sender.setParameters(params);
+      } catch (e) {
+        console.warn('Could not set video quality', e);
+      }
+    }
   }
 
   private dropPeer(userId: string): void {
@@ -569,6 +643,8 @@ export class CallService {
     peer.pc.close();
     this.conns.delete(userId);
     this.refresh();
+    // Fewer people: everyone else's copy can be sharper again.
+    void this.applyQuality();
     // A private call ends when the other person leaves.
     const c = this.call();
     if (
@@ -631,6 +707,7 @@ export class CallService {
     this.peers.set([]);
     this.connectedAt.set(null);
     this.facing.set('user');
+    this.floaters.set([]);
     if (was && reason) this.notify.success(reason);
   }
 }

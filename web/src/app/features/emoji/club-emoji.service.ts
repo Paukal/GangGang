@@ -61,15 +61,38 @@ export class ClubEmojiService {
   private loadedFor: string | null = null;
   private loadedAt = 0;
   private loading: Promise<void> | null = null;
+  private watching: string | null = null;
+  private reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Loads (or refreshes after a while) the club's emoji. */
+  /** Loads (or refreshes after a while) the club's emoji, and keeps them live. */
   load(clubId: string, force = false): Promise<void> {
+    this.watch(clubId);
     const fresh =
       this.loadedFor === clubId && Date.now() - this.loadedAt < (URL_SECONDS - 600) * 1000;
     if (!force && fresh) return Promise.resolve();
     if (this.loading && !force) return this.loading;
     this.loading = this.fetch(clubId).finally(() => (this.loading = null));
     return this.loading;
+  }
+
+  /** Someone added or removed an emoji: reload for everyone, without reopening the app. */
+  private watch(clubId: string): void {
+    if (this.watching === clubId) return;
+    this.watching = clubId;
+    this.supabase
+      .channel(`club-emoji:${clubId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'club_emoji', filter: `club_id=eq.${clubId}` },
+        () => {
+          if (this.reloadTimer) clearTimeout(this.reloadTimer);
+          this.reloadTimer = setTimeout(
+            () => void this.load(clubId, true).catch(() => undefined),
+            300,
+          );
+        },
+      )
+      .subscribe();
   }
 
   urlOf(code: string): string | null {

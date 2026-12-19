@@ -7,6 +7,15 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.1.0 · 2026-12-19
+
+- Your favourite reactions: the reaction row now shows the emoji you use most (club emoji too), pushing out defaults you don't use.
+- In calls, tap ☺ to send emoji that float up on everyone's screen.
+- Video calls now work with up to 8 people. The picture gets smaller as more people join, so calls stay smooth.
+- New club emoji show up for everyone right away, without reopening the app.
+- The reaction row after a long press now pops in more slowly, one emoji after another.
+- Fixed: a club emoji as your quick emoji now shows as its picture, and holding it sends it big.
+
 ## 6.0.0 · 2026-12-19
 
 - Voice and video calls! Tap 📞 or 🎥 at the top of any chat. A private chat rings the other person; a channel starts a group call others can join (video up to 4 people, voice up to 8). In a call: mute, camera on/off, switch camera, hang up. The chat notes "Missed call" or how long you talked.

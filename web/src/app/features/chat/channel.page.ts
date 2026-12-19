@@ -55,6 +55,7 @@ import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { PeopleRow, type Person } from './people';
 import { CallService } from '../calls/call.service';
+import { noteReaction } from './reaction-favorites';
 import { ThemeService } from '../../core/theme.service';
 import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
@@ -271,7 +272,7 @@ interface Item {
           </button>
           <button mat-menu-item type="button" (click)="pickQuick()">
             <span class="chat-menu-emoji" matMenuItemIcon aria-hidden="true">
-              {{ quickEmoji() }}
+              <app-emoji [value]="quickEmoji()" />
             </span>
             Quick emoji
           </button>
@@ -444,7 +445,9 @@ interface Item {
                           }
                         }
                         @if (m.emoji_size) {
-                          <span class="chat-big" [attr.data-size]="m.emoji_size">{{ m.body }}</span>
+                          <span class="chat-big" [attr.data-size]="m.emoji_size">
+                            <app-emoji [value]="m.body" />
+                          </span>
                         } @else if (m.body) {
                           <!-- prettier-ignore -->
                           <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
@@ -774,7 +777,7 @@ interface Item {
             <!-- Tap: send it. Hold: it inflates; let go to send it big (change it in ⋮). -->
             @if (inflate(); as s) {
               <span class="chat-inflate" [style.--s]="s" aria-hidden="true">
-                {{ quickEmoji() }}
+                <app-emoji [value]="quickEmoji()" />
               </span>
             }
             <button
@@ -790,7 +793,7 @@ interface Item {
               (click)="quickClick()"
               [attr.aria-label]="'Send ' + quickEmoji() + '. Hold to send it bigger'"
             >
-              <span aria-hidden="true">{{ quickEmoji() }}</span>
+              <app-emoji aria-hidden="true" [value]="quickEmoji()" />
             </button>
           }
         </form>
@@ -2236,7 +2239,9 @@ export class ChannelPage {
   /** Tapping a chip: same emoji as mine removes it, another one switches to it. */
   protected toggleReaction(m: Row, emoji: string): void {
     if (this.channel()?.is_archived) return;
-    void this.react(m, this.myReaction(m) === emoji ? null : emoji);
+    const adding = this.myReaction(m) !== emoji;
+    if (adding) noteReaction(emoji);
+    void this.react(m, adding ? emoji : null);
   }
 
   private async react(m: Row, emoji: string | null): Promise<void> {

@@ -233,5 +233,5 @@ APIs), add its origin to the CSP there, or the browser will block it.
 - Supabase free projects pause after a long period of inactivity; regular club use prevents this.
 - Messages are stored unencrypted in Postgres (protected by RLS); they are **not** end-to-end encrypted.
 - Calls: when the app is closed, an incoming call is a notification (tap to answer), not a
-  full-screen ringing phone. Video works with up to 4 people (voice up to 8); everyone connects
-  to everyone, so bigger calls would need a media server.
+  full-screen ringing phone. Up to 8 people, with video for all; quality steps down as people join (everyone connects
+  to everyone, so each phone sends its video to each person). Bigger calls would need a media server.
