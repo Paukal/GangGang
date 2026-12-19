@@ -267,15 +267,19 @@ h3 {
   }
 }
 
-// ------------------------------------------------------------- chat wallpaper
-// Chosen in Profile → Appearance (saved per device). Colours come from the theme,
-// so both work in light and dark; the paint shapes are masks.
+// ------------------------------------------------------------- wallpapers
+// Chat and app wallpapers, chosen in Profile → Appearance (saved per device). Colours come
+// from the theme, so both work in light and dark; the paint shapes are masks. The app one
+// sits behind every page (fixed to the screen); the chat one fills the message list.
 .chat-wall {
   position: relative;
   isolation: isolate;
 }
 .chat-wall::before,
-.chat-wall::after {
+.chat-wall::after,
+html[data-app-wall='paint']::before,
+html[data-app-wall='paint']::after,
+html[data-app-wall='aurora']::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -283,17 +287,24 @@ h3 {
   pointer-events: none;
   border-radius: inherit;
 }
-.chat-wall[data-wall='paint']::before {
+html[data-app-wall]::before,
+html[data-app-wall]::after {
+  position: fixed;
+}
+.chat-wall[data-wall='paint']::before,
+html[data-app-wall='paint']::before {
   background: color-mix(in srgb, var(--mat-sys-primary) 34%, transparent);
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 800' preserveAspectRatio='xMidYMid slice'%3E %3Cg fill='none' stroke='%23000' stroke-linecap='round'%3E %3Cpath d='M-30 110 C40 70 110 150 190 100 S300 60 330 95' stroke-width='34'/%3E %3Cpath d='M-20 140 C60 120 120 170 200 135' stroke-width='12'/%3E %3Cpath d='M240 690 C290 650 350 700 440 640' stroke-width='40'/%3E %3Cpath d='M260 725 C310 700 360 730 430 700' stroke-width='10'/%3E %3C/g%3E %3Cg fill='%23000'%3E %3Ccircle cx='350' cy='78' r='10'/%3E%3Ccircle cx='372' cy='112' r='6'/%3E%3Ccircle cx='344' cy='132' r='4'/%3E%3Ccircle cx='388' cy='60' r='3'/%3E %3Ccircle cx='210' cy='640' r='8'/%3E%3Ccircle cx='190' cy='668' r='4'/%3E%3Ccircle cx='226' cy='612' r='3'/%3E %3Cpath d='M300 330 c25 -30 70 -20 78 14 c6 26 -12 44 -36 46 c-10 1 -8 30 -16 30 c-7 0 -4 -26 -14 -28 c-24 -4 -30 -40 -12 -62z'/%3E %3C/g%3E%3C/svg%3E")
     center / cover no-repeat;
 }
-.chat-wall[data-wall='paint']::after {
+.chat-wall[data-wall='paint']::after,
+html[data-app-wall='paint']::after {
   background: color-mix(in srgb, var(--mat-sys-tertiary) 34%, transparent);
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 800' preserveAspectRatio='xMidYMid slice'%3E %3Cg fill='none' stroke='%23000' stroke-linecap='round'%3E %3Cpath d='M430 250 C360 230 300 290 220 255' stroke-width='30'/%3E %3Cpath d='M-30 520 C30 480 90 540 160 500' stroke-width='36'/%3E %3Cpath d='M-20 548 C40 535 80 560 140 540' stroke-width='9'/%3E %3C/g%3E %3Cg fill='%23000'%3E %3Ccircle cx='196' cy='240' r='8'/%3E%3Ccircle cx='176' cy='266' r='4'/%3E%3Ccircle cx='205' cy='278' r='3'/%3E %3Ccircle cx='182' cy='478' r='7'/%3E%3Ccircle cx='200' cy='505' r='4'/%3E%3Ccircle cx='168' cy='452' r='3'/%3E %3Cpath d='M60 300 c20 -22 56 -14 60 12 c4 20 -10 34 -28 34 c-8 0 -6 22 -12 22 c-6 0 -4 -20 -12 -22 c-18 -4 -22 -30 -8 -46z'/%3E %3Ccircle cx='120' cy='290' r='5'/%3E%3Ccircle cx='40' cy='352' r='4'/%3E %3C/g%3E%3C/svg%3E")
     center / cover no-repeat;
 }
-.chat-wall[data-wall='aurora']::before {
+.chat-wall[data-wall='aurora']::before,
+html[data-app-wall='aurora']::before {
   background:
     radial-gradient(
       70% 45% at 0% 0%,
@@ -386,4 +397,11 @@ h3 {
     transform: scale(1.4) translateY(-14px);
     opacity: 0;
   }
+}
+// Behind whole pages (with text on top), the paint is a little softer than in chat.
+html[data-app-wall='paint']::before {
+  background: color-mix(in srgb, var(--mat-sys-primary) 22%, transparent);
+}
+html[data-app-wall='paint']::after {
+  background: color-mix(in srgb, var(--mat-sys-tertiary) 22%, transparent);
 }

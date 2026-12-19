@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(17);
+select plan(19);
 
 -- A admin, B and C members, P paused. E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -46,6 +46,14 @@ select is((select count(*)::int from public.chat_messages where body = 'Just bet
 select is((select (x ->> 'peer_id')::uuid from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000016f1')) x
            where (x ->> 'id')::uuid = (select id from dm)),
   '00000000-0000-4000-8000-0000000016b1'::uuid, 'the chat list names the other person');
+-- C reacts to B's message: B's chat list says so.
+select public.set_reaction((select id from public.chat_messages where body = 'Just between us'), '😂');
+select pg_temp.login('00000000-0000-4000-8000-0000000016b1');
+select is((select x -> 'last_reaction' ->> 'emoji' from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000016f1')) x
+           where (x ->> 'id')::uuid = (select id from dm)), '😂', 'the chat list shows the latest reaction');
+select is((select (x -> 'last_reaction' ->> 'on_mine')::boolean from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000016f1')) x
+           where (x ->> 'id')::uuid = (select id from dm)), true, 'and that it was on your message');
+select pg_temp.login('00000000-0000-4000-8000-0000000016c1');
 
 -- Nobody else, not even the admin.
 select pg_temp.login('00000000-0000-4000-8000-0000000016a1');
@@ -69,8 +77,8 @@ select throws_ok($$ select public.create_poll('00000000-0000-4000-8000-000000001
 
 reset role;
 select is((select title from public.notification_deliveries d join public.chat_messages m on m.id = d.chat_message_id
-           where m.body = 'Just between us' and d.user_id = '00000000-0000-4000-8000-0000000016c1'), 'Bob',
-  'the push is titled with just the sender');
+           where m.body = 'Just between us' and d.user_id = '00000000-0000-4000-8000-0000000016c1'), 'Bob wrote you',
+  'the push says the sender wrote you');
 
 -- 24 hours
 update public.chat_messages set created_at = now() - interval '25 hours' where body = 'Just between us';

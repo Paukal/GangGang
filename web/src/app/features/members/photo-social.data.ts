@@ -7,16 +7,24 @@ export type PhotoComment = Pick<
   'id' | 'user_id' | 'body' | 'created_at'
 >;
 
-/** Likes and comments on profile photos. */
+export interface PhotoReaction {
+  user_id: string;
+  emoji: string;
+}
+
+/** Emoji reactions and comments on profile photos. */
 @Injectable({ providedIn: 'root' })
 export class PhotoSocialData {
   private readonly supabase = inject(SUPABASE);
 
-  async load(ownerId: string, key: string): Promise<{ likes: string[]; comments: PhotoComment[] }> {
-    const [likes, comments] = await Promise.all([
+  async load(
+    ownerId: string,
+    key: string,
+  ): Promise<{ reactions: PhotoReaction[]; comments: PhotoComment[] }> {
+    const [reactions, comments] = await Promise.all([
       this.supabase
-        .from('profile_photo_likes')
-        .select('user_id')
+        .from('profile_photo_reactions')
+        .select('user_id, emoji')
         .eq('owner_id', ownerId)
         .eq('photo_key', key),
       this.supabase
@@ -26,18 +34,19 @@ export class PhotoSocialData {
         .eq('photo_key', key)
         .order('created_at'),
     ]);
-    if (likes.error) throw likes.error;
+    if (reactions.error) throw reactions.error;
     if (comments.error) throw comments.error;
-    return { likes: likes.data.map((l) => l.user_id), comments: comments.data };
+    return { reactions: reactions.data, comments: comments.data };
   }
 
-  async like(ownerId: string, liked: boolean): Promise<number> {
-    const { data, error } = await this.supabase.rpc('set_photo_like', {
+  /** My reaction to someone's current photo; null removes it. */
+  async react(ownerId: string, emoji: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_photo_reaction', {
       p_owner_id: ownerId,
-      p_liked: liked,
+      // An empty string clears it (the server treats blank as null).
+      p_emoji: emoji ?? '',
     });
     if (error) throw error;
-    return data as number;
   }
 
   async comment(ownerId: string, body: string): Promise<PhotoComment> {

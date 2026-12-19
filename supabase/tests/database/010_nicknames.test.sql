@@ -72,7 +72,7 @@ select public.send_message((select id from public.chat_channels
 reset role;
 select is((select title from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000010c1' and chat_message_id is not null),
-  'Bobby in General', 'chat push titles use the nickname');
+  'Bobby wrote in General', 'chat push titles use the nickname');
 select pg_temp.login('00000000-0000-4000-8000-0000000010b1');
 select is((select x -> 'last_message' ->> 'sender_first_name' from jsonb_array_elements(public.chat_overview('00000000-0000-4000-8000-0000000010f1')) x
            where x ->> 'slug' = 'general'),

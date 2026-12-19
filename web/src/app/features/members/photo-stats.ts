@@ -11,22 +11,27 @@ import { MatIconModule } from '@angular/material/icon';
 import { avatarPhotoKey } from '../../shared/ui/photo-viewer';
 import { PhotoSocialData } from './photo-social.data';
 
-/** "👍 3 · 💬 2" under a profile photo; tap to open the photo with its comments. */
+/** "👍😂 3 💬 2" under a profile photo; tap to open the photo with its comments. */
 @Component({
   selector: 'app-photo-stats',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIconModule],
   template: `
-    @if (likes() || comments()) {
-      <button type="button" (click)="opened.emit()" aria-label="Photo likes and comments">
-        @if (likes()) {
-          <mat-icon aria-hidden="true">thumb_up</mat-icon>
-          {{ likes() }}
+    <!-- Only when there's a photo; counts show even at 0. -->
+    @if (hasPhoto()) {
+      <button
+        type="button"
+        (click)="opened.emit()"
+        [attr.aria-label]="reactions() + ' reactions, ' + comments() + ' comments'"
+      >
+        @if (top(); as t) {
+          <span class="emoji" aria-hidden="true">{{ t }}</span>
+        } @else {
+          <mat-icon aria-hidden="true">add_reaction</mat-icon>
         }
-        @if (comments()) {
-          <mat-icon aria-hidden="true">chat_bubble</mat-icon>
-          {{ comments() }}
-        }
+        {{ reactions() }}
+        <mat-icon aria-hidden="true">chat_bubble</mat-icon>
+        {{ comments() }}
       </button>
     }
   `,
@@ -49,8 +54,14 @@ import { PhotoSocialData } from './photo-social.data';
       inline-size: 14px;
       block-size: 14px;
     }
-    mat-icon:not(:first-child) {
+    mat-icon {
       margin-inline-start: 6px;
+    }
+    mat-icon:first-child {
+      margin-inline-start: 0;
+    }
+    .emoji {
+      letter-spacing: -2px;
     }
   `,
 })
@@ -63,26 +74,43 @@ export class PhotoStats {
   readonly version = input(0);
   readonly opened = output<void>();
 
-  protected readonly likes = signal(0);
+  protected readonly reactions = signal(0);
+  /** The most used emoji (up to 3). */
+  protected readonly top = signal('');
   protected readonly comments = signal(0);
+  protected readonly hasPhoto = signal(false);
 
   constructor() {
     effect(() => {
       this.version();
       const owner = this.ownerId();
       const key = avatarPhotoKey(this.path(), this.url());
+      this.hasPhoto.set(!!key);
       if (!key) {
-        this.likes.set(0);
+        this.reactions.set(0);
+        this.top.set('');
         this.comments.set(0);
         return;
       }
       this.social
         .load(owner, key)
         .then((r) => {
-          this.likes.set(r.likes.length);
+          this.reactions.set(r.reactions.length);
+          this.top.set(topEmoji(r.reactions.map((x) => x.emoji)));
           this.comments.set(r.comments.length);
         })
         .catch((e) => console.warn('Could not load photo stats', e));
     });
   }
+}
+
+/** Up to three emoji, most used first. */
+export function topEmoji(list: string[], max = 3): string {
+  const counts = new Map<string, number>();
+  for (const e of list) counts.set(e, (counts.get(e) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([e]) => e)
+    .join('');
 }

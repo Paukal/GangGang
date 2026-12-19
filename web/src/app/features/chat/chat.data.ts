@@ -40,6 +40,8 @@ export interface ChannelOverview {
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
+  /** Private chats: the newest reaction, if any. */
+  last_reaction?: { emoji: string; user_id: string; at: string; on_mine: boolean } | null;
 }
 
 export const PAGE_SIZE = 40;
@@ -465,6 +467,12 @@ export class ChatData {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'chat_channels', filter: `club_id=eq.${clubId}` },
+          () => subscriber.next(),
+        )
+        // Reactions: private chat previews can say "Reacted 😂 to your message".
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'chat_reactions', filter: `club_id=eq.${clubId}` },
           () => subscriber.next(),
         )
         .subscribe((status) => {

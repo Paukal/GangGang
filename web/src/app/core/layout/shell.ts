@@ -1,3 +1,4 @@
+import { Logo } from '../../shared/ui/logo';
 import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -22,6 +23,7 @@ interface NavItem {
   selector: 'app-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    Logo,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,

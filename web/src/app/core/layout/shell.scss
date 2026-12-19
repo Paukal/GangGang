@@ -25,9 +25,16 @@
 }
 
 .brand {
-  font: var(--mat-sys-title-large);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 10px;
   color: inherit;
   text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+
+  app-logo {
+    inline-size: 40px;
+  }
 }
 
 .spacer {

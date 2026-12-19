@@ -62,7 +62,8 @@ function payload(d: Delivery): string {
       title: d.title,
       body: d.body,
       icon: '/icons/icon-192x192.png',
-      badge: '/icons/icon-72x72.png',
+      // Status-bar icon: Android uses only its shape, so white on transparent.
+      badge: '/icons/badge-96.png',
       tag: d.collapse_key ?? d.id,
       // Alert (sound/vibration) again even when replacing the channel's notification.
       renotify: true,

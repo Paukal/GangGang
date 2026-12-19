@@ -96,6 +96,26 @@
       <mat-button-toggle value="light">Light</mat-button-toggle>
       <mat-button-toggle value="dark">Dark</mat-button-toggle>
     </mat-button-toggle-group>
+    <h3 class="wall-title">App wallpaper</h3>
+    <mat-button-toggle-group
+      aria-label="App wallpaper"
+      [value]="theme.appWallpaper()"
+      (change)="theme.setAppWallpaper($event.value)"
+      hideSingleSelectionIndicator
+    >
+      <mat-button-toggle value="plain">
+        <span class="wall-swatch" data-wall="plain" aria-hidden="true"></span>
+        Plain
+      </mat-button-toggle>
+      <mat-button-toggle value="paint">
+        <span class="wall-swatch" data-wall="paint" aria-hidden="true"></span>
+        Paint
+      </mat-button-toggle>
+      <mat-button-toggle value="aurora">
+        <span class="wall-swatch" data-wall="aurora" aria-hidden="true"></span>
+        Aurora
+      </mat-button-toggle>
+    </mat-button-toggle-group>
     <h3 class="wall-title">Chat wallpaper</h3>
     <mat-button-toggle-group
       aria-label="Chat wallpaper"

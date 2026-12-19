@@ -65,7 +65,7 @@ select throws_ok($$ insert into public.chat_reactions (message_id, user_id, chan
 reset role;
 select is((select title from public.notifications
            where user_id = '00000000-0000-4000-8000-0000000011b1' and category = 'reaction'),
-  'Cid reacted 👍', 'the author is notified with the first emoji');
+  'Cid reacted 👍 to your message in General', 'the author is notified with the first emoji');
 select is((select count(*)::int from public.notifications where category = 'reaction'), 1,
   'changing or re-adding a reaction doesn''t notify again');
 

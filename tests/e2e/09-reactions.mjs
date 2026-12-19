@@ -31,7 +31,7 @@ const rows = (await aiste.from('chat_reactions').select('message_id, user_id, em
 ok(rows.length === 1 && rows[0].emoji === '🎳' && rows[0].user_id === tomasId, 'one reaction per person, latest emoji');
 ok(!!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: 'hello' })).error, 'text is refused');
 const notes = (await aiste.from('notifications').select('title, url, category').eq('category', 'reaction')).data;
-ok(notes.length === 1 && notes[0].title.endsWith('reacted 👍') && notes[0].url === '/chat/general', 'author notified once');
+ok(notes.length === 1 && notes[0].title.includes('reacted 👍 to your message') && notes[0].url === '/chat/general', 'author notified once');
 
 ok(!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: null })).error, 'reaction removed');
 await sleep(2500);

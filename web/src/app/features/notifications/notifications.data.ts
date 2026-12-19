@@ -35,7 +35,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'poll', label: 'New polls' },
       { key: 'reaction', label: 'Reactions to my messages' },
       { key: 'mention', label: 'Mentions of me' },
-      { key: 'photo', label: 'Likes and comments on my photo' },
+      { key: 'photo', label: 'Reactions and comments on my photo' },
     ],
   },
 ];

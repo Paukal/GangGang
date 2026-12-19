@@ -70,7 +70,7 @@ select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 1, 'chat m
 select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007a1'), 0, 'no push queued for members without devices');
 select is((select title || ' | ' || url from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000007c1'),
-  'Bob in General | /chat/general', 'push has sender, channel and link');
+  'Bob wrote in General | /chat/general', 'push has sender, channel and link');
 select is((select count(*)::int from public.notifications where category = 'chat_message'), 0,
   'chat messages are not stored as in-app notifications');
 

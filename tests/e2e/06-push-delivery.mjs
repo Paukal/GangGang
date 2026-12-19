@@ -60,7 +60,7 @@ const okReq = received.find((r) => r.path.startsWith('/ok'));
 ok(okReq?.headers['content-encoding'] === 'aes128gcm' && /^vapid t=.+, k=.+/.test(okReq.headers.authorization ?? ''), 'encrypted with VAPID auth');
 ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `topic header set (${okReq?.headers.topic})`);
 let msg; try { msg = JSON.parse(decrypt(okReq.body)); } catch (e) { console.log(e); }
-ok(msg?.notification?.title === 'Aistė in General' && msg.notification.body === 'Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)}`);
+ok(msg?.notification?.title === 'Aistė wrote in General' && msg.notification.body === 'Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)}`);
 ok(msg?.notification?.data?.onActionClick?.default?.url === '/chat/general', 'click opens the channel');
 
 await new Promise((r) => setTimeout(r, 1000));

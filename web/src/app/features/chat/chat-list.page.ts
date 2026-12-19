@@ -119,12 +119,12 @@ import { OnlineNow } from './online-now';
                     @if (c.muted) {
                       <mat-icon class="muted-icon" aria-label="Muted">notifications_off</mat-icon>
                     }
-                    @if (c.last_message; as m) {
-                      <span class="time muted">{{ time(m.created_at) }}</span>
+                    @if (latestAt(c); as at) {
+                      <span class="time muted">{{ time(at) }}</span>
                     }
                   </span>
                   <span class="bottom">
-                    <span class="preview muted">{{ preview(c) }}</span>
+                    <span class="preview muted">{{ directPreview(c) }}</span>
                     <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
                   </span>
                 </span>
@@ -401,6 +401,27 @@ export class ChatListPage {
     // Photo-only messages have no text.
     const text = m.body || '📷 Photo';
     return m.kind === 'system' ? text : `${m.sender_first_name ?? 'Someone'}: ${text}`;
+  }
+
+  /** A private chat's newest reaction, when it's newer than its last message. */
+  private newerReaction(c: ChannelOverview): ChannelOverview['last_reaction'] {
+    const r = c.last_reaction;
+    if (!r) return null;
+    const m = c.last_message;
+    return !m || r.at > m.created_at ? r : null;
+  }
+
+  protected latestAt(c: ChannelOverview): string | null {
+    return this.newerReaction(c)?.at ?? c.last_message?.created_at ?? null;
+  }
+
+  /** "Reacted 😂 to your message" when that's the newest thing in the chat. */
+  protected directPreview(c: ChannelOverview): string {
+    const r = this.newerReaction(c);
+    if (!r) return this.preview(c);
+    if (r.user_id === this.club.membership()?.user_id)
+      return `You reacted ${r.emoji} to their message`;
+    return r.on_mine ? `Reacted ${r.emoji} to your message` : `Reacted ${r.emoji} to a message`;
   }
 
   protected time(iso: string): string {

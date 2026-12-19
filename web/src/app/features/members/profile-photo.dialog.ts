@@ -11,6 +11,13 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatBottomSheet } from '@angular/material/bottom-sheet';
+import { LongPress } from '../../shared/ui/long-press';
+import {
+  MessageActionsSheet,
+  type MessageAction,
+  type MessageActionsData,
+} from '../chat/message-actions.sheet';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
@@ -28,10 +35,10 @@ interface ProfilePhotoData {
   comments?: boolean;
 }
 
-/** A member's profile photo full screen, with likes and comments. */
+/** A member's profile photo full screen, with emoji reactions and comments. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIconModule, Avatar],
+  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIconModule, Avatar, LongPress],
   template: `
     <div class="stage">
       <img [src]="data.src" alt="Profile photo" referrerpolicy="no-referrer" />
@@ -41,18 +48,30 @@ interface ProfilePhotoData {
     </button>
 
     <div class="bar">
+      <!-- Tap: 👍 (or take yours back). Long-press / right-click: any emoji. -->
       <button
         type="button"
         class="act"
-        [class.on]="liked()"
+        [class.on]="!!mine()"
         [disabled]="own()"
-        [attr.aria-pressed]="own() ? null : liked()"
-        [attr.aria-label]="(liked() ? 'Unlike' : 'Like') + ', ' + likes().length + ' likes'"
-        (click)="toggleLike()"
+        [attr.aria-pressed]="own() ? null : !!mine()"
+        [attr.aria-label]="
+          mine() ? 'Remove your reaction ' + mine() : 'React with a like. Long-press for more'
+        "
+        (click)="quickReact()"
+        (appLongPress)="pickReaction()"
       >
-        <mat-icon aria-hidden="true">thumb_up</mat-icon>
-        <span>{{ likes().length || '' }}</span>
+        @if (mine(); as e) {
+          <span class="mine" aria-hidden="true">{{ e }}</span>
+        } @else {
+          <mat-icon aria-hidden="true">thumb_up</mat-icon>
+        }
       </button>
+      @if (!own()) {
+        <button type="button" class="act more" aria-label="More reactions" (click)="pickReaction()">
+          <mat-icon aria-hidden="true">add_reaction</mat-icon>
+        </button>
+      }
       <button
         type="button"
         class="act"
@@ -63,8 +82,10 @@ interface ProfilePhotoData {
         <mat-icon aria-hidden="true">chat_bubble</mat-icon>
         <span>{{ comments().length || '' }}</span>
       </button>
-      @if (likerNames(); as names) {
-        <span class="likers">{{ names }}</span>
+      @if (summary(); as sum) {
+        <button type="button" class="likers" (click)="showReactors()" aria-label="Who reacted">
+          {{ sum }}
+        </button>
       }
     </div>
 
@@ -170,14 +191,23 @@ interface ProfilePhotoData {
     .act.on {
       color: var(--mat-sys-primary);
     }
-    .act.on mat-icon {
-      font-variation-settings: 'FILL' 1;
+    .act.more {
+      padding: 0 10px;
+    }
+    .mine {
+      font-size: 20px;
+      line-height: 1;
     }
     .act:disabled {
       cursor: default;
     }
     .likers {
       flex: 1;
+      padding: 0;
+      border: 0;
+      background: none;
+      text-align: start;
+      cursor: pointer;
       min-inline-size: 0;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -248,9 +278,11 @@ export class ProfilePhotoDialog {
   private readonly club = inject(ClubService);
   private readonly membersData = inject(MembersData);
   private readonly notify = inject(NotifyService);
+  private readonly sheet = inject(MatBottomSheet);
   private readonly box = viewChild<ElementRef<HTMLInputElement>>('box');
 
-  protected readonly likes = signal<string[]>([]);
+  /** user id → their emoji */
+  protected readonly reactions = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly comments = signal<PhotoComment[]>([]);
   protected readonly open = signal(!!this.data.comments);
   protected readonly sending = signal(false);
@@ -259,13 +291,19 @@ export class ProfilePhotoDialog {
   private readonly me = computed(() => this.auth.user()?.id ?? null);
 
   protected readonly own = computed(() => this.me() === this.data.ownerId);
-  protected readonly liked = computed(() => !!this.me() && this.likes().includes(this.me()!));
-  protected readonly likerNames = computed(() => {
-    const names = this.likes().map((id) => this.name(id));
-    if (!names.length) return null;
-    return names.length > 3
-      ? `${names.slice(0, 3).join(', ')} +${names.length - 3}`
-      : names.join(', ');
+  protected readonly mine = computed(() => {
+    const me = this.me();
+    return (me && this.reactions().get(me)) || null;
+  });
+  /** "👍 3  😂 1" */
+  protected readonly summary = computed(() => {
+    const counts = new Map<string, number>();
+    for (const e of this.reactions().values()) counts.set(e, (counts.get(e) ?? 0) + 1);
+    if (!counts.size) return null;
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([e, n]) => `${e} ${n}`)
+      .join('  ');
   });
 
   constructor() {
@@ -293,24 +331,57 @@ export class ProfilePhotoDialog {
         clubId ? this.membersData.list(clubId, ['active', 'paused', 'former']) : [],
       ]);
       this.members.set(new Map(members.map((m) => [m.user_id, m])));
-      this.likes.set(social.likes);
+      this.reactions.set(new Map(social.reactions.map((r) => [r.user_id, r.emoji])));
       this.comments.set(social.comments);
     } catch (e) {
-      this.notify.error(e, 'Could not load likes and comments.');
+      this.notify.error(e, 'Could not load reactions and comments.');
     }
   }
 
-  protected async toggleLike(): Promise<void> {
+  /** Tap: 👍, or take your reaction back. */
+  protected quickReact(): void {
+    void this.react(this.mine() ? null : '👍');
+  }
+
+  /** The chat's reaction row (+ any emoji), with who reacted. */
+  protected pickReaction(): void {
+    this.openSheet(!this.own());
+  }
+
+  protected showReactors(): void {
+    this.openSheet(!this.own());
+  }
+
+  private openSheet(canReact: boolean): void {
+    const data: MessageActionsData = {
+      mine: this.mine(),
+      canReact,
+      canCopy: false,
+      canEdit: false,
+      canDelete: false,
+      reactors: [...this.reactions()].map(([id, emoji]) => ({ name: this.name(id), emoji })),
+    };
+    this.sheet
+      .open<MessageActionsSheet, MessageActionsData, MessageAction>(MessageActionsSheet, { data })
+      .afterDismissed()
+      .subscribe((a) => {
+        if (a?.type === 'react') void this.react(a.emoji);
+      });
+  }
+
+  private async react(emoji: string | null): Promise<void> {
     const me = this.me();
     if (!me || this.own()) return;
-    const liked = !this.liked();
-    const before = this.likes();
-    this.likes.set(liked ? [...before, me] : before.filter((id) => id !== me));
+    const before = this.reactions();
+    const next = new Map(before);
+    if (emoji) next.set(me, emoji);
+    else next.delete(me);
+    this.reactions.set(next);
     try {
-      await this.social.like(this.data.ownerId, liked);
+      await this.social.react(this.data.ownerId, emoji);
     } catch (e) {
-      this.likes.set(before);
-      this.notify.error(e, 'Could not save your like.');
+      this.reactions.set(before);
+      this.notify.error(e, 'Could not save your reaction.');
     }
   }
 
@@ -342,7 +413,7 @@ export class ProfilePhotoDialog {
   }
 }
 
-/** Opens a member's profile photo with likes and comments; resolves when it's closed. */
+/** Opens a member's profile photo with reactions and comments; resolves when it's closed. */
 export async function openProfilePhoto(
   dialog: MatDialog,
   urls: AvatarUrlService,

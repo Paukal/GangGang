@@ -112,6 +112,10 @@ The source is `web/icon-source/icon.svg`. The PNGs in `web/public/icons/` and
 `web/public/favicon.ico` are rendered from it at 72–512 px, plus full-bleed `maskable-*`
 and `apple-touch-icon.png` variants with the mark inside the safe zone. After changing
 the SVG, re-render them with any SVG → PNG tool (e.g. a headless browser screenshot).
+The launch splash in `web/src/index.html` holds an inline copy of the same logo (flames
+wrapped in animated groups); update it too when the logo changes.
+`web/icon-source/badge.svg` → `web/public/icons/badge-96.png` is the notification status-bar
+icon: white on transparent (Android uses only its shape; a filled square shows as a white box).
 
 ### Without Docker: hosted dev project
 

@@ -1208,9 +1208,10 @@ export type Database = {
           },
         ];
       };
-      profile_photo_likes: {
+      profile_photo_reactions: {
         Row: {
           created_at: string;
+          emoji: string;
           owner_id: string;
           photo_key: string;
           updated_at: string;
@@ -1219,6 +1220,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           created_at?: string;
+          emoji: string;
           owner_id: string;
           photo_key: string;
           updated_at?: string;
@@ -1226,6 +1228,7 @@ export type Database = {
         };
         Update: {
           created_at?: string;
+          emoji?: string;
           owner_id?: string;
           photo_key?: string;
           updated_at?: string;
@@ -2239,7 +2242,7 @@ export type Database = {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
-      set_photo_like: { Args: { p_liked: boolean; p_owner_id: string }; Returns: number };
+      set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
       set_reaction: { Args: { p_emoji: string; p_message_id: string }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };

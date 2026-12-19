@@ -1,7 +1,9 @@
 <a class="skip-link" href="#main">Skip to content</a>
 
 <mat-toolbar class="top-bar">
-  <a routerLink="/" class="brand">{{ clubName() }}</a>
+  <a routerLink="/" class="brand" [attr.aria-label]="clubName() + ', home'" (click)="logo.burn()">
+    <app-logo #logo />
+  </a>
   <span class="spacer"></span>
   <a
     mat-icon-button
