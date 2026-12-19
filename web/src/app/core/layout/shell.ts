@@ -11,6 +11,17 @@ import { Avatar } from '../../shared/ui/avatar';
 import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 
+type BadgeNavigator = Navigator & {
+  setAppBadge?: (n?: number) => Promise<void>;
+  clearAppBadge?: () => Promise<void>;
+};
+
+function setAppBadge(count: number): void {
+  const nav = navigator as BadgeNavigator;
+  if (!nav.setAppBadge || !nav.clearAppBadge) return;
+  void (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge()).catch(() => {});
+}
+
 interface NavItem {
   path: string;
   label: string;
@@ -58,5 +69,10 @@ export class Shell {
     inject(PresenceService);
     // The profile's stored theme wins over the device-local default.
     effect(() => this.theme.set(this.profile()?.theme));
+    // Number on the app icon: unread notifications + unread chat messages (pushes set it
+    // while the app is closed; this keeps it right while it's open).
+    effect(() => setAppBadge(this.notifications.unread() + this.chat.unreadTotal()));
+    // Ask for notifications on every app open until they're on.
+    void this.notifications.promptOnOpen();
   }
 }

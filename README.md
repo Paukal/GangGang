@@ -198,7 +198,9 @@ APIs), add its origin to the CSP there, or the browser will block it.
 - **Deploy Supabase** (`.github/workflows/supabase-deploy.yml`) on `main` when
   `supabase/**` changes. Add repository secrets `SUPABASE_ACCESS_TOKEN`,
   `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`. Without them it skips. It also deploys
-  the Edge Functions (`dispatch-push`).
+  the Edge Functions (`dispatch-push`, and `push-action` for notification buttons; both run
+  without a user JWT, see `supabase/config.jsonc`). Locally, restart the stack (`npx supabase
+  stop`, `npm run db:start`) after adding a function.
 
 ### Secrets: where each lives
 

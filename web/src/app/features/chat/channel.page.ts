@@ -83,6 +83,8 @@ function isControl(target: EventTarget | null): boolean {
 type Row = Message & {
   pending?: boolean;
   failed?: boolean;
+  /** No connection: sends itself when it's back. */
+  waiting?: boolean;
   /** Previews while the photos upload. */
   localPhotos?: { url: string; w: number; h: number }[];
 };
@@ -371,7 +373,12 @@ interface Item {
                         @if (m.edited_at && !m.deleted_at) {
                           <span>edited ·</span>
                         }
-                        @if (m.pending) {
+                        @if (m.waiting) {
+                          <span class="chat-waiting">
+                            <mat-icon inline aria-hidden="true">cloud_off</mat-icon>
+                            Waiting for connection
+                          </span>
+                        } @else if (m.pending) {
                           <mat-icon inline aria-label="Sending">schedule</mat-icon>
                         } @else if (m.failed) {
                           <button type="button" class="retry" (click)="retry(m)">
@@ -1419,12 +1426,17 @@ export class ChannelPage {
         const id = this.channel()?.id;
         if (id) void this.backfill(id);
         this.readRequests.next();
+        this.resendWaiting();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
+    const onOnline = () => this.scheduleResend(1500);
+    window.addEventListener('online', onOnline);
     this.destroyRef.onDestroy(() => {
       clearInterval(tick);
+      clearTimeout(this.resendTimer);
+      window.removeEventListener('online', onOnline);
       this.clearPicked();
       document.removeEventListener('visibilitychange', onVisible);
       this.readRequests.complete();
@@ -1476,6 +1488,7 @@ export class ChannelPage {
       this.channel.set(channel);
       this.restoreDraft();
       this.messages.set(page.reverse());
+      this.restoreOutbox(channel);
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
       this.trackSeen(page);
@@ -1791,6 +1804,8 @@ export class ChannelPage {
     };
     this.messages.update((list) => [...list, draft]);
     this.scrollToBottom(true);
+    // Text messages are kept on this phone until sent, so they survive closing the app.
+    if (!picked.length) outboxAdd(draft);
     await this.deliver(draft);
   }
 
@@ -1820,17 +1835,63 @@ export class ChannelPage {
             draft.mentions ?? [],
           );
       this.pendingPhotos.delete(draft.client_id!);
+      outboxRemove(draft.client_id!);
+      this.resendDelay = 2000;
       // Free the local previews once the stored photos have had time to show.
       const local = draft.localPhotos ?? [];
       if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
       this.upsert(saved);
     } catch (e) {
+      if (isOffline(e)) {
+        // No connection: keep it, it goes out by itself when the connection is back.
+        this.messages.update((list) =>
+          list.map((x) => (x.client_id === draft.client_id ? { ...x, waiting: true } : x)),
+        );
+        this.scheduleResend();
+        return;
+      }
       console.error(e);
+      outboxRemove(draft.client_id!);
       this.messages.update((list) =>
         list.map((x) =>
-          x.client_id === draft.client_id && x.pending ? { ...x, pending: false, failed: true } : x,
+          x.client_id === draft.client_id && x.pending
+            ? { ...x, pending: false, waiting: false, failed: true }
+            : x,
         ),
       );
+    }
+  }
+
+  // Resend waiting messages: shortly after the browser says it's online (phones report it a
+  // moment before the connection works), when the app comes back to the screen, and on a
+  // timer while any are waiting (2 s, 4 s, 8 s … up to every 15 s).
+  private resendTimer?: ReturnType<typeof setTimeout>;
+  private resendDelay = 2000;
+  private scheduleResend(delay = this.resendDelay): void {
+    clearTimeout(this.resendTimer);
+    this.resendTimer = setTimeout(() => this.resendWaiting(), delay);
+    this.resendDelay = Math.min(this.resendDelay * 2, 15_000);
+  }
+
+  protected resendWaiting(): void {
+    clearTimeout(this.resendTimer);
+    const waiting = this.messages().filter((m) => m.waiting);
+    for (const m of waiting) {
+      this.messages.update((list) =>
+        list.map((x) => (x.client_id === m.client_id ? { ...x, waiting: false } : x)),
+      );
+      void this.deliver({ ...m, waiting: false });
+    }
+  }
+
+  /** Messages this phone couldn't send last time (e.g. the app was closed offline). */
+  private restoreOutbox(channel: Channel): void {
+    const have = new Set(this.messages().map((m) => m.client_id));
+    const left = outboxFor(channel.id).filter((o) => !have.has(o.client_id));
+    for (const o of left) {
+      const row: Row = { ...o, pending: true };
+      this.messages.update((list) => [...list, row]);
+      void this.deliver(row);
     }
   }
 
@@ -2272,4 +2333,52 @@ export class ChannelPage {
     if (date === yesterday) return 'Yesterday';
     return formatDate(date, { weekday: 'long', day: 'numeric', month: 'long' });
   }
+}
+
+// Unsent text messages, kept on this phone (localStorage) until the server has them. The
+// client id makes resending safe: the server returns the existing message instead of a copy.
+const OUTBOX_KEY = 'gg-outbox';
+
+function outboxAll(): Row[] {
+  try {
+    return JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]') as Row[];
+  } catch {
+    return [];
+  }
+}
+
+function outboxSave(list: Row[]): void {
+  if (list.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
+  else localStorage.removeItem(OUTBOX_KEY);
+}
+
+function outboxAdd(m: Row): void {
+  const { pending, failed, waiting, localPhotos, ...row } = m;
+  void pending;
+  void failed;
+  void waiting;
+  void localPhotos;
+  outboxSave([...outboxAll().filter((x) => x.client_id !== m.client_id), row]);
+}
+
+function outboxRemove(clientId: string): void {
+  const list = outboxAll();
+  if (list.some((x) => x.client_id === clientId))
+    outboxSave(list.filter((x) => x.client_id !== clientId));
+}
+
+function outboxFor(channelId: string): Row[] {
+  // Anything older than 3 days is dropped rather than sent out of the blue.
+  const cutoff = Date.now() - 3 * 24 * 3600 * 1000;
+  const list = outboxAll();
+  const fresh = list.filter((x) => Date.parse(x.created_at) > cutoff);
+  if (fresh.length !== list.length) outboxSave(fresh);
+  return fresh.filter((x) => x.channel_id === channelId);
+}
+
+/** A failed send because there's no connection (not a refusal from the server). */
+function isOffline(e: unknown): boolean {
+  if (!navigator.onLine || e instanceof TypeError) return true;
+  const msg = String((e as { message?: string } | null)?.message ?? '');
+  return /failed to fetch|network|load failed|fetch failed/i.test(msg);
 }

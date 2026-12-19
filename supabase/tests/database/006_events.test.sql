@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(32);
+select plan(33);
 
 -- Club: B (member, first in rotation → organizer), A (admin), C (member), D (paused).
 -- E belongs to another club.
@@ -168,12 +168,20 @@ reset role;
 update public.events set created_at = now() - interval '7 days'
  where id = (select id from t where k = 'trip');
 
-select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '20 hours');
-select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '19 hours');
+-- 2 days before: "Are you coming?" only to B (the one who hasn't answered; A organizes).
+select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '40 hours');
+select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '39 hours');
 select is((select array_agg(split_part(p.email, '@', 1)) from public.notifications n
            join public.profiles p on p.id = n.user_id
-           where n.dedupe_key = 'event_reminder:' || (select id from t where k = 'trip')),
-  array['c'], 'reminder goes once, only to people attending');
+           where n.dedupe_key = 'event_rsvp_nudge:' || (select id from t where k = 'trip')),
+  array['b'], '"are you coming?" goes once, only to people who haven''t answered');
+-- On the day: "Today" to C (attending), once.
+select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '1 hour');
+select public.run_event_jobs('00000000-0000-4000-8000-00000000a0f1', (select at from t where k = 'trip') - interval '30 minutes');
+select is((select array_agg(split_part(p.email, '@', 1) || ':' || left(n.title, 6)) from public.notifications n
+           join public.profiles p on p.id = n.user_id
+           where n.dedupe_key = 'event_day_reminder:' || (select id from t where k = 'trip')),
+  array['c:Today:'], '"today" reminder goes once, only to people attending');
 
 
 -- Organizer nudge: B's week now has no scheduled event (it was cancelled).

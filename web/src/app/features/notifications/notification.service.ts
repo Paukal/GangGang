@@ -1,4 +1,5 @@
-import { Injectable, effect, inject, signal } from '@angular/core';
+import { Injectable, effect, inject, signal, untracked } from '@angular/core';
+import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
 import { Router } from '@angular/router';
 import { Subscription, debounceTime, firstValueFrom } from 'rxjs';
@@ -6,6 +7,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationsData } from './notifications.data';
+import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
 export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
 
@@ -17,6 +19,7 @@ export class NotificationService {
   private readonly club = inject(ClubService);
   private readonly swPush = inject(SwPush);
   private readonly router = inject(Router);
+  private readonly dialog = inject(MatDialog);
 
   readonly unread = signal(0);
   /** Bumped on every server-side change, so open lists can reload. */
@@ -24,6 +27,8 @@ export class NotificationService {
   readonly pushState = signal<PushState>('off');
 
   private sub: Subscription | null = null;
+  /** The pop-up shows at most once per app open. */
+  private prompted = false;
 
   constructor() {
     effect((onCleanup) => {
@@ -52,10 +57,66 @@ export class NotificationService {
       const url = (notification.data as { url?: string } | undefined)?.url;
       if (url?.startsWith('/')) void this.router.navigateByUrl(url);
     });
-    // The browser may rotate the subscription; keep the server copy fresh.
-    this.swPush.subscription.subscribe((sub) => {
-      if (sub && this.auth.user()) void this.data.saveSubscription(sub.toJSON()).catch(() => {});
+    // Every app open (and sign-in): make sure this phone is still subscribed and the server
+    // has it. iPhones sometimes drop subscriptions silently.
+    effect(() => {
+      const signedIn = this.club.hasAccess() && !!this.auth.user();
+      if (signedIn) untracked(() => void this.syncDevice());
     });
+  }
+
+  /**
+   * Notifications allowed but this phone has no subscription (or one for an old key):
+   * subscribe again without asking. Otherwise re-send it so the server copy is fresh.
+   */
+  async syncDevice(): Promise<void> {
+    if (!this.swPush.isEnabled || !environment.vapidPublicKey) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      let sub = await firstValueFrom(this.swPush.subscription);
+      if (sub && !sameKey(sub.options.applicationServerKey, environment.vapidPublicKey)) {
+        await sub.unsubscribe();
+        sub = null;
+      }
+      sub ??= await this.swPush.requestSubscription({
+        serverPublicKey: environment.vapidPublicKey,
+      });
+      await this.data.saveSubscription(sub.toJSON());
+    } catch (e) {
+      console.warn('Could not refresh push subscription', e);
+    }
+    await this.refreshPushState();
+  }
+
+  /** On app open: if notifications aren't on, ask (or explain how) in a pop-up. */
+  async promptOnOpen(): Promise<void> {
+    if (this.prompted) return;
+    this.prompted = true;
+    // Wait for the signed-in member, then for the silent re-subscribe to finish.
+    await waitFor(() => this.club.hasAccess() && !!this.auth.user());
+    await this.syncDevice();
+    await this.refreshPushState();
+    const kind = this.promptKind();
+    if (!kind) return;
+    this.dialog.open<PushPromptDialog, PushPromptKind>(PushPromptDialog, {
+      data: kind,
+      maxWidth: '420px',
+      autoFocus: 'dialog',
+    });
+  }
+
+  private promptKind(): PushPromptKind | null {
+    switch (this.pushState()) {
+      case 'off':
+        return 'ask';
+      case 'denied':
+        return 'blocked';
+      case 'unsupported':
+        // iPhone/iPad in Safari: push needs the Home Screen app.
+        return isIos() && !isStandalone() ? 'install' : null;
+      default:
+        return null;
+    }
   }
 
   async refreshCount(): Promise<void> {
@@ -67,6 +128,10 @@ export class NotificationService {
   }
 
   async refreshPushState(): Promise<void> {
+    if (!this.swPush.isEnabled && isIos() && !isStandalone()) {
+      this.pushState.set('unsupported');
+      return;
+    }
     if (!this.swPush.isEnabled || !('Notification' in window)) {
       this.pushState.set('unsupported');
       return;
@@ -111,4 +176,32 @@ export class NotificationService {
       // Signing out must not fail because of this.
     }
   }
+}
+
+/** Resolves once `ready()` is true (checked every 200 ms). */
+function waitFor(ready: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const check = () => (ready() ? resolve() : setTimeout(check, 200));
+    check();
+  });
+}
+
+function isIos(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent);
+}
+
+function isStandalone(): boolean {
+  return (
+    matchMedia('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
+/** Does the subscription use this VAPID public key (base64url)? */
+function sameKey(key: ArrayBuffer | null, base64url: string): boolean {
+  if (!key) return true;
+  const raw = atob(base64url.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = new Uint8Array(key);
+  if (bytes.length !== raw.length) return false;
+  return bytes.every((b, i) => b === raw.charCodeAt(i));
 }

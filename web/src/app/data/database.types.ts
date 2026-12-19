@@ -683,8 +683,9 @@ export type Database = {
           updated_at: string;
           url: string | null;
           user_id: string;
+          push_actions_for: Json | null;
         };
-        ComputedFields: never;
+        ComputedFields: 'push_actions_for';
         Insert: {
           attempts?: number;
           body?: string;
@@ -1300,6 +1301,87 @@ export type Database = {
         };
         Relationships: [];
       };
+      push_action_tokens: {
+        Row: {
+          action: string;
+          created_at: string;
+          expires_at: string;
+          target_id: string;
+          token_hash: string;
+          updated_at: string;
+          used_at: string | null;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          action: string;
+          created_at?: string;
+          expires_at?: string;
+          target_id: string;
+          token_hash: string;
+          updated_at?: string;
+          used_at?: string | null;
+          user_id: string;
+        };
+        Update: {
+          action?: string;
+          created_at?: string;
+          expires_at?: string;
+          target_id?: string;
+          token_hash?: string;
+          updated_at?: string;
+          used_at?: string | null;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'push_action_tokens_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      push_settings: {
+        Row: {
+          created_at: string;
+          quiet_enabled: boolean;
+          quiet_end: string;
+          quiet_mentions: boolean;
+          quiet_start: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          quiet_enabled?: boolean;
+          quiet_end?: string;
+          quiet_mentions?: boolean;
+          quiet_start?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          quiet_enabled?: boolean;
+          quiet_end?: string;
+          quiet_mentions?: boolean;
+          quiet_start?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'push_settings_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: true;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       push_subscriptions: {
         Row: {
           auth: string;
@@ -1546,6 +1628,7 @@ export type Database = {
     };
     Functions: {
       accept_invitation_token: { Args: { p_token: string }; Returns: string };
+      act_as_user: { Args: { p_user_id: string }; Returns: string[] };
       active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
       add_photo_comment: {
         Args: { p_body: string; p_owner_id: string };
@@ -1607,6 +1690,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      badge_count: { Args: { p_user_id: string }; Returns: number };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
@@ -1934,6 +2018,8 @@ export type Database = {
         Returns: string;
       };
       get_invitation: { Args: { p_token: string }; Returns: Json };
+      in_quiet_hours: { Args: { p_at?: string; p_user_id: string }; Returns: boolean };
+      is_anniversary: { Args: { p_date: string; p_today: string }; Returns: boolean };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
@@ -1948,6 +2034,10 @@ export type Database = {
             Database['public']['Tables']['chat_messages']['ComputedFields']
           >;
         };
+        Returns: string;
+      };
+      new_push_action: {
+        Args: { p_action: string; p_target: string; p_user_id: string };
         Returns: string;
       };
       next_in_rotation: {
@@ -2029,7 +2119,17 @@ export type Database = {
         }[];
       };
       profile_photo_key: { Args: { p_owner_id: string }; Returns: string };
+      push_actions_for: {
+        Args: {
+          p_delivery: Omit<
+            Database['public']['Tables']['notification_deliveries']['Row'],
+            Database['public']['Tables']['notification_deliveries']['ComputedFields']
+          >;
+        };
+        Returns: Json;
+      };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
+      release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
       request_organizer_replacement: {
         Args: { p_note?: string; p_week_id: string };
         Returns: {
@@ -2080,8 +2180,11 @@ export type Database = {
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
       run_chat_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
+      run_cleanup: { Args: Record<PropertyKey, never>; Returns: Json };
       run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_event_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
+      run_push_action: { Args: { p_token: string }; Returns: Json };
+      run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
       save_push_subscription: {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
@@ -2275,6 +2378,10 @@ export type Database = {
       };
       set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
+      set_quiet_hours: {
+        Args: { p_enabled: boolean; p_end: string; p_mentions: boolean; p_start: string };
+        Returns: undefined;
+      };
       set_reaction: { Args: { p_emoji: string; p_message_id: string }; Returns: undefined };
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
       set_rsvp: {
@@ -2283,6 +2390,7 @@ export type Database = {
       };
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
+      stop_acting: { Args: { p_old: string[] }; Returns: undefined };
       submit_week: {
         Args: {
           p_days: Json;

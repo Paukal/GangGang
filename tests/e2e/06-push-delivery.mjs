@@ -62,6 +62,16 @@ ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `top
 let msg; try { msg = JSON.parse(decrypt(okReq.body)); } catch (e) { console.log(e); }
 ok(msg?.notification?.title === 'Aistė wrote in General' && msg.notification.body === 'Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)}`);
 ok(msg?.notification?.data?.onActionClick?.default?.url === '/chat/general', 'click opens the channel');
+ok(typeof msg?.notification?.data?.badge === 'number' && msg.notification.data.badge >= 1, `push carries the app-icon count (${msg?.notification?.data?.badge})`);
+ok(JSON.stringify(msg?.notification?.actions?.map((a) => a.action)) === '["react","read"]', 'chat push has 👍 and Mark read buttons');
+// Press 👍 the way the service worker does (a plain GET of the button's URL).
+const local = (u) => u.replace(/^https?:\/\/[^/]+/, URL_);
+const reactUrl = msg?.notification?.data?.onActionClick?.react;
+ok(reactUrl?.operation === 'sendRequest', 'button runs in the background');
+const pressed = await fetch(local(reactUrl.url));
+ok(pressed.status === 200, `👍 button works (${pressed.status})`);
+const r = (await db.query(`select r.emoji from chat_reactions r join chat_messages m on m.id = r.message_id where r.user_id = $1 and m.body = 'Pizza tonight? 🍕'`, [TOMAS])).rows;
+ok(r[0]?.emoji === '👍', 'Tomas reacted 👍 from the notification');
 
 await new Promise((r) => setTimeout(r, 1000));
 const st = (await db.query(`select status, sent_at is not null as s from notification_deliveries where user_id = $1`, [TOMAS])).rows;
@@ -77,6 +87,12 @@ ok(!ev.error, 'admin creates an event');
 for (let i = 0; i < 30 && received.length < 1; i++) await new Promise((r) => setTimeout(r, 500));
 let n; try { n = JSON.parse(decrypt(received[0].body)); } catch {}
 ok(n?.notification?.title === 'New event: Sauna evening' && n.notification.data.url === `/events/${ev.data.id}`, `event notification pushed (${n?.notification?.title})`);
+ok(JSON.stringify(n?.notification?.actions?.map((a) => a.title)) === `["Going","Can't go"]`, 'event push has Going and Can\'t go buttons');
+const going = await fetch(local(n.notification.data.onActionClick.going.url));
+const rsvp = (await db.query(`select rsvp from event_attendance where event_id = $1 and user_id = $2`, [ev.data.id, TOMAS])).rows;
+ok(going.status === 200 && rsvp[0]?.rsvp === 'attending', 'Going from the notification sets the RSVP');
+const junk = await fetch(`${URL_}/functions/v1/push-action?t=${'0'.repeat(48)}`);
+ok(junk.status === 409, `an unknown button is refused (${junk.status})`);
 
 // Bad secret is refused by the function
 const bad = await fetch(`${URL_}/functions/v1/dispatch-push`, { method: 'POST', headers: { 'x-dispatch-secret': 'nope', 'Content-Type': 'application/json' }, body: '{}' });

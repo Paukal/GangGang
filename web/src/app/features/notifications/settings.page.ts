@@ -4,12 +4,13 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { NotifyService } from '../../core/notify.service';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
 import { ChatService } from '../chat/chat.service';
 import { NotificationService } from './notification.service';
-import { CATEGORY_GROUPS, NotificationsData } from './notifications.data';
+import { CATEGORY_GROUPS, NotificationsData, type QuietHours } from './notifications.data';
 
 interface Pref {
   in_app: boolean;
@@ -24,6 +25,7 @@ interface Pref {
     MatCardModule,
     MatCheckboxModule,
     MatIconModule,
+    MatSlideToggleModule,
     PageState,
   ],
   template: `
@@ -85,6 +87,50 @@ interface Pref {
         }
       </mat-card-content>
     </mat-card>
+
+    @if (quiet(); as q) {
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>bedtime</mat-icon>
+          <mat-card-title>Quiet hours</mat-card-title>
+        </mat-card-header>
+        <mat-card-content>
+          <mat-slide-toggle
+            [checked]="q.quiet_enabled"
+            (change)="saveQuiet({ quiet_enabled: $event.checked })"
+          >
+            No buzzing at night
+          </mat-slide-toggle>
+          @if (q.quiet_enabled) {
+            <div class="quiet-times">
+              <label for="quiet-start">From</label>
+              <input
+                id="quiet-start"
+                type="time"
+                [value]="q.quiet_start.slice(0, 5)"
+                (change)="saveQuiet({ quiet_start: time($event) })"
+              />
+              <label for="quiet-end">To</label>
+              <input
+                id="quiet-end"
+                type="time"
+                [value]="q.quiet_end.slice(0, 5)"
+                (change)="saveQuiet({ quiet_end: time($event) })"
+              />
+            </div>
+            <mat-checkbox
+              [checked]="q.quiet_mentions"
+              (change)="saveQuiet({ quiet_mentions: $event.checked })"
+            >
+              Let &#64;mentions through
+            </mat-checkbox>
+            <p class="muted">
+              Notifications in this time wait, then come as one "While you were asleep" summary.
+            </p>
+          }
+        </mat-card-content>
+      </mat-card>
+    }
 
     @if (error()) {
       <app-page-state kind="error" title="Couldn't load your settings" (retry)="load()" />
@@ -161,6 +207,29 @@ interface Pref {
     }
   `,
   styles: `
+    .quiet-times {
+      display: grid;
+      grid-template-columns: auto auto;
+      justify-content: start;
+      align-items: center;
+      gap: 8px 12px;
+      margin-block: 12px 4px;
+    }
+    .quiet-times label {
+      font: var(--mat-sys-body-medium);
+    }
+    .quiet-times + mat-checkbox {
+      margin-inline-start: -10px;
+    }
+    .quiet-times input {
+      font: var(--mat-sys-body-large);
+      color: var(--mat-sys-on-surface);
+      background: var(--mat-sys-surface-container-highest);
+      border: 1px solid var(--mat-sys-outline);
+      border-radius: 8px;
+      padding: 6px 10px;
+      color-scheme: light dark;
+    }
     .push-actions {
       display: flex;
       flex-wrap: wrap;
@@ -232,6 +301,7 @@ export class SettingsPage {
     (this.chat.channels() ?? []).filter((c) => c.muted),
   );
   protected readonly isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  protected readonly quiet = signal<QuietHours | null>(null);
 
   constructor() {
     void this.load();
@@ -241,7 +311,15 @@ export class SettingsPage {
 
   async load(): Promise<void> {
     try {
-      const rows = await this.data.preferences();
+      const [rows, quiet] = await Promise.all([this.data.preferences(), this.data.quietHours()]);
+      this.quiet.set(
+        quiet ?? {
+          quiet_enabled: false,
+          quiet_start: '23:00',
+          quiet_end: '08:00',
+          quiet_mentions: true,
+        },
+      );
       this.prefs.set(
         Object.fromEntries(rows.map((r) => [r.category, { in_app: r.in_app, push: r.push }])),
       );
@@ -249,6 +327,24 @@ export class SettingsPage {
     } catch (e) {
       console.error(e);
       this.error.set(true);
+    }
+  }
+
+  protected time(e: Event): string {
+    return (e.target as HTMLInputElement).value;
+  }
+
+  protected async saveQuiet(change: Partial<QuietHours>): Promise<void> {
+    const before = this.quiet();
+    if (!before) return;
+    const next = { ...before, ...change };
+    if (!next.quiet_start || !next.quiet_end) return;
+    this.quiet.set(next);
+    try {
+      await this.data.setQuietHours(next);
+    } catch (e) {
+      this.quiet.set(before);
+      this.notify.error(e, 'Could not save quiet hours.');
     }
   }
 

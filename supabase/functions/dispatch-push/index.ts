@@ -9,6 +9,8 @@
 // can't claim anything.
 //
 // Secrets: VAPID_KEYS (JSON from scripts/gen-vapid.mjs), VAPID_SUBJECT (mailto: or https: contact).
+// Optional: PUBLIC_SUPABASE_URL, the project URL phones can reach (defaults to SUPABASE_URL,
+// which is already public on hosted projects; set it for the local stack).
 import * as webpush from 'jsr:@negrel/webpush@0.5.0';
 import { HttpError, handler, json } from '../_shared/http.ts';
 import { adminClient } from '../_shared/supabase.ts';
@@ -18,12 +20,23 @@ interface Subscription {
   p256dh: string;
   auth: string;
 }
+interface Action {
+  action: string;
+  title: string;
+  /** Runs in the background through push-action. */
+  token?: string;
+  /** Opens this page instead. */
+  url?: string;
+}
 interface Delivery {
   id: string;
   title: string;
   body: string;
   url: string | null;
   collapse_key: string | null;
+  /** Unread count for the app-icon badge. */
+  badge: number | null;
+  actions: Action[] | null;
   subscriptions: Subscription[];
 }
 interface Result {
@@ -55,8 +68,21 @@ function topic(key: string | null): string | undefined {
   return t || undefined;
 }
 
+const functionsBase = `${(Deno.env.get('PUBLIC_SUPABASE_URL') ?? Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')}/functions/v1`;
+
 /** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
 function payload(d: Delivery): string {
+  const url = d.url ?? '/';
+  // Android shows up to 2 buttons; iPhone shows none and just opens the app on tap.
+  const actions = (d.actions ?? []).slice(0, 2);
+  const onActionClick: Record<string, { operation: string; url: string }> = {
+    default: { operation: 'navigateLastFocusedOrOpen', url },
+  };
+  for (const a of actions) {
+    onActionClick[a.action] = a.token
+      ? { operation: 'sendRequest', url: `${functionsBase}/push-action?t=${a.token}` }
+      : { operation: 'navigateLastFocusedOrOpen', url: a.url ?? url };
+  }
   return JSON.stringify({
     notification: {
       title: d.title,
@@ -69,9 +95,12 @@ function payload(d: Delivery): string {
       renotify: true,
       silent: false,
       vibrate: [200, 100, 200],
+      actions: actions.map((a) => ({ action: a.action, title: a.title })),
       data: {
-        url: d.url ?? '/',
-        onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: d.url ?? '/' } },
+        url,
+        // Read by our service worker (sw.js) to set the number on the app icon.
+        badge: d.badge ?? null,
+        onActionClick,
       },
     },
   });

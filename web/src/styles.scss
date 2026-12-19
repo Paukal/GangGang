@@ -241,6 +241,12 @@ h3 {
     rotate: 6deg;
   }
 }
+// A message waiting for the connection to come back.
+.chat-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .chat-menu-emoji {
   // lines up with the menu's other icons (24px + their 16px gap)
   flex-shrink: 0;

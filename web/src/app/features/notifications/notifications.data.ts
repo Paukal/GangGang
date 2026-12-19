@@ -6,6 +6,13 @@ import type { Tables } from '../../data/database.types';
 export type AppNotification = Tables<'notifications'>;
 export type NotificationPreference = Tables<'notification_preferences'>;
 
+export interface QuietHours {
+  quiet_enabled: boolean;
+  quiet_start: string;
+  quiet_end: string;
+  quiet_mentions: boolean;
+}
+
 /** Categories users can switch, grouped for the settings page. */
 export const CATEGORY_GROUPS: { title: string; items: { key: string; label: string }[] }[] = [
   {
@@ -33,10 +40,15 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'chat_message', label: 'New chat messages' },
       { key: 'announcement', label: 'Announcements' },
       { key: 'poll', label: 'New polls' },
+      { key: 'poll_reminder', label: 'Polls closing soon' },
       { key: 'reaction', label: 'Reactions to my messages' },
       { key: 'mention', label: 'Mentions of me' },
       { key: 'photo', label: 'Reactions and comments on my photo' },
     ],
+  },
+  {
+    title: 'Club',
+    items: [{ key: 'celebration', label: 'Birthdays and anniversaries' }],
   },
 ];
 
@@ -57,6 +69,8 @@ export const CATEGORY_ICON: Record<string, string> = {
   reaction: 'add_reaction',
   mention: 'alternate_email',
   photo: 'photo_camera',
+  poll_reminder: 'timer',
+  celebration: 'cake',
 };
 
 @Injectable({ providedIn: 'root' })
@@ -99,6 +113,26 @@ export class NotificationsData {
     const { data, error } = await this.supabase.from('notification_preferences').select('*');
     if (error) throw error;
     return data;
+  }
+
+  /** My quiet hours (null = never set). Times are "HH:MM:SS". */
+  async quietHours(): Promise<QuietHours | null> {
+    const { data, error } = await this.supabase
+      .from('push_settings')
+      .select('quiet_enabled, quiet_start, quiet_end, quiet_mentions')
+      .maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  async setQuietHours(q: QuietHours): Promise<void> {
+    const { error } = await this.supabase.rpc('set_quiet_hours', {
+      p_enabled: q.quiet_enabled,
+      p_start: q.quiet_start,
+      p_end: q.quiet_end,
+      p_mentions: q.quiet_mentions,
+    });
+    if (error) throw error;
   }
 
   async setPreference(category: string, inApp: boolean, push: boolean): Promise<void> {

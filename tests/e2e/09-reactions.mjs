@@ -25,12 +25,14 @@ const ch = aiste.channel('react-e2e').on('postgres_changes',
 await new Promise((res) => ch.subscribe((s) => s === 'SUBSCRIBED' && res()));
 await sleep(1500);
 
+// Earlier suites leave Aistė other reaction notifications; count only this run's.
+const runStart = new Date(Date.now() - 1000).toISOString();
 ok(!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: '👍' })).error, 'member reacts');
 ok(!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: '🎳' })).error, 'and switches emoji');
 const rows = (await aiste.from('chat_reactions').select('message_id, user_id, emoji, updated_at').in('message_id', [msgId])).data;
 ok(rows.length === 1 && rows[0].emoji === '🎳' && rows[0].user_id === tomasId, 'one reaction per person, latest emoji');
 ok(!!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: 'hello' })).error, 'text is refused');
-const notes = (await aiste.from('notifications').select('title, url, category').eq('category', 'reaction')).data;
+const notes = (await aiste.from('notifications').select('title, url, category').eq('category', 'reaction').gte('created_at', runStart)).data;
 ok(notes.length === 1 && notes[0].title.includes('reacted 👍 to your message') && notes[0].url === '/chat/general', 'author notified once');
 
 ok(!(await tomas.rpc('set_reaction', { p_message_id: msgId, p_emoji: null })).error, 'reaction removed');

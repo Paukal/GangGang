@@ -75,7 +75,7 @@ select is(
     
     'send_big_emoji(uuid,text,smallint,uuid)','send_message(uuid,text,uuid,jsonb,uuid[])','send_test_push()',
     'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_event_pinned(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_nickname(uuid,text)',
-    'set_notification_preference(text,boolean,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_reaction(uuid,text)',
+    'set_notification_preference(text,boolean,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     

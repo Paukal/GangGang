@@ -23,7 +23,8 @@ export const appConfig: ApplicationConfig = {
       // Quick cross-fade between pages (skipped where unsupported or with reduced motion).
       withViewTransitions({ skipInitialTransition: true }),
     ),
-    provideServiceWorker('ngsw-worker.js', {
+    // sw.js wraps Angular's ngsw-worker.js and adds the app-icon badge.
+    provideServiceWorker('sw.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000',
     }),
