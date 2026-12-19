@@ -166,6 +166,19 @@ Everything also works against a free hosted Supabase **dev** project:
    - **SQL Editor**, so the database knows where to call the dispatcher:
      `select vault.create_secret('https://<project-ref>.supabase.co', 'project_url');`
    - Add `VAPID_PUBLIC_KEY` as a Cloudflare **build** variable (below) and redeploy.
+8. **Calls relay** (once, recommended): calls go phone to phone, but some networks (often
+   mobile data) can't reach each other directly, and then Cloudflare's free TURN relay carries
+   the call (free up to 1,000 GB a month).
+   - Cloudflare dashboard → **Realtime** → **TURN Server** → **Create**. Give it a name
+     (e.g. `GangGang calls`). It shows a **Turn Token ID** and an **API Token**: copy both now
+     (the API token is shown once).
+   - Supabase → **Edge Functions → Secrets**: add `CLOUDFLARE_TURN_KEY_ID` (the token ID) and
+     `CLOUDFLARE_TURN_API_TOKEN` (the API token).
+   - **Or Metered.ca instead** (free plan ~50 GB a month, no card): create an app, then on its
+     **TURN Server** page create a credential. Add its username and password as the secrets
+     `METERED_USERNAME` and `METERED_CREDENTIAL`. (If the RTCConfiguration snippet shows a host
+     other than `global.relay.metered.ca`, also add `METERED_TURN_HOST` with that host.)
+   - Without these, calls still work on most Wi-Fi, but some calls won't connect.
 
 ### 2. Cloudflare Workers (frontend)
 
@@ -212,9 +225,13 @@ APIs), add its origin to the CSP there, or the browser will block it.
 | Google OAuth client secret | Supabase Auth → Providers → Google | frontend, git |
 | VAPID private key (`VAPID_KEYS`) | Supabase → Edge Functions → Secrets | frontend, git |
 | Push dispatch secret | Supabase Vault (created by the migration) | anywhere else |
+| Calls relay (Cloudflare TURN or Metered API key) | Supabase → Edge Functions → Secrets | frontend, git |
 
 ## Known limitations
 
 - iOS push notifications require the app to be added to the Home Screen (iOS 16.4+).
 - Supabase free projects pause after a long period of inactivity; regular club use prevents this.
 - Messages are stored unencrypted in Postgres (protected by RLS); they are **not** end-to-end encrypted.
+- Calls: when the app is closed, an incoming call is a notification (tap to answer), not a
+  full-screen ringing phone. Video works with up to 4 people (voice up to 8); everyone connects
+  to everyone, so bigger calls would need a media server.

@@ -485,6 +485,10 @@
     // Notification buttons: called by the service worker with a one-off token in the URL.
     "push-action": {
       "verify_jwt": false
+    },
+    // Call relay credentials: checks the user's session itself (works with the new API keys).
+    "call-ice": {
+      "verify_jwt": false
     }
   },
 

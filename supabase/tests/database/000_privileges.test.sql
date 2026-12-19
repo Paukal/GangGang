@@ -48,9 +48,9 @@ select is(
     order by 1
   ),
   array[
-    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text)','add_poll_option(uuid,text)','can_access_chat_photo(text,boolean)',
+    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)',
     'can_access_week(uuid)','can_manage_channel(uuid)',
-    'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
+    'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
     'chat_overview(uuid)',
     'club_week_start(uuid,timestamp with time zone)',
@@ -64,7 +64,7 @@ select is(
     'ensure_current_week(uuid)','ensure_future_week(uuid,date)',
     'get_invitation(text)',
     'is_club_admin(uuid)',
-    'is_club_member(uuid)',
+    'is_club_member(uuid)','join_call(uuid)','leave_call(uuid,boolean)',
     'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','open_direct_chat(uuid,uuid)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)',
@@ -79,7 +79,7 @@ select is(
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     
-    'shares_club_with(uuid)','stop_live_location(uuid)',
+    'shares_club_with(uuid)','start_call(uuid,boolean)','stop_live_location(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',

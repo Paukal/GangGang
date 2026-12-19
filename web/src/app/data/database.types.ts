@@ -3,6 +3,124 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      call_participants: {
+        Row: {
+          call_id: string;
+          club_id: string;
+          created_at: string;
+          declined: boolean;
+          heartbeat_at: string;
+          joined_at: string;
+          left_at: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          call_id: string;
+          club_id: string;
+          created_at?: string;
+          declined?: boolean;
+          heartbeat_at?: string;
+          joined_at?: string;
+          left_at?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          call_id?: string;
+          club_id?: string;
+          created_at?: string;
+          declined?: boolean;
+          heartbeat_at?: string;
+          joined_at?: string;
+          left_at?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'call_participants_call_id_fkey';
+            columns: ['call_id'];
+            isOneToOne: false;
+            referencedRelation: 'calls';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'call_participants_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'call_participants_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      calls: {
+        Row: {
+          answered_at: string | null;
+          channel_id: string;
+          club_id: string;
+          created_at: string;
+          ended_at: string | null;
+          id: string;
+          started_by: string | null;
+          updated_at: string;
+          video: boolean;
+        };
+        ComputedFields: never;
+        Insert: {
+          answered_at?: string | null;
+          channel_id: string;
+          club_id: string;
+          created_at?: string;
+          ended_at?: string | null;
+          id?: string;
+          started_by?: string | null;
+          updated_at?: string;
+          video?: boolean;
+        };
+        Update: {
+          answered_at?: string | null;
+          channel_id?: string;
+          club_id?: string;
+          created_at?: string;
+          ended_at?: string | null;
+          id?: string;
+          started_by?: string | null;
+          updated_at?: string;
+          video?: boolean;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'calls_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'calls_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'calls_started_by_fkey';
+            columns: ['started_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_channel_members: {
         Row: {
           channel_id: string;
@@ -1835,6 +1953,7 @@ export type Database = {
       };
       badge_count: { Args: { p_user_id: string }; Returns: number };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
+      call_heartbeat: { Args: { p_call_id: string }; Returns: boolean };
       can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
       can_create_event: {
@@ -1858,6 +1977,7 @@ export type Database = {
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
       can_see_channel: { Args: { p_channel_id: string }; Returns: boolean };
       can_see_poll: { Args: { p_poll_id: string }; Returns: boolean };
+      can_use_call_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_club_emoji_folder: { Args: { p_name: string }; Returns: boolean };
       can_use_presence_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_typing_topic: { Args: { p_topic: string }; Returns: boolean };
@@ -2190,7 +2310,28 @@ export type Database = {
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
+      join_call: {
+        Args: { p_call_id: string };
+        Returns: {
+          answered_at: string | null;
+          channel_id: string;
+          club_id: string;
+          created_at: string;
+          ended_at: string | null;
+          id: string;
+          started_by: string | null;
+          updated_at: string;
+          video: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'calls';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
+      leave_call: { Args: { p_call_id: string; p_decline?: boolean }; Returns: undefined };
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
@@ -2602,8 +2743,29 @@ export type Database = {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };
         Returns: undefined;
       };
+      settle_call: { Args: { p_call_id: string }; Returns: undefined };
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
+      start_call: {
+        Args: { p_channel_id: string; p_video?: boolean };
+        Returns: {
+          answered_at: string | null;
+          channel_id: string;
+          club_id: string;
+          created_at: string;
+          ended_at: string | null;
+          id: string;
+          started_by: string | null;
+          updated_at: string;
+          video: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'calls';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       stop_acting: { Args: { p_old: string[] }; Returns: undefined };
       stop_live_location: {
         Args: { p_message_id: string };
@@ -2644,6 +2806,7 @@ export type Database = {
         };
         Returns: undefined;
       };
+      sweep_calls: { Args: Record<PropertyKey, never>; Returns: undefined };
       take_over_organizer: {
         Args: { p_week_id: string };
         Returns: {

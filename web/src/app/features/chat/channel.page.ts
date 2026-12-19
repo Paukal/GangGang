@@ -54,6 +54,7 @@ import {
 import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { PeopleRow, type Person } from './people';
+import { CallService } from '../calls/call.service';
 import { ThemeService } from '../../core/theme.service';
 import { PresenceService } from '../../core/presence.service';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
@@ -233,6 +234,28 @@ interface Item {
             cloud_off
           </mat-icon>
         }
+        @if (!c.is_archived) {
+          <button
+            mat-icon-button
+            type="button"
+            class="call-btn"
+            (click)="call(false)"
+            [disabled]="!!calls.call()"
+            aria-label="Voice call"
+          >
+            <mat-icon>call</mat-icon>
+          </button>
+          <button
+            mat-icon-button
+            type="button"
+            class="call-btn"
+            (click)="call(true)"
+            [disabled]="!!calls.call()"
+            aria-label="Video call"
+          >
+            <mat-icon>videocam</mat-icon>
+          </button>
+        }
         <button
           mat-icon-button
           type="button"
@@ -279,6 +302,16 @@ interface Item {
           }
         </mat-menu>
       </header>
+
+      @if (activeCall(); as ac) {
+        @if (calls.call()?.id !== ac.id) {
+          <div class="chat-call-bar" role="status">
+            <mat-icon aria-hidden="true">{{ ac.video ? 'videocam' : 'call' }}</mat-icon>
+            <span>{{ ac.video ? 'Video call' : 'Call' }} in progress</span>
+            <button mat-flat-button type="button" (click)="calls.accept(ac)">Join</button>
+          </div>
+        }
+      }
 
       <div class="chat-wall-box chat-wall" [attr.data-wall]="theme.wallpaper()">
         <div class="scroller" #scroller (scroll)="onScroll()">
@@ -1262,6 +1295,18 @@ export class ChannelPage {
   private readonly presence = inject(PresenceService);
   private readonly router = inject(Router);
   protected readonly theme = inject(ThemeService);
+  protected readonly calls = inject(CallService);
+  /** A call running in this chat right now. */
+  protected readonly activeCall = computed(() => {
+    const id = this.channel()?.id;
+    return id ? (this.calls.active().get(id) ?? null) : null;
+  });
+
+  protected call(video: boolean): void {
+    const c = this.channel();
+    if (!c) return;
+    void this.calls.start(c.id, video, this.peer()?.name ?? c.name);
+  }
   /** When each person last read this channel. */
   private readonly readStates = signal<ReadonlyMap<string, number>>(new Map());
   /** Picked members of a private channel (null for channels open to everyone). */

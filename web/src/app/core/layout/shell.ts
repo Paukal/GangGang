@@ -1,6 +1,10 @@
 import { Logo } from '../../shared/ui/logo';
 import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { CallService } from '../../features/calls/call.service';
+import { CallScreen } from '../../features/calls/call-screen';
+import { IncomingCall } from '../../features/calls/incoming-call';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatToolbarModule } from '@angular/material/toolbar';
@@ -45,6 +49,8 @@ interface NavItem {
     MatButtonModule,
     MatToolbarModule,
     Avatar,
+    CallScreen,
+    IncomingCall,
   ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
@@ -81,6 +87,22 @@ export class Shell {
     effect(() => {
       const id = this.profile()?.id;
       if (id) void live.resume(id);
+    });
+    // Calls: ring when someone calls me; open a call from a notification link (?call=).
+    const calls = inject(CallService);
+    effect(() => {
+      const clubId = this.clubService.clubId();
+      if (clubId) void calls.watch(clubId);
+    });
+    const router = inject(Router);
+    router.events.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (!(e instanceof NavigationEnd)) return;
+      const tree = router.parseUrl(e.urlAfterRedirects);
+      const callId = tree.queryParams['call'];
+      if (typeof callId !== 'string') return;
+      delete tree.queryParams['call'];
+      void router.navigateByUrl(tree, { replaceUrl: true });
+      void calls.openFromLink(callId);
     });
     // The profile's stored theme wins over the device-local default.
     effect(() => this.theme.set(this.profile()?.theme));

@@ -7,6 +7,11 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.0.0 · 2026-12-19
+
+- Voice and video calls! Tap 📞 or 🎥 at the top of any chat. A private chat rings the other person; a channel starts a group call others can join (video up to 4 people, voice up to 8). In a call: mute, camera on/off, switch camera, hang up. The chat notes "Missed call" or how long you talked.
+- When the app is closed, an incoming call arrives as a notification: tap it to answer. Turn call notifications off in Notification settings → Calls and missed calls.
+
 ## 5.3.0 · 2026-12-19
 
 - Fill in your availability for any future week: use the ▶ arrow on Availability, or tap "Same as this week" to copy your answers. Mood is asked once the week starts, and the Monday reminder skips you if you already answered.

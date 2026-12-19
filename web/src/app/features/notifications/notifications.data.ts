@@ -38,6 +38,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
     title: 'Chat',
     items: [
       { key: 'chat_message', label: 'New chat messages' },
+      { key: 'call', label: 'Calls and missed calls' },
       { key: 'announcement', label: 'Announcements' },
       { key: 'poll', label: 'New polls' },
       { key: 'poll_reminder', label: 'Polls closing soon' },
@@ -73,6 +74,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   poll_reminder: 'timer',
   celebration: 'cake',
   missed_messages: 'mark_chat_unread',
+  call: 'call',
 };
 
 @Injectable({ providedIn: 'root' })

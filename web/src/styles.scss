@@ -631,3 +631,20 @@ html[data-app-wall='paint']::after {
   display: inline-block;
   opacity: 0.45;
 }
+
+/* Chat: "Call in progress · Join" bar under the chat header. */
+.chat-call-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px 0;
+  padding: 6px 6px 6px 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--app-online) 18%, var(--mat-sys-surface-container));
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-label-large);
+}
+.chat-call-bar span {
+  flex: 1;
+  min-inline-size: 0;
+}

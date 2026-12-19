@@ -70,6 +70,11 @@ function topic(key: string | null): string | undefined {
 
 const functionsBase = `${(Deno.env.get('PUBLIC_SUPABASE_URL') ?? Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')}/functions/v1`;
 
+/** An incoming call (its link opens the call): short-lived and rings longer. */
+function isRinging(d: Delivery): boolean {
+  return d.collapse_key === 'call' && /[?&]call=/.test(d.url ?? '');
+}
+
 /** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
 function payload(d: Delivery): string {
   const url = d.url ?? '/';
@@ -94,7 +99,8 @@ function payload(d: Delivery): string {
       // Alert (sound/vibration) again even when replacing the channel's notification.
       renotify: true,
       silent: false,
-      vibrate: [200, 100, 200],
+      vibrate: isRinging(d) ? [600, 300, 600, 300, 600, 300, 600, 300, 600] : [200, 100, 200],
+      requireInteraction: isRinging(d),
       actions: actions.map((a) => ({ action: a.action, title: a.title })),
       data: {
         url,
@@ -117,7 +123,8 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
           .pushTextMessage(payload(d), {
             urgency: webpush.Urgency.High,
             // Kept 3 days for phones that are off or offline; the topic keeps only the latest per chat.
-            ttl: 3 * 24 * 3600,
+            // A ringing call is useless a minute later.
+            ttl: isRinging(d) ? 60 : 3 * 24 * 3600,
             topic: topic(d.collapse_key),
           });
         result.sent.push(s.endpoint);
