@@ -209,7 +209,16 @@ h3 {
     font-size: 24px;
     line-height: 1;
   }
-  .quick-emoji {
+  // Emoji centred in its button (emoji glyphs sit a touch low in their line, hence the lift).
+  .quick-emoji.mat-mdc-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    app-emoji {
+      display: block;
+      line-height: 1;
+      transform: translateY(-1px);
+    }
     touch-action: none;
     -webkit-touch-callout: none;
     user-select: none;
@@ -553,6 +562,9 @@ html[data-app-wall='paint']::after {
     inline-size: 36px;
     block-size: 36px;
     padding: 6px;
+    // Centred on the 40px message box (the row lines up at the bottom so a growing box
+    // keeps the buttons low).
+    margin-block-end: 2px;
   }
 }
 
@@ -608,6 +620,47 @@ html[data-app-wall='paint']::after {
 }
 
 // "Forwarded" label at the top of a forwarded chat message.
+/* Reply quote inside a bubble: tap to jump to the original. */
+.chat-quote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  margin: 2px 0 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-inline-start: 3px solid currentColor;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  opacity: 0.85;
+  &:disabled {
+    cursor: default;
+  }
+}
+.chat-quote-who {
+  font: var(--mat-sys-label-small);
+  font-weight: 600;
+}
+.chat-quote-text {
+  font: var(--mat-sys-body-small);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* The original message, briefly highlighted after jumping to it from a quote. */
+.msg.flash .bubble {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: 2px;
+  transition: outline-color 0.3s;
+}
 .chat-forwarded {
   display: inline-flex;
   align-items: center;
@@ -691,4 +744,36 @@ html[data-app-wall='paint']::after {
     animation: none !important;
     transform: translateX(-50%);
   }
+}
+
+/* Chat: "Replying to …" bar above the message box. */
+.chat-replying {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--mat-sys-primary);
+  color: var(--mat-sys-on-surface-variant);
+  > mat-icon {
+    color: var(--mat-sys-primary);
+    flex: none;
+  }
+}
+.chat-replying-text {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat-replying-who {
+  font: var(--mat-sys-label-medium);
+  color: var(--mat-sys-primary);
+}
+.chat-replying-quote {
+  font: var(--mat-sys-body-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

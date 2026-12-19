@@ -93,16 +93,39 @@ interface ProfilePhotoData {
     @if (open()) {
       <section class="comments" aria-label="Comments">
         <ul role="list">
-          @for (c of comments(); track c.id) {
-            <li>
+          @for (c of threaded(); track c.id) {
+            <li [class.reply]="!!c.reply_to">
               <app-avatar
                 [path]="member(c.user_id)?.profile?.avatar_path ?? null"
                 [url]="member(c.user_id)?.profile?.avatar_url ?? null"
                 [name]="name(c.user_id)"
-                [size]="28"
+                [size]="c.reply_to ? 24 : 28"
               />
-              <!-- prettier-ignore -->
-              <p><strong>{{ name(c.user_id) }}</strong> {{ c.body }}<span class="when"> · {{ ago(c.created_at) }}</span></p>
+              <div class="text">
+                <!-- prettier-ignore -->
+                <p><strong>{{ name(c.user_id) }}</strong> {{ c.body }}</p>
+                <div class="meta">
+                  <span class="when">{{ ago(c.created_at) }}</span>
+                  @if (c.user_id !== me()) {
+                    <button
+                      type="button"
+                      class="link"
+                      [class.on]="liked(c)"
+                      [attr.aria-pressed]="liked(c)"
+                      (click)="toggleLike(c)"
+                    >
+                      Like
+                    </button>
+                  }
+                  <button type="button" class="link" (click)="startReply(c)">Reply</button>
+                  @if (c.likes.length) {
+                    <span class="likes" [attr.aria-label]="c.likes.length + ' likes'">
+                      <mat-icon aria-hidden="true">thumb_up</mat-icon>
+                      {{ c.likes.length }}
+                    </span>
+                  }
+                </div>
+              </div>
               @if (canDelete(c)) {
                 <button
                   mat-icon-button
@@ -119,6 +142,22 @@ interface ProfilePhotoData {
             <li class="none">No comments yet.</li>
           }
         </ul>
+        @if (replyTo(); as r) {
+          <div class="replying">
+            <span>
+              Replying to
+              <strong>{{ name(r.user_id) }}</strong>
+            </span>
+            <button
+              mat-icon-button
+              type="button"
+              aria-label="Cancel reply"
+              (click)="replyTo.set(null)"
+            >
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+        }
         <form (ngSubmit)="send()">
           <input
             #box
@@ -126,8 +165,8 @@ interface ProfilePhotoData {
             [(ngModel)]="draft"
             maxlength="500"
             autocomplete="off"
-            placeholder="Write a comment"
-            aria-label="Write a comment"
+            [placeholder]="replyTo() ? 'Write a reply' : 'Write a comment'"
+            [attr.aria-label]="replyTo() ? 'Write a reply' : 'Write a comment'"
           />
           <button
             mat-icon-button
@@ -237,12 +276,56 @@ interface ProfilePhotoData {
       align-items: flex-start;
       gap: 8px;
     }
-    li p {
+    li.reply {
+      padding-inline-start: 36px;
+    }
+    .text {
       flex: 1;
       min-inline-size: 0;
+    }
+    li p {
       margin: 4px 0 0;
       overflow-wrap: anywhere;
       font: var(--mat-sys-body-medium);
+    }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-block-start: 2px;
+      font: var(--mat-sys-label-medium);
+    }
+    .link {
+      border: 0;
+      padding: 2px 0;
+      background: none;
+      color: var(--mat-sys-on-surface-variant);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      &.on {
+        color: var(--mat-sys-primary);
+      }
+    }
+    .likes {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      color: var(--mat-sys-primary);
+      mat-icon {
+        inline-size: 14px;
+        block-size: 14px;
+        font-size: 14px;
+      }
+    }
+    .replying {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px 0 12px;
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
+      font: var(--mat-sys-label-medium);
+      color: var(--mat-sys-on-surface-variant);
     }
     .when,
     .none {
@@ -287,9 +370,20 @@ export class ProfilePhotoDialog {
   protected readonly comments = signal<PhotoComment[]>([]);
   protected readonly open = signal(!!this.data.comments);
   protected readonly sending = signal(false);
+  /** The comment the next one replies to. */
+  protected readonly replyTo = signal<PhotoComment | null>(null);
+  /** Comments in thread order: each comment, then its replies (oldest first). */
+  protected readonly threaded = computed(() => {
+    const all = this.comments();
+    const replies = new Map<string, PhotoComment[]>();
+    for (const c of all) {
+      if (c.reply_to) replies.set(c.reply_to, [...(replies.get(c.reply_to) ?? []), c]);
+    }
+    return all.filter((c) => !c.reply_to).flatMap((c) => [c, ...(replies.get(c.id) ?? [])]);
+  });
   protected draft = '';
   private readonly members = signal<Map<string, MemberRow>>(new Map());
-  private readonly me = computed(() => this.auth.user()?.id ?? null);
+  protected readonly me = computed(() => this.auth.user()?.id ?? null);
 
   protected readonly own = computed(() => this.me() === this.data.ownerId);
   protected readonly mine = computed(() => {
@@ -392,9 +486,10 @@ export class ProfilePhotoDialog {
     if (!body || this.sending()) return;
     this.sending.set(true);
     try {
-      const c = await this.social.comment(this.data.ownerId, body);
+      const c = await this.social.comment(this.data.ownerId, body, this.replyTo()?.id ?? null);
       this.comments.update((list) => [...list, c]);
       this.draft = '';
+      this.replyTo.set(null);
       this.box()?.nativeElement.focus();
     } catch (e) {
       this.notify.error(e, 'Could not post your comment.');
@@ -403,9 +498,44 @@ export class ProfilePhotoDialog {
     }
   }
 
+  protected liked(c: PhotoComment): boolean {
+    const me = this.me();
+    return !!me && c.likes.some((l) => l.user_id === me);
+  }
+
+  protected async toggleLike(c: PhotoComment): Promise<void> {
+    const me = this.me();
+    if (!me) return;
+    const like = !this.liked(c);
+    const before = this.comments();
+    this.comments.update((list) =>
+      list.map((x) =>
+        x.id === c.id
+          ? {
+              ...x,
+              likes: like ? [...x.likes, { user_id: me }] : x.likes.filter((l) => l.user_id !== me),
+            }
+          : x,
+      ),
+    );
+    try {
+      await this.social.likeComment(c.id, like);
+    } catch (e) {
+      this.comments.set(before);
+      this.notify.error(e, 'Could not save your like.');
+    }
+  }
+
+  protected startReply(c: PhotoComment): void {
+    this.replyTo.set(c);
+    this.box()?.nativeElement.focus();
+  }
+
   protected async remove(c: PhotoComment): Promise<void> {
     const before = this.comments();
-    this.comments.set(before.filter((x) => x.id !== c.id));
+    // Deleting a comment also removes its replies.
+    this.comments.set(before.filter((x) => x.id !== c.id && x.reply_to !== c.id));
+    if (this.replyTo()?.id === c.id) this.replyTo.set(null);
     try {
       await this.social.deleteComment(c.id);
     } catch (e) {

@@ -171,6 +171,7 @@ export class ChatData {
     photos: ChatPhoto[] = [],
     mentions: string[] = [],
     forwarded = false,
+    replyTo: string | null = null,
   ): Promise<Message> {
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
@@ -179,9 +180,22 @@ export class ChatData {
       p_photos: photos as unknown as Json,
       p_mentions: mentions,
       p_forwarded: forwarded,
+      p_reply_to: replyTo ?? undefined,
     });
     if (error) throw error;
     return data as Message;
+  }
+
+  /** Messages replied to that aren't loaded (older than the loaded page). */
+  async byIds(channelId: string, ids: string[]): Promise<Message[]> {
+    if (!ids.length) return [];
+    const { data, error } = await this.supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('channel_id', channelId)
+      .in('id', ids);
+    if (error) throw error;
+    return data;
   }
 
   /** A location: liveMinutes null = this spot only; 15 or 60 = live (the app moves the pin). */

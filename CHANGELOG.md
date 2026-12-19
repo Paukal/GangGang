@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.2.0 · 2026-12-19
+
+- Reply to a message: long-press it → Reply. Your message shows a quote of the original; tap the quote to jump to it. The person you replied to gets a notification, even if they muted the chat.
+- Profile photo comments: like a comment (👍) and reply to it. Replies show under the comment, and its author gets a notification.
+- The quick emoji and the message bar buttons now line up with the middle of the message box.
+
 ## 6.1.0 · 2026-12-19
 
 - Your favourite reactions: the reaction row now shows the emoji you use most (club emoji too), pushing out defaults you don't use.

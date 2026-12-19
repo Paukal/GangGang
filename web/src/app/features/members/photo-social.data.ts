@@ -4,8 +4,11 @@ import type { Tables } from '../../data/database.types';
 
 export type PhotoComment = Pick<
   Tables<'profile_photo_comments'>,
-  'id' | 'user_id' | 'body' | 'created_at'
->;
+  'id' | 'user_id' | 'body' | 'created_at' | 'reply_to'
+> & {
+  /** Who liked it (👍). */
+  likes: { user_id: string }[];
+};
 
 export interface PhotoReaction {
   user_id: string;
@@ -29,14 +32,16 @@ export class PhotoSocialData {
         .eq('photo_key', key),
       this.supabase
         .from('profile_photo_comments')
-        .select('id, user_id, body, created_at')
+        .select(
+          'id, user_id, body, created_at, reply_to, likes:profile_photo_comment_likes(user_id)',
+        )
         .eq('owner_id', ownerId)
         .eq('photo_key', key)
         .order('created_at'),
     ]);
     if (reactions.error) throw reactions.error;
     if (comments.error) throw comments.error;
-    return { reactions: reactions.data, comments: comments.data };
+    return { reactions: reactions.data, comments: comments.data as PhotoComment[] };
   }
 
   /** My reaction to someone's current photo; null removes it. */
@@ -49,13 +54,29 @@ export class PhotoSocialData {
     if (error) throw error;
   }
 
-  async comment(ownerId: string, body: string): Promise<PhotoComment> {
+  /** replyTo: the comment tapped "Reply" on (a reply to a reply joins the same thread). */
+  async comment(
+    ownerId: string,
+    body: string,
+    replyTo: string | null = null,
+  ): Promise<PhotoComment> {
     const { data, error } = await this.supabase.rpc('add_photo_comment', {
       p_owner_id: ownerId,
       p_body: body,
+      p_reply_to: replyTo ?? undefined,
     });
     if (error) throw error;
-    return data as PhotoComment;
+    return { ...(data as Omit<PhotoComment, 'likes'>), likes: [] };
+  }
+
+  /** Like (true) or unlike (false) a comment; returns its like count. */
+  async likeComment(id: string, liked: boolean): Promise<number> {
+    const { data, error } = await this.supabase.rpc('set_photo_comment_like', {
+      p_comment_id: id,
+      p_liked: liked,
+    });
+    if (error) throw error;
+    return data;
   }
 
   async deleteComment(id: string): Promise<void> {

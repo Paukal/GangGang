@@ -252,6 +252,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
           message_preview: string | null;
@@ -274,6 +275,7 @@ export type Database = {
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
+          reply_to?: string | null;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -294,6 +296,7 @@ export type Database = {
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
+          reply_to?: string | null;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -310,6 +313,13 @@ export type Database = {
             columns: ['club_id'];
             isOneToOne: false;
             referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_messages_reply_to_fkey';
+            columns: ['reply_to'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
             referencedColumns: ['id'];
           },
           {
@@ -1408,6 +1418,43 @@ export type Database = {
           },
         ];
       };
+      profile_photo_comment_likes: {
+        Row: {
+          comment_id: string;
+          created_at: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          comment_id: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          comment_id?: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'profile_photo_comment_likes_comment_id_fkey';
+            columns: ['comment_id'];
+            isOneToOne: false;
+            referencedRelation: 'profile_photo_comments';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'profile_photo_comment_likes_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       profile_photo_comments: {
         Row: {
           body: string;
@@ -1415,6 +1462,7 @@ export type Database = {
           id: string;
           owner_id: string;
           photo_key: string;
+          reply_to: string | null;
           updated_at: string;
           user_id: string;
         };
@@ -1425,6 +1473,7 @@ export type Database = {
           id?: string;
           owner_id: string;
           photo_key: string;
+          reply_to?: string | null;
           updated_at?: string;
           user_id: string;
         };
@@ -1434,6 +1483,7 @@ export type Database = {
           id?: string;
           owner_id?: string;
           photo_key?: string;
+          reply_to?: string | null;
           updated_at?: string;
           user_id?: string;
         };
@@ -1443,6 +1493,13 @@ export type Database = {
             columns: ['owner_id'];
             isOneToOne: false;
             referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'profile_photo_comments_reply_to_fkey';
+            columns: ['reply_to'];
+            isOneToOne: false;
+            referencedRelation: 'profile_photo_comments';
             referencedColumns: ['id'];
           },
           {
@@ -1892,13 +1949,14 @@ export type Database = {
         };
       };
       add_photo_comment: {
-        Args: { p_body: string; p_owner_id: string };
+        Args: { p_body: string; p_owner_id: string; p_reply_to?: string };
         Returns: {
           body: string;
           created_at: string;
           id: string;
           owner_id: string;
           photo_key: string;
+          reply_to: string | null;
           updated_at: string;
           user_id: string;
         };
@@ -2192,6 +2250,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -2522,6 +2581,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -2559,6 +2619,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -2577,6 +2638,7 @@ export type Database = {
           p_forwarded?: boolean;
           p_mentions?: string[];
           p_photos?: Json;
+          p_reply_to?: string;
         };
         Returns: {
           body: string;
@@ -2595,6 +2657,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -2731,6 +2794,7 @@ export type Database = {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
+      set_photo_comment_like: { Args: { p_comment_id: string; p_liked: boolean }; Returns: number };
       set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
       set_quiet_hours: {
@@ -2786,6 +2850,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -2917,6 +2982,7 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
         };

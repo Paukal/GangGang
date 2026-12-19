@@ -368,6 +368,8 @@ interface Item {
               } @else {
                 <div
                   class="msg"
+                  [attr.data-mid]="m.id"
+                  [class.flash]="flashId() === m.id"
                   [class.mine]="m.sender_id === myId()"
                   [class.grouped]="it.grouped"
                   [class.chat-in]="isFresh(m)"
@@ -418,6 +420,21 @@ interface Item {
                             <mat-icon aria-hidden="true">forward</mat-icon>
                             Forwarded
                           </span>
+                        }
+                        @if (m.reply_to) {
+                          @let q = quoted().get(m.reply_to);
+                          <button
+                            type="button"
+                            class="chat-quote"
+                            [disabled]="!q"
+                            (click)="jumpTo(m.reply_to)"
+                            (pointerdown)="$event.stopPropagation()"
+                          >
+                            <span class="chat-quote-who">{{ q ? quoteName(q) : '' }}</span>
+                            <span class="chat-quote-text">
+                              <app-emoji [value]="q ? quoteText(q) : 'Loading…'" />
+                            </span>
+                          </button>
                         }
                         @if (locationOf(m); as loc) {
                           <app-location-card
@@ -620,6 +637,23 @@ interface Item {
           }
           @if (mentionOptions().length) {
             <app-mention-picker [people]="mentionOptions()" (pick)="pickMention($event)" />
+          }
+          @if (replyingTo(); as r) {
+            <div class="chat-replying">
+              <mat-icon aria-hidden="true">reply</mat-icon>
+              <span class="chat-replying-text">
+                <span class="chat-replying-who">Replying to {{ quoteName(r, true) }}</span>
+                <span class="chat-replying-quote"><app-emoji [value]="quoteText(r)" /></span>
+              </span>
+              <button
+                mat-icon-button
+                type="button"
+                aria-label="Cancel reply"
+                (click)="cancelReply()"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
           }
           @if (editing(); as e) {
             <div class="editing">
@@ -1215,6 +1249,19 @@ export class ChannelPage {
   protected readonly connected = signal(true);
   protected readonly newBelow = signal(false);
   protected readonly editing = signal<Row | null>(null);
+  /** The message the next one replies to. */
+  protected readonly replyingTo = signal<Row | null>(null);
+  /** Replied-to messages that aren't loaded (fetched once). */
+  private readonly extraQuoted = signal(new Map<string, Row>());
+  private readonly fetchingQuoted = new Set<string>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** Briefly highlights a message after jumping to it from a quote. */
+  protected readonly flashId = signal<string | null>(null);
+  protected readonly quoted = computed(() => {
+    const map = new Map(this.extraQuoted());
+    for (const m of this.messages()) map.set(m.id, m);
+    return map;
+  });
   protected readonly photosOf = photosOf;
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
@@ -1588,6 +1635,19 @@ export class ChannelPage {
   private stickToBottom = true;
 
   constructor() {
+    // Replied-to messages older than the loaded page: fetch them once.
+    effect(() => {
+      const channelId = this.channel()?.id;
+      const have = this.quoted();
+      const missing = [
+        ...new Set(
+          this.messages()
+            .map((m) => m.reply_to)
+            .filter((id): id is string => !!id && !have.has(id) && !this.fetchingQuoted.has(id)),
+        ),
+      ];
+      if (channelId && missing.length) void untracked(() => this.fetchQuoted(channelId, missing));
+    });
     effect((onCleanup) => {
       const slug = this.slug();
       const clubId = this.club.clubId();
@@ -2011,6 +2071,8 @@ export class ChannelPage {
     const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
     this.mentionIds.clear();
     this.mentionQuery.set(null);
+    const replyTo = this.replyingTo()?.id ?? null;
+    this.replyingTo.set(null);
     const clientId = crypto.randomUUID();
     const now = new Date().toISOString();
     const picked = this.picked();
@@ -2028,6 +2090,7 @@ export class ChannelPage {
       photos: [],
       mentions,
       forwarded: false,
+      reply_to: replyTo,
       location: null,
       live_until: null,
       emoji_size: this.takeEmojiSize(body),
@@ -2088,6 +2151,8 @@ export class ChannelPage {
             draft.client_id!,
             photos,
             draft.mentions ?? [],
+            false,
+            draft.reply_to ?? null,
           );
       this.pendingPhotos.delete(draft.client_id!);
       outboxRemove(draft.client_id!);
@@ -2269,6 +2334,7 @@ export class ChannelPage {
       canReact: !this.channel()?.is_archived,
       canCopy: !!m.body,
       canForward: user && !this.channel()?.is_archived,
+      canReply: user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
       canEdit: user && mine && !m.location,
       canDelete: user && (mine || this.club.isAdmin()),
       reactors: byUser
@@ -2287,6 +2353,7 @@ export class ChannelPage {
       .subscribe((a) => {
         if (!a) return;
         if (a.type === 'react') void this.react(m, a.emoji);
+        else if (a.type === 'reply') this.startReply(m);
         else if (a.type === 'copy') {
           if (this.clipboard.copy(m.body)) this.notify.success('Copied');
         } else if (a.type === 'forward') void this.forward(m);
@@ -2661,6 +2728,64 @@ export class ChannelPage {
       },
       { injector: this.injector },
     );
+  }
+
+  // ------------------------------------------------------------- replies
+
+  protected startReply(m: Row): void {
+    this.cancelEdit();
+    this.replyingTo.set(m);
+    afterNextRender(() => this.box()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  protected cancelReply(): void {
+    this.replyingTo.set(null);
+  }
+
+  /** Name over a quote ("You" for my own messages). */
+  protected quoteName(m: Row, object = false): string {
+    if (m.sender_id === this.myId()) return object ? 'yourself' : 'You';
+    return this.senderName(m);
+  }
+
+  /** One line for a quoted message: its text, or what it holds. */
+  protected quoteText(m: Row): string {
+    if (m.deleted_at) return 'Message deleted';
+    const media = (m.photos ?? []) as { audio?: boolean; video?: boolean; poster?: string }[];
+    const text = m.body.trim();
+    if (text) return text.length > 140 ? text.slice(0, 140) + '…' : text;
+    if (m.location) return '📍 Location';
+    if (media.some((x) => x.audio)) return '🎤 Voice message';
+    if (media.some((x) => x.video || x.poster)) return '🎥 Video';
+    if (media.length) return media.length > 1 ? '📷 Photos' : '📷 Photo';
+    return 'Message';
+  }
+
+  /** Tapping a quote scrolls to the original and highlights it. */
+  protected jumpTo(id: string): void {
+    const el = this.host.nativeElement.querySelector<HTMLElement>(`[data-mid="${id}"]`);
+    if (!el) {
+      this.notify.success('That message is further up: scroll up to load older messages.');
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    this.flashId.set(id);
+    setTimeout(() => this.flashId.update((x) => (x === id ? null : x)), 1600);
+  }
+
+  /** Loads replied-to messages that are older than what's on screen. */
+  private async fetchQuoted(channelId: string, ids: string[]): Promise<void> {
+    ids.forEach((id) => this.fetchingQuoted.add(id));
+    try {
+      const rows = await this.data.byIds(channelId, ids);
+      this.extraQuoted.update((map) => {
+        const next = new Map(map);
+        rows.forEach((r) => next.set(r.id, r));
+        return next;
+      });
+    } catch (e) {
+      console.warn('Could not load quoted messages', e);
+    }
   }
 
   protected cancelEdit(): void {
