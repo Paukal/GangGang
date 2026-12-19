@@ -60,7 +60,7 @@
   }
 
   <section class="grid" aria-label="This week">
-    <mat-card appearance="outlined">
+    <mat-card appearance="outlined" class="organizer-card">
       <mat-card-header>
         <mat-icon matCardAvatar aria-hidden="true">star</mat-icon>
         <mat-card-title>Organizer</mat-card-title>
@@ -72,7 +72,7 @@
               [path]="o.profile.avatar_path"
               [url]="o.profile.avatar_url"
               [name]="name(o.profile)"
-              [size]="48"
+              [size]="64"
               [presenceOf]="o.user_id"
             />
             <span>{{ iAmOrganizer() ? 'You' : short(o.profile) }}</span>

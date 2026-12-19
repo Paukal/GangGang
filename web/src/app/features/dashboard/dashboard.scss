@@ -133,20 +133,35 @@ a.person:hover span {
   }
 }
 
+// Organizer card: the person fills the space right of the title, centred in it, with the
+// top of the picture level with the top of "Organizer".
+.organizer-card mat-card-header {
+  align-items: flex-start;
+
+  mat-icon[matCardAvatar] {
+    // centred on the title + subtitle block
+    margin-block-start: var(--org-icon-offset, 12px);
+  }
+}
 .organizer {
-  margin-inline-start: auto;
+  flex: 1;
+  align-self: flex-start;
+  // the title line has ~5px above its capital letters
+  margin-block-start: 5px;
   padding-inline-start: 12px;
   min-inline-size: 0;
+  text-align: center;
 }
-// Picture with the first name (or nickname) underneath.
 a.organizer {
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font: var(--mat-sys-label-large);
 
   span {
-    max-inline-size: 96px;
-    text-align: center;
+    max-inline-size: 100%;
     overflow-wrap: break-word;
   }
+}
+.organizer-card mat-card-actions {
+  padding-block-start: 0;
 }
