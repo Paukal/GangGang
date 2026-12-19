@@ -43,10 +43,15 @@
   margin-block-start: 4px;
 }
 
+// Header icon, content and links all start at the same left edge.
 mat-icon[matCardAvatar] {
   display: grid;
-  place-items: center;
+  place-items: center start;
   color: var(--mat-sys-primary);
+}
+mat-card-actions {
+  // the text button's own padding lines its label up with the content
+  padding-inline: 4px;
 }
 
 .person {

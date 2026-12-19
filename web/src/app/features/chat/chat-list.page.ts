@@ -41,12 +41,18 @@ import { OnlineNow } from './online-now';
         <h1>Chat</h1>
         <p class="muted">Messages are visible to club members only.</p>
       </div>
-      @if (canCreate()) {
-        <button mat-stroked-button type="button" (click)="create()">
-          <mat-icon>add</mat-icon>
-          Channel
-        </button>
-      }
+      <div class="head-actions">
+        <a mat-stroked-button routerLink="/chat/members/all">
+          <mat-icon>group</mat-icon>
+          Members
+        </a>
+        @if (canCreate()) {
+          <button mat-stroked-button type="button" (click)="create()">
+            <mat-icon>add</mat-icon>
+            Channel
+          </button>
+        }
+      </div>
     </header>
 
     <app-online-now />
@@ -183,6 +189,13 @@ import { OnlineNow } from './online-now';
       align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
+    }
+    .head-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      flex-shrink: 0;
     }
     .channels {
       list-style: none;

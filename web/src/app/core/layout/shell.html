@@ -19,7 +19,7 @@
       <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
     }
   </a>
-  <a mat-icon-button routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
+  <a mat-icon-button class="me" routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
     <app-avatar
       [path]="profile()?.avatar_path ?? null"
       [url]="profile()?.avatar_url ?? null"

@@ -166,3 +166,13 @@ a[mat-icon-button] {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+// The icon button pads for a 24px icon; the 32px profile picture needs 4px to sit centred
+// like the bell.
+.me {
+  padding: 4px;
+
+  app-avatar {
+    display: block;
+  }
+}

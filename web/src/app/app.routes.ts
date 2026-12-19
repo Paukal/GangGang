@@ -77,6 +77,13 @@ export const routes: Routes = [
         loadComponent: () => import('./features/chat/chat-list.page').then((m) => m.ChatListPage),
       },
       {
+        // Members from the Chat tab: same list, with a Message button and no invite panel.
+        path: 'chat/members/all',
+        title: 'Members · GangGang',
+        data: { chat: true },
+        loadComponent: () => import('./features/members/members').then((m) => m.MembersPage),
+      },
+      {
         path: 'chat/:slug',
         title: 'Chat · GangGang',
         loadComponent: () => import('./features/chat/channel.page').then((m) => m.ChannelPage),

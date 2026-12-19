@@ -1,5 +1,9 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { NotifyService } from '../../core/notify.service';
+import { ChatData } from '../chat/chat.data';
 import { MatCardModule } from '@angular/material/card';
 import { MatListModule } from '@angular/material/list';
 import { ClubService, displayName } from '../../core/club.service';
@@ -11,8 +15,23 @@ import { MembersData, type MemberRow } from './members.data';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatCardModule, MatListModule, Avatar, PageState, InvitePanel],
+  imports: [
+    RouterLink,
+    MatButtonModule,
+    MatCardModule,
+    MatIconModule,
+    MatListModule,
+    Avatar,
+    PageState,
+    InvitePanel,
+  ],
   template: `
+    @if (chatMode) {
+      <a mat-button routerLink="/chat" class="back">
+        <mat-icon>arrow_back</mat-icon>
+        Chat
+      </a>
+    }
     <header class="page-header">
       <h1>Members</h1>
       @if (members(); as list) {
@@ -25,33 +44,75 @@ import { MembersData, type MemberRow } from './members.data';
         Check your connection.
       </app-page-state>
     } @else if (members(); as list) {
-      <mat-card appearance="outlined">
-        <mat-nav-list>
-          @for (m of list; track m.id) {
-            <a mat-list-item [routerLink]="['/members', m.user_id]">
-              <app-avatar
-                matListItemAvatar
-                [path]="m.profile.avatar_path"
-                [url]="m.profile.avatar_url"
-                [name]="name(m)"
-                [presenceOf]="m.user_id"
-              />
-              <span matListItemTitle>{{ name(m) }}</span>
-              <!-- prettier-ignore -->
-              <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
-              @if (active(m); as a) {
+      @if (chatMode) {
+        <!-- From the Chat tab: each row opens the profile; Message opens a private chat. -->
+        <mat-card appearance="outlined">
+          <ul class="people">
+            @for (m of list; track m.id) {
+              <li>
+                <a class="who" [routerLink]="['/members', m.user_id]">
+                  <app-avatar
+                    [path]="m.profile.avatar_path"
+                    [url]="m.profile.avatar_url"
+                    [name]="name(m)"
+                    [presenceOf]="m.user_id"
+                  />
+                  <span class="lines">
+                    <span class="title">{{ name(m) }}</span>
+                    @if (active(m); as a) {
+                      <!-- prettier-ignore -->
+                      <span class="muted small" [class.now]="presence.isOnline(m.user_id)">{{ a }}</span>
+                    }
+                  </span>
+                </a>
+                @if (m.user_id !== me() && m.status === 'active') {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    class="msg"
+                    [disabled]="opening() === m.user_id"
+                    [attr.aria-label]="'Message ' + name(m)"
+                    (click)="message(m)"
+                  >
+                    <mat-icon>chat_bubble</mat-icon>
+                    Message
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        </mat-card>
+      } @else {
+        <mat-card appearance="outlined">
+          <mat-nav-list>
+            @for (m of list; track m.id) {
+              <a mat-list-item [routerLink]="['/members', m.user_id]">
+                <app-avatar
+                  matListItemAvatar
+                  [path]="m.profile.avatar_path"
+                  [url]="m.profile.avatar_url"
+                  [name]="name(m)"
+                  [presenceOf]="m.user_id"
+                />
+                <span matListItemTitle>{{ name(m) }}</span>
                 <!-- prettier-ignore -->
-                <span matListItemLine class="muted" [class.now]="presence.isOnline(m.user_id)">{{ a }}</span>
-              }
-            </a>
-          }
-        </mat-nav-list>
-      </mat-card>
+                <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
+                @if (active(m); as a) {
+                  <!-- prettier-ignore -->
+                  <span matListItemLine class="muted" [class.now]="presence.isOnline(m.user_id)">{{ a }}</span>
+                }
+              </a>
+            }
+          </mat-nav-list>
+        </mat-card>
+      }
     } @else {
       <app-page-state kind="loading" />
     }
 
-    <app-invite-panel />
+    @if (!chatMode) {
+      <app-invite-panel />
+    }
   `,
   styles: `
     app-invite-panel {
@@ -61,11 +122,69 @@ import { MembersData, type MemberRow } from './members.data';
     .now {
       color: var(--mat-sys-primary);
     }
+    .back {
+      margin-inline-start: -12px;
+    }
+    .people {
+      list-style: none;
+      margin: 0;
+      padding: 4px 0;
+    }
+    .people li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+    }
+    .people li + li {
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
+    }
+    .who {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-inline-size: 0;
+      color: inherit;
+      text-decoration: none;
+    }
+    .lines {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+    }
+    .title {
+      font: var(--mat-sys-body-large);
+      overflow-wrap: break-word;
+    }
+    .small {
+      font: var(--mat-sys-body-small);
+    }
+    .msg {
+      flex-shrink: 0;
+      --mat-button-outlined-container-height: 32px;
+      --mat-button-outlined-horizontal-padding: 10px;
+      --mat-button-outlined-icon-spacing: 4px;
+      --mat-button-outlined-label-text-size: 13px;
+    }
+    .msg mat-icon {
+      font-size: 18px;
+      inline-size: 18px;
+      block-size: 18px;
+    }
   `,
 })
 export class MembersPage {
   private readonly club = inject(ClubService);
   private readonly data = inject(MembersData);
+
+  private readonly chat = inject(ChatData);
+  private readonly router = inject(Router);
+  private readonly notify = inject(NotifyService);
+  /** Opened from the Chat tab (route data): Message buttons, no invite panel. */
+  protected readonly chatMode = !!inject(ActivatedRoute).snapshot.data['chat'];
+  protected readonly me = () => this.club.membership()?.user_id ?? null;
+  protected readonly opening = signal<string | null>(null);
 
   protected readonly members = signal<MemberRow[] | null>(null);
   protected readonly error = signal(false);
@@ -77,6 +196,20 @@ export class MembersPage {
 
   constructor() {
     void this.load();
+  }
+
+  protected async message(m: MemberRow): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    this.opening.set(m.user_id);
+    try {
+      const channel = await this.chat.openDirect(clubId, m.user_id);
+      await this.router.navigate(['/chat', channel.slug]);
+    } catch (e) {
+      this.notify.error(e, 'Could not open the chat.');
+    } finally {
+      this.opening.set(null);
+    }
   }
 
   async load(): Promise<void> {
