@@ -39,7 +39,7 @@ export interface ChannelOverview {
     sender_first_name: string | null;
     sender_id?: string | null;
     /** Photo or video message (body may be empty). */
-    media?: 'photo' | 'video' | 'audio' | null;
+    media?: 'photo' | 'video' | 'audio' | 'location' | null;
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
@@ -182,6 +182,57 @@ export class ChatData {
     });
     if (error) throw error;
     return data as Message;
+  }
+
+  /** A location: liveMinutes null = this spot only; 15 or 60 = live (the app moves the pin). */
+  async sendLocation(
+    channelId: string,
+    pos: { lat: number; lng: number; acc: number },
+    liveMinutes: 15 | 60 | null,
+    clientId: string,
+    forwarded = false,
+  ): Promise<Message> {
+    const { data, error } = await this.supabase.rpc('send_location', {
+      p_channel_id: channelId,
+      p_lat: pos.lat,
+      p_lng: pos.lng,
+      p_accuracy: pos.acc,
+      p_live_minutes: liveMinutes ?? undefined,
+      p_client_id: clientId,
+      p_forwarded: forwarded,
+    });
+    if (error) throw error;
+    return data as Message;
+  }
+
+  async updateLiveLocation(
+    messageId: string,
+    pos: { lat: number; lng: number; acc: number },
+  ): Promise<void> {
+    const { error } = await this.supabase.rpc('update_live_location', {
+      p_message_id: messageId,
+      p_lat: pos.lat,
+      p_lng: pos.lng,
+      p_accuracy: pos.acc,
+    });
+    if (error) throw error;
+  }
+
+  async stopLiveLocation(messageId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('stop_live_location', { p_message_id: messageId });
+    if (error) throw error;
+  }
+
+  /** My live shares that are still running (normally at most one). */
+  async myLiveShares(userId: string): Promise<{ id: string; live_until: string }[]> {
+    const { data, error } = await this.supabase
+      .from('chat_messages')
+      .select('id, live_until')
+      .eq('sender_id', userId)
+      .gt('live_until', new Date().toISOString())
+      .is('deleted_at', null);
+    if (error) throw error;
+    return (data ?? []).filter((r): r is { id: string; live_until: string } => !!r.live_until);
   }
 
   /** One emoji at size 1–3 (held quick-emoji button). */

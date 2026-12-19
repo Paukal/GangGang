@@ -612,3 +612,16 @@ html[data-app-wall='paint']::after {
     font-size: 14px;
   }
 }
+
+// Club emoji inside message text, and bigger when a message is only club emoji.
+.chat-cemoji {
+  inline-size: 1.4em;
+  block-size: 1.4em;
+  object-fit: contain;
+  vertical-align: -0.35em;
+}
+.chat-cemoji-only .chat-cemoji {
+  inline-size: 48px;
+  block-size: 48px;
+  vertical-align: middle;
+}

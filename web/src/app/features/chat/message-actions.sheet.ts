@@ -11,6 +11,8 @@ import { MAT_BOTTOM_SHEET_DATA, MatBottomSheetRef } from '@angular/material/bott
 import { MatIconModule } from '@angular/material/icon';
 import { MatListModule } from '@angular/material/list';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { Emoji } from '../emoji/emoji';
+import { ClubEmojiService } from '../emoji/club-emoji.service';
 
 export const QUICK_EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
 
@@ -36,7 +38,7 @@ export type MessageAction =
 /** Long-press / hover sheet for a chat message: react, copy, edit, delete. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule, MatListModule, MatProgressSpinnerModule],
+  imports: [Emoji, MatIconModule, MatListModule, MatProgressSpinnerModule],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     @if (data.canReact) {
@@ -62,7 +64,7 @@ export type MessageAction =
               aria-pressed="true"
               (click)="react(data.mine)"
             >
-              {{ data.mine }}
+              <app-emoji [value]="data.mine" />
             </button>
           }
           <button
@@ -90,7 +92,7 @@ export type MessageAction =
         <ul class="reactors" aria-label="Reactions">
           @for (r of data.reactors; track $index) {
             <li>
-              <span class="r-emoji">{{ r.emoji }}</span>
+              <app-emoji class="r-emoji" [value]="r.emoji" />
               {{ r.name }}
             </li>
           }
@@ -218,18 +220,26 @@ export class MessageActionsSheet {
   }
 
   /** Loads the full picker (and its emoji list from our own site) on first use. */
+  private readonly clubEmoji = inject(ClubEmojiService);
+
   protected async openPicker(): Promise<void> {
     this.picking.set(true);
     const { Picker } = await import('emoji-picker-element');
     const host = this.pickerHost()?.nativeElement;
     if (!host) return;
-    const picker = new Picker({ dataSource: '/emoji/data.json' });
+    // Club emoji show first in the picker, under "Club".
+    const customEmoji = this.clubEmoji
+      .list()
+      .filter((e) => e.url)
+      .map((e) => ({ name: e.name, shortcodes: [e.name], url: e.url!, category: 'Club' }));
+    const picker = new Picker({ dataSource: '/emoji/data.json', customEmoji });
     // Follow the app's chosen theme (the picker otherwise follows the OS).
     const scheme = getComputedStyle(document.documentElement).colorScheme;
     if (scheme === 'dark' || scheme === 'light') picker.classList.add(scheme);
     picker.addEventListener('emoji-click', (e) => {
       const unicode = e.detail.unicode;
       if (unicode) this.done({ type: 'react', emoji: unicode });
+      else if (e.detail.name) this.done({ type: 'react', emoji: `:${e.detail.name}:` });
     });
     host.appendChild(picker);
     this.pickerReady.set(true);

@@ -10,12 +10,13 @@ import {
 import { MatIconModule } from '@angular/material/icon';
 import { avatarPhotoKey } from '../../shared/ui/photo-viewer';
 import { PhotoSocialData } from './photo-social.data';
+import { Emoji } from '../emoji/emoji';
 
 /** "👍😂 3 💬 2" under a profile photo; tap to open the photo with its comments. */
 @Component({
   selector: 'app-photo-stats',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule],
+  imports: [Emoji, MatIconModule],
   template: `
     <!-- Only when there's a photo; counts show even at 0. -->
     @if (hasPhoto()) {
@@ -25,7 +26,7 @@ import { PhotoSocialData } from './photo-social.data';
         [attr.aria-label]="reactions() + ' reactions, ' + comments() + ' comments'"
       >
         @if (top(); as t) {
-          <span class="emoji" aria-hidden="true">{{ t }}</span>
+          <app-emoji class="emoji" aria-hidden="true" [value]="t" />
         } @else {
           <mat-icon aria-hidden="true">add_reaction</mat-icon>
         }

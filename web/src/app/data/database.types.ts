@@ -129,6 +129,8 @@ export type Database = {
           forwarded: boolean;
           id: string;
           kind: string;
+          live_until: string | null;
+          location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
@@ -149,6 +151,8 @@ export type Database = {
           forwarded?: boolean;
           id?: string;
           kind?: string;
+          live_until?: string | null;
+          location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
@@ -167,6 +171,8 @@ export type Database = {
           forwarded?: boolean;
           id?: string;
           kind?: string;
+          live_until?: string | null;
+          location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
@@ -362,6 +368,55 @@ export type Database = {
             columns: ['week_id'];
             isOneToOne: false;
             referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      club_emoji: {
+        Row: {
+          animated: boolean;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          name: string;
+          path: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          animated?: boolean;
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          name: string;
+          path: string;
+          updated_at?: string;
+        };
+        Update: {
+          animated?: boolean;
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          name?: string;
+          path?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'club_emoji_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'club_emoji_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
             referencedColumns: ['id'];
           },
         ];
@@ -1699,6 +1754,25 @@ export type Database = {
       accept_invitation_token: { Args: { p_token: string }; Returns: string };
       act_as_user: { Args: { p_user_id: string }; Returns: string[] };
       active_member_ids: { Args: { p_club_id: string }; Returns: string[] };
+      add_club_emoji: {
+        Args: { p_animated?: boolean; p_club_id: string; p_name: string; p_path: string };
+        Returns: {
+          animated: boolean;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          name: string;
+          path: string;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'club_emoji';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       add_photo_comment: {
         Args: { p_body: string; p_owner_id: string };
         Returns: {
@@ -1784,6 +1858,7 @@ export type Database = {
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
       can_see_channel: { Args: { p_channel_id: string }; Returns: boolean };
       can_see_poll: { Args: { p_poll_id: string }; Returns: boolean };
+      can_use_club_emoji_folder: { Args: { p_name: string }; Returns: boolean };
       can_use_presence_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_typing_topic: { Args: { p_topic: string }; Returns: boolean };
       cancel_event: {
@@ -1973,6 +2048,7 @@ export type Database = {
         };
       };
       day_name: { Args: { p_day: number }; Returns: string };
+      delete_club_emoji: { Args: { p_id: string }; Returns: undefined };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
       delete_photo_comment: { Args: { p_comment_id: string }; Returns: undefined };
       delete_poll: { Args: { p_poll_id: string }; Returns: undefined };
@@ -1991,6 +2067,8 @@ export type Database = {
           forwarded: boolean;
           id: string;
           kind: string;
+          live_until: string | null;
+          location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
@@ -2092,7 +2170,9 @@ export type Database = {
       is_anniversary: { Args: { p_date: string; p_today: string }; Returns: boolean };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
+      is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
+      location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
@@ -2277,6 +2357,45 @@ export type Database = {
           forwarded: boolean;
           id: string;
           kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      send_location: {
+        Args: {
+          p_accuracy?: number;
+          p_channel_id: string;
+          p_client_id?: string;
+          p_forwarded?: boolean;
+          p_lat: number;
+          p_live_minutes?: number;
+          p_lng: number;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
@@ -2311,6 +2430,8 @@ export type Database = {
           forwarded: boolean;
           id: string;
           kind: string;
+          live_until: string | null;
+          location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
@@ -2465,6 +2586,35 @@ export type Database = {
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       stop_acting: { Args: { p_old: string[] }; Returns: undefined };
+      stop_live_location: {
+        Args: { p_message_id: string };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       submit_week: {
         Args: {
           p_days: Json;
@@ -2562,6 +2712,35 @@ export type Database = {
         SetofOptions: {
           from: '*';
           to: 'events';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      update_live_location: {
+        Args: { p_accuracy?: number; p_lat: number; p_lng: number; p_message_id: string };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
           isOneToOne: true;
           isSetofReturn: false;
         };

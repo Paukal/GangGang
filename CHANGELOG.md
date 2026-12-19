@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 5.2.0 · 2026-12-19
+
+- Share your location in chat: tap ＋ → Send my location, or share it live for 15 minutes or 1 hour. Live sharing moves your pin while GangGang is open on your phone, and you can stop it any time. Tap the map to open it in Maps.
+- The message bar is tidier, like Messenger: ＋ (polls, club emoji and location), camera, gallery and microphone.
+- Club emoji: make your own from a photo or an animated GIF (＋ → Club emoji → add). Use them in messages by tapping them or typing :name:, and as reactions (they're under "Club" when you tap + for more emoji). Up to 50 per club; whoever added one, or an admin, can remove it with a long-press.
+
 ## 5.1.0 · 2026-12-19
 
 - Forward messages: long-press a message → Forward, then pick a channel or a person. Photos, videos and voice messages come along. Forwarding from a private chat into a channel warns you first, because the message will no longer disappear there.

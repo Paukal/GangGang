@@ -26,6 +26,7 @@ import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
 import { avatarPhotoKey, avatarPhotoSrc } from '../../shared/ui/photo-viewer';
 import { MembersData, type MemberRow } from './members.data';
 import { PhotoSocialData, type PhotoComment } from './photo-social.data';
+import { Emoji } from '../emoji/emoji';
 
 interface ProfilePhotoData {
   ownerId: string;
@@ -38,7 +39,7 @@ interface ProfilePhotoData {
 /** A member's profile photo full screen, with emoji reactions and comments. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIconModule, Avatar, LongPress],
+  imports: [Emoji, FormsModule, MatDialogModule, MatButtonModule, MatIconModule, Avatar, LongPress],
   template: `
     <div class="stage">
       <img [src]="data.src" alt="Profile photo" referrerpolicy="no-referrer" />
@@ -62,7 +63,7 @@ interface ProfilePhotoData {
         (appLongPress)="pickReaction()"
       >
         @if (mine(); as e) {
-          <span class="mine" aria-hidden="true">{{ e }}</span>
+          <app-emoji class="mine" aria-hidden="true" [value]="e" />
         } @else {
           <mat-icon aria-hidden="true">thumb_up</mat-icon>
         }

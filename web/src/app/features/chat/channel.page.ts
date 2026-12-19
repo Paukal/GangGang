@@ -62,6 +62,11 @@ import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
 import { shrinkVideo, type ShrunkVideo } from './shrink-video';
 import { canRecordVoice, MAX_VOICE_SECONDS, VoiceRecorder, type VoiceClip } from './voice-recorder';
 import { VoiceNote } from './voice-note';
+import { LocationCard } from './location-card';
+import { Emoji } from '../emoji/emoji';
+import { ClubEmojiService, EMOJI_CODE } from '../emoji/club-emoji.service';
+import type { ClubEmojiSheet, ClubEmojiSheetData } from '../emoji/club-emoji.sheet';
+import { currentPosition, LiveLocationService, locationError } from './live-location.service';
 import type { ForwardData, ForwardDialog, ForwardTarget } from './forward.dialog';
 import type { LocalMedia } from './chat-photos';
 import {
@@ -134,6 +139,8 @@ interface Item {
     PollCard,
     ChatPhotos,
     VoiceNote,
+    LocationCard,
+    Emoji,
     TypingIndicator,
     PeopleRow,
     MentionPicker,
@@ -378,6 +385,16 @@ interface Item {
                             Forwarded
                           </span>
                         }
+                        @if (locationOf(m); as loc) {
+                          <app-location-card
+                            [lat]="loc.lat"
+                            [lng]="loc.lng"
+                            [at]="loc.at"
+                            [liveUntil]="m.live_until"
+                            [mine]="m.sender_id === myId()"
+                            (stop)="stopLive(m)"
+                          />
+                        }
                         @if (m.localPhotos?.length || photosOf(m).length) {
                           @if (voiceOf(m); as v) {
                             <app-voice-note
@@ -397,7 +414,7 @@ interface Item {
                           <span class="chat-big" [attr.data-size]="m.emoji_size">{{ m.body }}</span>
                         } @else if (m.body) {
                           <!-- prettier-ignore -->
-                          <span class="text">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else {{{ part.text }}}}</span>
+                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
                         }
                       }
                       <span class="meta">
@@ -469,7 +486,7 @@ interface Item {
               [matTooltip]="c.names"
               (click)="toggleReaction(m, c.emoji)"
             >
-              <span class="e">{{ c.emoji }}</span>
+              <app-emoji class="e" [value]="c.emoji" />
               @if (c.count > 1) {
                 <span class="n">{{ c.count }}</span>
               }
@@ -615,21 +632,46 @@ interface Item {
               class="tools-btn"
               (mousedown)="$event.preventDefault()"
               (click)="toolsOpen.set(true)"
-              aria-label="More: photos, camera, voice and polls"
+              aria-label="More: polls, location, camera, photos and voice"
             >
               <mat-icon>chevron_right</mat-icon>
             </button>
           } @else {
+            <!-- Like Messenger: ＋ (polls, location), then camera, gallery and voice. -->
             <button
               mat-icon-button
               type="button"
-              class="photo-btn"
-              (click)="photoInput.click()"
-              [disabled]="!!editing() || picked().length >= 2 || preparing()"
-              aria-label="Photos and videos from the gallery"
+              class="plus-btn"
+              [matMenuTriggerFor]="plusMenu"
+              [disabled]="!!editing() || sharingLocation()"
+              aria-label="More: polls and location"
             >
-              <mat-icon>photo_library</mat-icon>
+              <mat-icon>add_circle</mat-icon>
             </button>
+            <mat-menu #plusMenu="matMenu" yPosition="above">
+              @if (c.kind !== 'direct') {
+                <button mat-menu-item type="button" (click)="newPoll()">
+                  <mat-icon>ballot</mat-icon>
+                  <span>Poll</span>
+                </button>
+              }
+              <button mat-menu-item type="button" (click)="openClubEmoji()">
+                <mat-icon>add_reaction</mat-icon>
+                <span>Club emoji</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(null)">
+                <mat-icon>location_on</mat-icon>
+                <span>Send my location</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(15)">
+                <mat-icon>share_location</mat-icon>
+                <span>Share live location · 15 min</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(60)">
+                <mat-icon>share_location</mat-icon>
+                <span>Share live location · 1 hour</span>
+              </button>
+            </mat-menu>
             <button
               mat-icon-button
               type="button"
@@ -639,6 +681,16 @@ interface Item {
               aria-label="Camera: take a photo or a video"
             >
               <mat-icon>photo_camera</mat-icon>
+            </button>
+            <button
+              mat-icon-button
+              type="button"
+              class="photo-btn"
+              (click)="photoInput.click()"
+              [disabled]="!!editing() || picked().length >= 2 || preparing()"
+              aria-label="Photos and videos from the gallery"
+            >
+              <mat-icon>photo_library</mat-icon>
             </button>
             @if (canVoice) {
               <button
@@ -650,18 +702,6 @@ interface Item {
                 aria-label="Record a voice message"
               >
                 <mat-icon>mic</mat-icon>
-              </button>
-            }
-            @if (c.kind !== 'direct') {
-              <button
-                mat-icon-button
-                type="button"
-                class="poll-btn"
-                (click)="newPoll()"
-                [disabled]="!!editing()"
-                aria-label="New poll"
-              >
-                <mat-icon>ballot</mat-icon>
               </button>
             }
           }
@@ -1142,6 +1182,10 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
+  private readonly live = inject(LiveLocationService);
+  private readonly clubEmoji = inject(ClubEmojiService);
+  /** Getting the position for a location message. */
+  protected readonly sharingLocation = signal(false);
   /** Voice message recorder (one at a time). */
   protected readonly voice = new VoiceRecorder();
   protected readonly canVoice = canRecordVoice();
@@ -1311,7 +1355,24 @@ export class ChannelPage {
   }
 
   /** Message text split so "@Name" of mentioned people can be highlighted. */
-  protected bodyParts(m: Row): { text: string; mention: boolean }[] {
+  /** Message text split into plain text, @mentions and club emoji pictures. */
+  protected bodyParts(m: Row): { text: string; mention: boolean; url: string | null }[] {
+    return this.mentionParts(m).flatMap(
+      (p): { text: string; mention: boolean; url: string | null }[] =>
+        p.mention
+          ? [{ ...p, url: null }]
+          : this.clubEmoji.parts(p.text).map((e) => ({ text: e.text, mention: false, url: e.url })),
+    );
+  }
+
+  /** Only club emoji (1–3), no other text: shown bigger, like ordinary emoji-only messages. */
+  protected onlyClubEmoji(m: Row): boolean {
+    const codes = m.body.match(EMOJI_CODE) ?? [];
+    if (!codes.length || codes.length > 3 || m.body.replace(EMOJI_CODE, '').trim()) return false;
+    return codes.every((c) => !!this.clubEmoji.urlOf(c));
+  }
+
+  private mentionParts(m: Row): { text: string; mention: boolean }[] {
     const ids = m.mentions ?? [];
     if (!ids.length || !m.body.includes('@')) return [{ text: m.body, mention: false }];
     const names = new Set<string>();
@@ -1908,6 +1969,8 @@ export class ChannelPage {
       photos: [],
       mentions,
       forwarded: false,
+      location: null,
+      live_until: null,
       emoji_size: this.takeEmojiSize(body),
       localPhotos: picked.map((p) =>
         p.audio
@@ -2145,7 +2208,7 @@ export class ChannelPage {
       canReact: !this.channel()?.is_archived,
       canCopy: !!m.body,
       canForward: user && !this.channel()?.is_archived,
-      canEdit: user && mine,
+      canEdit: user && mine && !m.location,
       canDelete: user && (mine || this.club.isAdmin()),
       reactors: byUser
         ? [...byUser.entries()].map(([uid, emoji]) => ({
@@ -2198,6 +2261,13 @@ export class ChannelPage {
         target.kind === 'channel'
           ? target.id
           : (await this.data.openDirect(clubId, target.userId)).id;
+      // A location goes as a plain spot (live sharing stays with the person sharing it).
+      const loc = this.locationOf(m);
+      if (loc) {
+        await this.data.sendLocation(to, loc, null, crypto.randomUUID(), true);
+        this.notify.success(`Forwarded to ${target.name}`);
+        return;
+      }
       // Files live in each chat's own folder, so the copy gets its own copies.
       const photos: ChatPhoto[] = [];
       for (const p of photosOf(m)) {
@@ -2318,6 +2388,85 @@ export class ChannelPage {
       this.preparing.set(false);
       this.videoProgress.set(null);
     }
+  }
+
+  /** ＋ → Club emoji: pick one (or add/remove); it goes into the message at the cursor. */
+  protected async openClubEmoji(): Promise<void> {
+    const clubId = this.club.clubId();
+    const me = this.myId();
+    if (!clubId || !me) return;
+    const { ClubEmojiSheet } = await import('../emoji/club-emoji.sheet');
+    const code = await firstValueFrom(
+      this.sheet
+        .open<ClubEmojiSheet, ClubEmojiSheetData, string>(ClubEmojiSheet, {
+          data: { clubId, myId: me, isAdmin: this.club.isAdmin() },
+          ariaLabel: 'Club emoji',
+        })
+        .afterDismissed(),
+    );
+    if (!code) return;
+    const box = this.box()?.nativeElement;
+    const value = this.form.controls.body.value;
+    const at = box?.selectionStart ?? value.length;
+    const end = box?.selectionEnd ?? at;
+    const before = value.slice(0, at);
+    const pad = before && !/\s$/.test(before) ? ' ' : '';
+    const next = `${before}${pad}${code} ${value.slice(end)}`;
+    this.form.controls.body.setValue(next);
+    this.saveDraft();
+    afterNextRender(
+      () => {
+        this.autosize();
+        const pos = before.length + pad.length + code.length + 1;
+        box?.focus();
+        box?.setSelectionRange(pos, pos);
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /** ＋ → location: liveMinutes null = this spot; 15 / 60 = live while the app is open. */
+  protected async shareLocation(liveMinutes: 15 | 60 | null): Promise<void> {
+    const channel = this.channel();
+    if (!channel || this.sharingLocation()) return;
+    this.sharingLocation.set(true);
+    try {
+      let pos;
+      try {
+        pos = await currentPosition();
+      } catch (e) {
+        this.notify.error(e, locationError(e));
+        return;
+      }
+      const msg = await this.data.sendLocation(channel.id, pos, liveMinutes, crypto.randomUUID());
+      this.upsert(msg);
+      if (liveMinutes && msg.live_until) {
+        this.live.start(msg.id, Date.parse(msg.live_until), pos);
+        this.notify.success('Sharing your live location while GangGang is open.');
+      }
+    } catch (e) {
+      this.notify.error(e, 'Could not share your location.');
+    } finally {
+      this.sharingLocation.set(false);
+    }
+  }
+
+  protected async stopLive(m: Row): Promise<void> {
+    try {
+      if (this.live.active()?.messageId === m.id) await this.live.stop();
+      else await this.data.stopLiveLocation(m.id);
+      this.upsert({ ...m, live_until: new Date().toISOString() });
+    } catch (e) {
+      this.notify.error(e, 'Could not stop sharing.');
+    }
+  }
+
+  protected locationOf(
+    m: Row,
+  ): { lat: number; lng: number; acc: number; at: string | null } | null {
+    const l = m.location as { lat?: number; lng?: number; acc?: number; at?: string } | null;
+    if (!l || typeof l.lat !== 'number' || typeof l.lng !== 'number') return null;
+    return { lat: l.lat, lng: l.lng, acc: l.acc ?? 0, at: l.at ?? null };
   }
 
   /** The 🎤 button: starts recording (asks for the microphone the first time). */

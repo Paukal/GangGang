@@ -5,6 +5,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { PresenceService } from '../presence.service';
+import { LiveLocationService } from '../../features/chat/live-location.service';
+import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
 import { ClubService, displayName } from '../club.service';
 import { ThemeService } from '../theme.service';
 import { Avatar } from '../../shared/ui/avatar';
@@ -68,6 +70,18 @@ export class Shell {
   constructor() {
     // Starts online status for the signed-in member.
     inject(PresenceService);
+    // A live location share still running (from before the app closed) keeps moving.
+    const live = inject(LiveLocationService);
+    // Club emoji show in messages, reactions and photo reactions everywhere.
+    const clubEmoji = inject(ClubEmojiService);
+    effect(() => {
+      const clubId = this.clubService.clubId();
+      if (clubId) void clubEmoji.load(clubId).catch(() => undefined);
+    });
+    effect(() => {
+      const id = this.profile()?.id;
+      if (id) void live.resume(id);
+    });
     // The profile's stored theme wins over the device-local default.
     effect(() => this.theme.set(this.profile()?.theme));
     // Number on the app icon: unread notifications + unread chat messages (pushes set it

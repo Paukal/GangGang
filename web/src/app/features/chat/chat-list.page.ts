@@ -413,9 +413,11 @@ export class ChatListPage {
     if (m.deleted) return 'Message deleted';
     // Photo-only messages have no text.
     const text =
-      m.media === 'audio'
-        ? '🎤 Voice message'
-        : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+      m.media === 'location'
+        ? '📍 Location'
+        : m.media === 'audio'
+          ? '🎤 Voice message'
+          : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
     if (m.kind === 'system') return text;
     const mine = !!m.sender_id && m.sender_id === this.club.membership()?.user_id;
     return `${mine ? 'You' : (m.sender_first_name ?? 'Someone')}: ${text}`;
