@@ -7,6 +7,10 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 5.1.0 · 2026-12-19
+
+- Forward messages: long-press a message → Forward, then pick a channel or a person. Photos, videos and voice messages come along. Forwarding from a private chat into a channel warns you first, because the message will no longer disappear there.
+
 ## 5.0.0 · 2026-12-19
 
 - Voice messages: tap 🎤 in the message bar, talk (up to 2 minutes), then send. Tap ▶ to listen; tap the waveform to jump ahead.

@@ -357,6 +357,7 @@ export class ProfilePhotoDialog {
       mine: this.mine(),
       canReact,
       canCopy: false,
+      canForward: false,
       canEdit: false,
       canDelete: false,
       reactors: [...this.reactions()].map(([id, emoji]) => ({ name: this.name(id), emoji })),

@@ -126,6 +126,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          forwarded: boolean;
           id: string;
           kind: string;
           mentions: string[];
@@ -145,6 +146,7 @@ export type Database = {
           deleted_at?: string | null;
           edited_at?: string | null;
           emoji_size?: number | null;
+          forwarded?: boolean;
           id?: string;
           kind?: string;
           mentions?: string[];
@@ -162,6 +164,7 @@ export type Database = {
           deleted_at?: string | null;
           edited_at?: string | null;
           emoji_size?: number | null;
+          forwarded?: boolean;
           id?: string;
           kind?: string;
           mentions?: string[];
@@ -1985,6 +1988,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          forwarded: boolean;
           id: string;
           kind: string;
           mentions: string[];
@@ -2270,6 +2274,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          forwarded: boolean;
           id: string;
           kind: string;
           mentions: string[];
@@ -2290,6 +2295,7 @@ export type Database = {
           p_body: string;
           p_channel_id: string;
           p_client_id?: string;
+          p_forwarded?: boolean;
           p_mentions?: string[];
           p_photos?: Json;
         };
@@ -2302,6 +2308,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          forwarded: boolean;
           id: string;
           kind: string;
           mentions: string[];

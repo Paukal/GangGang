@@ -170,6 +170,7 @@ export class ChatData {
     clientId: string,
     photos: ChatPhoto[] = [],
     mentions: string[] = [],
+    forwarded = false,
   ): Promise<Message> {
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
@@ -177,6 +178,7 @@ export class ChatData {
       p_client_id: clientId,
       p_photos: photos as unknown as Json,
       p_mentions: mentions,
+      p_forwarded: forwarded,
     });
     if (error) throw error;
     return data as Message;

@@ -19,6 +19,7 @@ export interface MessageActionsData {
   mine: string | null;
   canReact: boolean;
   canCopy: boolean;
+  canForward: boolean;
   canEdit: boolean;
   canDelete: boolean;
   /** Who reacted with what (names already resolved). */
@@ -28,6 +29,7 @@ export interface MessageActionsData {
 export type MessageAction =
   | { type: 'react'; emoji: string | null }
   | { type: 'copy' }
+  | { type: 'forward' }
   | { type: 'edit' }
   | { type: 'delete' };
 
@@ -94,12 +96,18 @@ export type MessageAction =
           }
         </ul>
       }
-      @if (data.canCopy || data.canEdit || data.canDelete) {
+      @if (data.canCopy || data.canForward || data.canEdit || data.canDelete) {
         <mat-action-list>
           @if (data.canCopy) {
             <button mat-list-item type="button" (click)="done({ type: 'copy' })">
               <mat-icon matListItemIcon>content_copy</mat-icon>
               <span matListItemTitle>Copy text</span>
+            </button>
+          }
+          @if (data.canForward) {
+            <button mat-list-item type="button" (click)="done({ type: 'forward' })">
+              <mat-icon matListItemIcon>forward</mat-icon>
+              <span matListItemTitle>Forward</span>
             </button>
           }
           @if (data.canEdit) {

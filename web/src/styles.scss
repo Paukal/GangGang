@@ -596,3 +596,19 @@ html[data-app-wall='paint']::after {
     animation: none;
   }
 }
+
+// "Forwarded" label at the top of a forwarded chat message.
+.chat-forwarded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--mat-sys-label-small);
+  font-style: italic;
+  opacity: 0.8;
+
+  mat-icon {
+    inline-size: 14px;
+    block-size: 14px;
+    font-size: 14px;
+  }
+}

@@ -62,6 +62,7 @@ import { shrinkPhoto, type ShrunkPhoto } from './shrink-image';
 import { shrinkVideo, type ShrunkVideo } from './shrink-video';
 import { canRecordVoice, MAX_VOICE_SECONDS, VoiceRecorder, type VoiceClip } from './voice-recorder';
 import { VoiceNote } from './voice-note';
+import type { ForwardData, ForwardDialog, ForwardTarget } from './forward.dialog';
 import type { LocalMedia } from './chat-photos';
 import {
   MessageActionsSheet,
@@ -371,6 +372,12 @@ interface Item {
                       @if (m.deleted_at) {
                         <span class="muted"><em>Message deleted</em></span>
                       } @else {
+                        @if (m.forwarded) {
+                          <span class="chat-forwarded">
+                            <mat-icon aria-hidden="true">forward</mat-icon>
+                            Forwarded
+                          </span>
+                        }
                         @if (m.localPhotos?.length || photosOf(m).length) {
                           @if (voiceOf(m); as v) {
                             <app-voice-note
@@ -1841,6 +1848,7 @@ export class ChannelPage {
       mine: this.quickEmoji(),
       canReact: true,
       canCopy: false,
+      canForward: false,
       canEdit: false,
       canDelete: false,
       reactors: [],
@@ -1899,6 +1907,7 @@ export class ChannelPage {
       payload: {},
       photos: [],
       mentions,
+      forwarded: false,
       emoji_size: this.takeEmojiSize(body),
       localPhotos: picked.map((p) =>
         p.audio
@@ -2135,6 +2144,7 @@ export class ChannelPage {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
       canCopy: !!m.body,
+      canForward: user && !this.channel()?.is_archived,
       canEdit: user && mine,
       canDelete: user && (mine || this.club.isAdmin()),
       reactors: byUser
@@ -2155,9 +2165,54 @@ export class ChannelPage {
         if (a.type === 'react') void this.react(m, a.emoji);
         else if (a.type === 'copy') {
           if (this.clipboard.copy(m.body)) this.notify.success('Copied');
-        } else if (a.type === 'edit') this.startEdit(m);
+        } else if (a.type === 'forward') void this.forward(m);
+        else if (a.type === 'edit') this.startEdit(m);
         else if (a.type === 'delete') void this.remove(m);
       });
+  }
+
+  /** "Forward": pick a chat, copy any photos/videos/voice there, send it labelled "Forwarded". */
+  private async forward(m: Row): Promise<void> {
+    const channel = this.channel();
+    const clubId = this.club.clubId();
+    const me = this.myId();
+    if (!channel || !clubId || !me) return;
+    const { ForwardDialog } = await import('./forward.dialog');
+    const ref = this.dialog.open<ForwardDialog, ForwardData, ForwardTarget>(ForwardDialog, {
+      data: {
+        clubId,
+        myId: me,
+        isAdmin: this.club.isAdmin(),
+        fromChannelId: channel.id,
+        fromTemporary: channel.kind === 'direct' || !!channel.expires_at,
+        members: [...this.members().values()],
+      },
+      width: '420px',
+      maxWidth: '95vw',
+      autoFocus: false,
+    });
+    const target = await firstValueFrom(ref.afterClosed());
+    if (!target) return;
+    try {
+      const to =
+        target.kind === 'channel'
+          ? target.id
+          : (await this.data.openDirect(clubId, target.userId)).id;
+      // Files live in each chat's own folder, so the copy gets its own copies.
+      const photos: ChatPhoto[] = [];
+      for (const p of photosOf(m)) {
+        const url = await this.data.photoUrl(p.path);
+        if (!url) throw new Error('A photo could not be loaded.');
+        const blob = await (await fetch(url)).blob();
+        const ext = p.path.split('.').pop() ?? 'webp';
+        const path = await this.data.uploadPhoto(clubId, to, me, blob, ext);
+        photos.push({ ...p, path });
+      }
+      await this.data.send(to, m.body, crypto.randomUUID(), photos, [], true);
+      this.notify.success(`Forwarded to ${target.name}`);
+    } catch (e) {
+      this.notify.error(e, 'Could not forward the message.');
+    }
   }
 
   /** Right-click, or long-press on Android (which fires contextmenu). */
