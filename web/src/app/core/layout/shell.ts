@@ -10,6 +10,7 @@ import { ThemeService } from '../theme.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
+import { VersionService } from '../version.service';
 
 type BadgeNavigator = Navigator & {
   setAppBadge?: (n?: number) => Promise<void>;
@@ -72,7 +73,9 @@ export class Shell {
     // Number on the app icon: unread notifications + unread chat messages (pushes set it
     // while the app is closed; this keeps it right while it's open).
     effect(() => setAppBadge(this.notifications.unread() + this.chat.unreadTotal()));
-    // Ask for notifications on every app open until they're on.
-    void this.notifications.promptOnOpen();
+    // After an update: "What's new" once; then ask for notifications (every open until on).
+    void inject(VersionService)
+      .whatsNewOnOpen()
+      .finally(() => void this.notifications.promptOnOpen());
   }
 }

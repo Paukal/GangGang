@@ -163,3 +163,16 @@
     </button>
   </mat-action-list>
 </mat-card>
+
+<!-- Which version this phone runs (useful when someone reports a problem). -->
+<p class="version">
+  GangGang {{ versions.version }}
+  @if (builtDate) {
+    · {{ builtDate }}
+  }
+  @if (versions.commit) {
+    · {{ versions.commit }}
+  }
+  ·
+  <button type="button" class="whats-new" (click)="versions.showRecent()">What's new</button>
+</p>

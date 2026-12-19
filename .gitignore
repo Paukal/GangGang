@@ -12,6 +12,7 @@ supabase/functions/.env
 
 # Generated frontend config (written by web/scripts/set-env.mjs)
 web/src/environments/environment.ts
+web/public/version.json
 
 # Supabase CLI local state
 supabase/.temp/

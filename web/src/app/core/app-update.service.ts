@@ -1,6 +1,7 @@
 import { Injectable, Injector, inject } from '@angular/core';
 import { SwUpdate, type VersionReadyEvent } from '@angular/service-worker';
 import { filter } from 'rxjs';
+import { VersionService } from './version.service';
 
 const CHECK_EVERY_MS = 30 * 60_000;
 
@@ -13,6 +14,7 @@ const CHECK_EVERY_MS = 30 * 60_000;
 export class AppUpdateService {
   private readonly sw = inject(SwUpdate);
   private readonly injector = inject(Injector);
+  private readonly versions = inject(VersionService);
   private started = false;
 
   start(): void {
@@ -37,9 +39,15 @@ export class AppUpdateService {
   /** Snackbar code loads only when needed: it isn't part of the first download. */
   private async offerReload(): Promise<void> {
     const { MatSnackBar } = await import('@angular/material/snack-bar');
+    // The deployed build's version.json names the new version.
+    const next = (await this.versions.fetchInfo())?.version;
+    const text =
+      next && next !== this.versions.version
+        ? `GangGang ${next} is available`
+        : 'A new version of GangGang is available';
     this.injector
       .get(MatSnackBar)
-      .open('A new version of GangGang is available', 'Reload')
+      .open(text, 'Reload')
       .onAction()
       .subscribe(() => void this.activate());
   }

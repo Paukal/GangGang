@@ -1,7 +1,8 @@
 // Writes src/environments/environment.ts from environment variables (or the
 // repo-root .env file). Only PUBLIC values belong here: they ship to browsers.
 // Runs automatically before `start`, `build` and `test`.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,8 +10,24 @@ const here = dirname(fileURLToPath(import.meta.url));
 const rootEnv = resolve(here, '../../.env');
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
+// Version (web/package.json), build time and commit, shown in Profile and the update prompt.
+const appVersion = JSON.parse(readFileSync(resolve(here, '../package.json'), 'utf8')).version;
+function commitSha() {
+  const fromCi =
+    process.env.WORKERS_CI_COMMIT_SHA ?? process.env.CF_PAGES_COMMIT_SHA ?? process.env.GITHUB_SHA;
+  if (fromCi) return fromCi.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+}
+
 const env = {
   appEnv: process.env.APP_ENV ?? 'local',
+  appVersion,
+  commit: commitSha(),
+  builtAt: new Date().toISOString(),
   supabaseUrl: process.env.SUPABASE_URL ?? '',
   supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? '',
@@ -43,4 +60,15 @@ writeFileSync(
     `export const environment: Readonly<Record<keyof typeof env, string>> = ${JSON.stringify(env, null, 2)};\n`
       .replace('keyof typeof env', Object.keys(env).map((k) => `'${k}'`).join(' | ')),
 );
-console.log(`[set-env] wrote environment (${env.appEnv}, ${env.supabaseUrl})`);
+console.log(`[set-env] wrote environment (${env.appEnv} ${appVersion}, ${env.supabaseUrl})`);
+
+// public/version.json (gitignored): this build's version and recent changelog, for the
+// "Version x is available" prompt and the "What's new" pop-up.
+const { parseChangelog } = await import('../../scripts/release.mjs');
+const changelog = parseChangelog(readFileSync(resolve(here, '../../CHANGELOG.md'), 'utf8'))
+  .filter((s) => s.version)
+  .slice(0, 20);
+writeFileSync(
+  resolve(here, '../public/version.json'),
+  JSON.stringify({ version: appVersion, commit: env.commit, builtAt: env.builtAt, changelog }) + '\n',
+);

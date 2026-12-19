@@ -159,7 +159,7 @@ interface Pref {
                   <tr>
                     <th scope="row">{{ item.label }}</th>
                     <td>
-                      @if (item.key !== 'chat_message') {
+                      @if (item.key !== 'chat_message' && item.key !== 'missed_messages') {
                         <mat-checkbox
                           [checked]="pref.in_app"
                           (change)="set(item.key, $event.checked, pref.push)"

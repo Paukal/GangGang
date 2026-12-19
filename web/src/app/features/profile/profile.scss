@@ -30,3 +30,19 @@
 .details .with-hint {
   margin-block-end: 16px;
 }
+
+.version {
+  margin: 0;
+  text-align: center;
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}
+.whats-new {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--mat-sys-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}

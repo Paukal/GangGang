@@ -1,6 +1,9 @@
 .scroll {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  // Keep the sticky name column's z-index inside the table, so it can't paint over the
+  // app's top bar and bottom navigation when the page scrolls.
+  isolation: isolate;
 }
 
 table {

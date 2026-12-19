@@ -12,7 +12,8 @@
     "db:push": "supabase db push --remote",
     "functions:serve": "supabase functions serve --env-file supabase/functions/.env",
     "functions:deploy": "supabase functions deploy --use-api --remote",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "node tests/e2e/run.mjs",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@supabase/supabase-js": "^2.120.1",

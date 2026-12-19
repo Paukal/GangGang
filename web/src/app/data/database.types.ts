@@ -2183,6 +2183,7 @@ export type Database = {
       run_cleanup: { Args: Record<PropertyKey, never>; Returns: Json };
       run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_event_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
+      run_missed_messages: { Args: { p_club_id: string; p_now: string }; Returns: number };
       run_push_action: { Args: { p_token: string }; Returns: Json };
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };

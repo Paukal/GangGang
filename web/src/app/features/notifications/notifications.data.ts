@@ -43,6 +43,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'poll_reminder', label: 'Polls closing soon' },
       { key: 'reaction', label: 'Reactions to my messages' },
       { key: 'mention', label: 'Mentions of me' },
+      { key: 'missed_messages', label: 'Daily catch-up if I missed messages' },
       { key: 'photo', label: 'Reactions and comments on my photo' },
     ],
   },
@@ -71,6 +72,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   photo: 'photo_camera',
   poll_reminder: 'timer',
   celebration: 'cake',
+  missed_messages: 'mark_chat_unread',
 };
 
 @Injectable({ providedIn: 'root' })

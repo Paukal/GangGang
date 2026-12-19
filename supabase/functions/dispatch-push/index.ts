@@ -116,7 +116,8 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
           .subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
           .pushTextMessage(payload(d), {
             urgency: webpush.Urgency.High,
-            ttl: 24 * 3600,
+            // Kept 3 days for phones that are off or offline; the topic keeps only the latest per chat.
+            ttl: 3 * 24 * 3600,
             topic: topic(d.collapse_key),
           });
         result.sent.push(s.endpoint);

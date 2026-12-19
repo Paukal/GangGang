@@ -1,3 +1,4 @@
+import { VersionService } from '../../core/version.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -48,6 +49,14 @@ import { resizeImage } from './resize-image';
   styleUrl: './profile.scss',
 })
 export class ProfilePage {
+  protected readonly versions = inject(VersionService);
+  protected readonly builtDate = this.versions.builtAt
+    ? new Date(this.versions.builtAt).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+    : '';
   private readonly notifications = inject(NotificationService);
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);

@@ -1,0 +1,36 @@
+name: Release
+
+# When a push to main carries a new version (web/package.json), tag it vX.Y.Z and publish a
+# GitHub release with that version's CHANGELOG.md lines. Versions already released are skipped.
+on:
+  push:
+    branches: [main]
+    paths: [web/package.json]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./web/package.json').version")
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "v$v is already released"
+            exit 0
+          fi
+          node scripts/release.mjs notes "$v" > notes.md
+          gh release create "v$v" --target "$GITHUB_SHA" --title "GangGang $v" --notes-file notes.md

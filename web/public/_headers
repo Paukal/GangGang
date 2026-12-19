@@ -11,6 +11,8 @@
 # Service worker files must never be cached by the browser/CDN.
 /sw.js
   Cache-Control: no-cache
+/version.json
+  Cache-Control: no-cache
 /ngsw-worker.js
   Cache-Control: no-cache
 /ngsw.json

@@ -69,6 +69,14 @@ table up to date). Setup and deploy: `README.md`.
 - Authorization is enforced by RLS and in Edge Functions; frontend checks are UX only.
 - Don't claim messages are end-to-end encrypted.
 
+## Versioning
+- `MAJOR.MINOR.PATCH`; the version lives in `web/package.json`, changes in `CHANGELOG.md`.
+- When finishing a user-visible change, add a line under `## Unreleased` in plain words for
+  members (it shows in the app's "What's new" pop-up and the GitHub release).
+- "Bump the version": run `npm run release patch|minor|major` (fixes → patch, new features →
+  minor; never major without asking), then report the new version, its changelog lines and
+  the commit message (`version X.Y.Z`). The user commits; CI tags and publishes the release.
+
 ## Verification before declaring done
 - `npm --prefix web run lint && npm --prefix web test -- --watch=false && npm --prefix web run build`
 - `npm run db:reset && npm run db:test` (local stack), then `npm run db:types` if the schema changed
