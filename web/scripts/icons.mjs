@@ -17,7 +17,10 @@ const names = new Set(
 function walk(dir, out = []) {
   for (const f of readdirSync(dir)) {
     const p = join(dir, f);
-    if (statSync(p).isDirectory()) walk(p, out);
+    // environments/ is generated (and absent in CI when lint runs), so it must not count.
+    if (statSync(p).isDirectory()) {
+      if (f !== 'environments') walk(p, out);
+    }
     else if (/\.(ts|html|scss)$/.test(f) && !f.endsWith('.spec.ts') && f !== 'database.types.ts')
       out.push(p);
   }
