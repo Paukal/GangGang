@@ -841,3 +841,39 @@ html[data-app-wall='paint']::after {
   -webkit-touch-callout: none;
   user-select: none;
 }
+
+// Swipe right on a message to reply: the bubble follows the finger, a reply arrow appears
+// behind it and fills in once letting go will reply. Vertical scrolling stays with the page.
+.chat-message-body {
+  position: relative;
+  touch-action: pan-y;
+}
+.chat-swiping {
+  transform: translateX(var(--chat-swipe, 0));
+  transition: none !important;
+  &::before {
+    content: 'reply';
+    position: absolute;
+    inset-inline-start: calc(-1 * var(--chat-swipe, 0) + 4px);
+    inset-block-start: 50%;
+    translate: 0 -50%;
+    display: grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    border-radius: 50%;
+    font-family: 'Material Symbols Outlined';
+    font-size: 20px;
+    color: var(--mat-sys-on-surface-variant);
+    background: var(--mat-sys-surface-container-high);
+    opacity: var(--chat-swipe-o, 0);
+    pointer-events: none;
+  }
+}
+.chat-swipe-ready::before {
+  color: var(--mat-sys-on-primary);
+  background: var(--mat-sys-primary);
+}
+.chat-message-body:not(.chat-swiping) {
+  transition: transform 200ms ease;
+}

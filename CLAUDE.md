@@ -59,7 +59,8 @@ table up to date). Setup and deploy: `README.md`.
   inside its box instead of widening the page (phones zoom out otherwise).
 - No inline scripts or `on*=` attributes: the CSP (`web/public/_headers`) blocks them. New
   external origins (images, APIs, fonts) must be added to the CSP.
-  Icons: Material Symbols Outlined.
+  Icons: Material Symbols Outlined. The font only contains the icons the app uses: after using a
+  new icon name run `npm --prefix web run icons` (updates `src/index.html`; `lint` fails if stale).
 - UI text is English; keep strings simple so i18n can be added later.
 - Prettier is the formatter (`npm --prefix web run format`).
 

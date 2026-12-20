@@ -62,7 +62,7 @@ select is(
     
     'edit_message(uuid,text)','end_out(uuid)',
     'ensure_current_week(uuid)','ensure_future_week(uuid,date)',
-    'get_invitation(text)',
+    'get_invitation(text)','home_week(uuid)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)','join_call(uuid)','leave_call(uuid,boolean)',
     'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','open_direct_chat(uuid,uuid)',

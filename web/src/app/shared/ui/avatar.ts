@@ -12,26 +12,86 @@ import { PresenceService } from '../../core/presence.service';
 import { OutService } from '../../features/out/out.service';
 import { SUPABASE } from '../../core/supabase';
 
-/** Signed URLs for the private avatars bucket, cached and de-duplicated. */
+/**
+ * Signed URLs for the private avatars bucket.
+ * - Batched: pictures asked for in the same moment are signed in one request.
+ * - Kept on the device until shortly before they expire, so the same URL is reused across app
+ *   opens and the browser serves the picture from its cache instead of downloading it again.
+ */
 @Injectable({ providedIn: 'root' })
 export class AvatarUrlService {
   private readonly supabase = inject(SUPABASE);
+  private static readonly TTL_SECONDS = 60 * 60 * 24 * 3;
+  /** Stop using a URL half a day before it expires. */
+  private static readonly MARGIN_MS = 12 * 60 * 60 * 1000;
+  private static readonly STORE = 'gg-avatar-urls';
+  private static readonly MAX_STORED = 400;
+
   private readonly cache = new Map<string, { url: Promise<string | null>; expires: number }>();
-  private static readonly TTL_SECONDS = 60 * 60 * 12;
+  private pending = new Map<string, (url: string | null) => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(AvatarUrlService.STORE) ?? '{}') as Record<
+        string,
+        { u: string; e: number }
+      >;
+      const now = Date.now();
+      for (const [path, v] of Object.entries(saved))
+        if (v.e > now) this.cache.set(path, { url: Promise.resolve(v.u), expires: v.e });
+    } catch {
+      // Nothing saved yet, or storage is off.
+    }
+  }
 
   url(path: string): Promise<string | null> {
     const hit = this.cache.get(path);
     if (hit && hit.expires > Date.now()) return hit.url;
-    const url = this.supabase.storage
-      .from('avatars')
-      .createSignedUrl(path, AvatarUrlService.TTL_SECONDS)
-      .then(({ data }) => data?.signedUrl ?? null);
-    // Refresh well before the signed URL expires.
+    const url = new Promise<string | null>((resolve) => this.pending.set(path, resolve));
     this.cache.set(path, {
       url,
-      expires: Date.now() + (AvatarUrlService.TTL_SECONDS - 600) * 1000,
+      expires: Date.now() + AvatarUrlService.TTL_SECONDS * 1000 - AvatarUrlService.MARGIN_MS,
     });
+    this.timer ??= setTimeout(() => void this.flush(), 15);
     return url;
+  }
+
+  private async flush(): Promise<void> {
+    this.timer = null;
+    const batch = this.pending;
+    this.pending = new Map();
+    const paths = [...batch.keys()];
+    if (!paths.length) return;
+    const { data, error } = await this.supabase.storage
+      .from('avatars')
+      .createSignedUrls(paths, AvatarUrlService.TTL_SECONDS);
+    const byPath = new Map((data ?? []).map((d) => [d.path, d.signedUrl]));
+    for (const [path, resolve] of batch) {
+      const signed = (!error && byPath.get(path)) || null;
+      if (!signed) this.cache.delete(path); // try again next time
+      resolve(signed);
+    }
+    this.save();
+  }
+
+  private save(): void {
+    void Promise.all(
+      [...this.cache].map(async ([path, v]) => [path, await v.url, v.expires] as const),
+    ).then((entries) => {
+      const keep = entries
+        .filter(([, u]) => !!u)
+        .sort((a, b) => b[2] - a[2])
+        .slice(0, AvatarUrlService.MAX_STORED);
+      try {
+        localStorage.setItem(
+          AvatarUrlService.STORE,
+          JSON.stringify(Object.fromEntries(keep.map(([p, u, e]) => [p, { u, e }]))),
+        );
+      } catch {
+        // Storage full or off: just not kept.
+      }
+    });
   }
 }
 

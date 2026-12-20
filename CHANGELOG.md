@@ -7,6 +7,11 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.6.0 · 2026-12-20
+
+- Swipe a message to the right to reply to it, like Messenger.
+- Faster: the app downloads much less on first open (icons went from 465 KB to 22 KB), Home loads in fewer steps, and the other tabs are ready before you tap them.
+
 ## 6.5.0 · 2026-12-20
 
 - Tapping someone's picture always opens their "I'm out / I'm free" story when they have one; tapping their name opens their profile. On a profile, tapping the photo asks: View story or View profile photo.

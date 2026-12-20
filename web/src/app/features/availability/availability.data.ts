@@ -10,6 +10,17 @@ import type {
   Week,
   WeekSummary,
 } from './availability.model';
+import type { Assignment } from '../rotation/rotation.data';
+
+/** What `home_week` returns. */
+export interface HomeWeek {
+  week: Week;
+  summary: WeekSummary;
+  organizer: Assignment | null;
+  submitted: boolean;
+  has_week_event: boolean;
+  moods: MoodRow[];
+}
 
 @Injectable({ providedIn: 'root' })
 export class AvailabilityData {
@@ -20,6 +31,16 @@ export class AvailabilityData {
     const { data, error } = await this.supabase.rpc('ensure_current_week', { p_club_id: clubId });
     if (error) throw error;
     return data as Week;
+  }
+
+  /**
+   * Everything Home shows for the current week, in one request (creates the week if needed).
+   * Same data and same RLS as the separate queries.
+   */
+  async homeWeek(clubId: string): Promise<HomeWeek> {
+    const { data, error } = await this.supabase.rpc('home_week', { p_club_id: clubId });
+    if (error) throw error;
+    return data as unknown as HomeWeek;
   }
 
   /** A future week (created if nobody opened it yet). */

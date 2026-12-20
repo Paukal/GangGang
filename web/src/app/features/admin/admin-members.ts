@@ -52,7 +52,7 @@ export class AdminMembers {
     if (!clubId) return;
     this.loadError.set(false);
     try {
-      this.members.set(await this.data.list(clubId, ['invited', 'active', 'paused']));
+      this.members.set(await this.data.list(clubId, ['invited', 'active', 'paused'], true));
     } catch {
       this.loadError.set(true);
     }

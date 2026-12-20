@@ -29,14 +29,43 @@ export type MemberDetail = MemberRow & {
 export class MembersData {
   private readonly supabase = inject(SUPABASE);
 
-  async list(clubId: string, statuses: Enums<'member_status'>[]): Promise<MemberRow[]> {
+  /**
+   * The club's whole roster, shared by every screen for 30 s (Home, chat, stories… each asked
+   * for it separately before). Concurrent calls share one request.
+   */
+  private cache: { clubId: string; at: number; rows: Promise<MemberRow[]> } | null = null;
+  private static readonly TTL = 30_000;
+
+  /** Members with these statuses, sorted by name. `fresh` skips the shared copy (admin pages). */
+  async list(
+    clubId: string,
+    statuses: Enums<'member_status'>[],
+    fresh = false,
+  ): Promise<MemberRow[]> {
+    const c = this.cache;
+    if (fresh || !c || c.clubId !== clubId || Date.now() - c.at > MembersData.TTL) {
+      const rows = this.fetchAll(clubId);
+      this.cache = { clubId, at: Date.now(), rows };
+      rows.catch(() => {
+        if (this.cache?.rows === rows) this.cache = null;
+      });
+    }
+    const all = await this.cache!.rows;
+    return all.filter((m) => statuses.includes(m.status));
+  }
+
+  /** Drop the shared copy after a change (nickname, admin edits). */
+  invalidate(): void {
+    this.cache = null;
+  }
+
+  private async fetchAll(clubId: string): Promise<MemberRow[]> {
     const { data, error } = await this.supabase
       .from('club_members')
       .select(
         'id, user_id, role, status, member_since, profile:profiles!club_members_user_id_fkey(first_name, last_name, nickname, email, avatar_path, avatar_url, last_seen_at)',
       )
-      .eq('club_id', clubId)
-      .in('status', statuses);
+      .eq('club_id', clubId);
     if (error) throw error;
     return (data as unknown as MemberRow[]).sort((a, b) =>
       displayName(a.profile).localeCompare(displayName(b.profile), 'lt'),
@@ -64,5 +93,6 @@ export class MembersData {
       p_nickname: (nickname?.trim() || null) as string,
     });
     if (error) throw error;
+    this.invalidate();
   }
 }

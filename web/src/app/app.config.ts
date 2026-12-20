@@ -4,9 +4,11 @@ import {
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
 import {
+  PreloadAllModules,
   provideRouter,
   withComponentInputBinding,
   withInMemoryScrolling,
+  withPreloading,
   withViewTransitions,
 } from '@angular/router';
 import { provideServiceWorker } from '@angular/service-worker';
@@ -22,6 +24,9 @@ export const appConfig: ApplicationConfig = {
       withInMemoryScrolling({ scrollPositionRestoration: 'top' }),
       // Quick cross-fade between pages (skipped where unsupported or with reduced motion).
       withViewTransitions({ skipInitialTransition: true }),
+      // Download the other tabs' code in the background once the app is up, so the first tap
+      // on Chat, Events… doesn't wait for it.
+      withPreloading(PreloadAllModules),
     ),
     // sw.js wraps Angular's ngsw-worker.js and adds the app-icon badge.
     provideServiceWorker('sw.js', {

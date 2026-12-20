@@ -31,7 +31,7 @@ import {
   type Week,
   type WeekSummary,
 } from '../availability/availability.model';
-import { RotationData, type Assignment } from '../rotation/rotation.data';
+import type { Assignment } from '../rotation/rotation.data';
 import { EventCard } from '../events/event-card';
 import { TopComments } from '../availability/top-comments';
 import { ActivityFeed } from './activity-feed';
@@ -63,7 +63,6 @@ import { openOutViewer } from '../out/out-viewer.dialog';
 })
 export class Dashboard {
   private readonly availability = inject(AvailabilityData);
-  private readonly rotation = inject(RotationData);
   private readonly events = inject(EventsData);
   private readonly membersData = inject(MembersData);
   private readonly auth = inject(AuthService);
@@ -161,24 +160,20 @@ export class Dashboard {
     this.loading.set(true);
     this.loadError.set(false);
     try {
-      const week = await this.availability.ensureCurrentWeek(clubId);
-      const [summary, organizer, rows, pinned, weekEvents, moods, members] = await Promise.all([
-        this.availability.getSummary(week.id),
-        this.rotation.assignmentForWeek(week.id),
-        this.availability.getAvailability(week.id),
+      // One request for the week's data, alongside pinned events and the (shared) member list.
+      const [home, pinned, members] = await Promise.all([
+        this.availability.homeWeek(clubId),
         this.events.pinned(clubId),
-        this.events.forWeek(clubId, week.week_start),
-        this.availability.getMoods(week.id),
         this.membersData.list(clubId, ['active', 'paused']),
       ]);
-      this.moodRows.set(moods);
+      this.moodRows.set(home.moods);
       this.members.set(members);
       this.pinned.set(pinned);
-      this.hasWeekEvent.set(weekEvents.length > 0);
-      this.week.set(week);
-      this.summary.set(summary);
-      this.organizer.set(organizer);
-      this.submitted.set(rows.some((r) => r.user_id === this.myId()));
+      this.hasWeekEvent.set(home.has_week_event);
+      this.week.set(home.week);
+      this.summary.set(home.summary);
+      this.organizer.set(home.organizer);
+      this.submitted.set(home.submitted);
     } catch (e) {
       console.error(e);
       this.loadError.set(true);

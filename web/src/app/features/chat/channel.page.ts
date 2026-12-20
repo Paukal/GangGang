@@ -2560,11 +2560,26 @@ export class ChannelPage {
   }
 
   /** Long-press for touch screens that don't fire contextmenu (iOS). */
+  /** Swipe right on a message to reply (like Messenger). */
+  private swipe: { el: HTMLElement; m: Row; x: number; y: number; dx: number; on: boolean } | null =
+    null;
+  private static readonly SWIPE_REPLY = 56;
+
+  private canSwipeReply(m: Row): boolean {
+    return (
+      m.kind === 'user' && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived
+    );
+  }
+
   protected pressStart(e: PointerEvent, m: Row): void {
     if (e.pointerType !== 'touch') return;
     this.cancelPress();
     this.pressFired = false;
     this.pressAt = { x: e.clientX, y: e.clientY };
+    this.swipe =
+      this.canSwipeReply(m) && e.currentTarget instanceof HTMLElement
+        ? { el: e.currentTarget, m, x: e.clientX, y: e.clientY, dx: 0, on: false }
+        : null;
     this.pressTimer = setTimeout(() => {
       this.pressFired = true;
       this.openActions(m);
@@ -2575,10 +2590,45 @@ export class ChannelPage {
   protected pressMove(e: PointerEvent): void {
     if (this.pressAt && Math.hypot(e.clientX - this.pressAt.x, e.clientY - this.pressAt.y) > 10)
       this.cancelPress();
+    const sw = this.swipe;
+    if (!sw) return;
+    const dx = e.clientX - sw.x;
+    const dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        this.swipe = null; // scrolling
+        return;
+      }
+      if (dx < 12 || dx < Math.abs(dy) * 1.5) return;
+      sw.on = true;
+      sw.el.classList.add('chat-swiping');
+    }
+    // Follows the finger, then slows down past the reply point.
+    const t = ChannelPage.SWIPE_REPLY;
+    const move = Math.max(0, dx <= t ? dx : t + (dx - t) * 0.3);
+    const ready = move >= t;
+    if (ready && sw.dx < t) navigator.vibrate?.(8);
+    sw.dx = move;
+    sw.el.style.setProperty('--chat-swipe', `${Math.min(move, 90)}px`);
+    sw.el.style.setProperty('--chat-swipe-o', String(Math.min(1, move / t)));
+    sw.el.classList.toggle('chat-swipe-ready', ready);
+  }
+
+  /** Ends a swipe; true when it was one (so the tap/double-tap logic skips it). */
+  private endSwipe(): boolean {
+    const sw = this.swipe;
+    this.swipe = null;
+    if (!sw?.on) return false;
+    sw.el.classList.remove('chat-swiping', 'chat-swipe-ready');
+    sw.el.style.removeProperty('--chat-swipe');
+    sw.el.style.removeProperty('--chat-swipe-o');
+    if (sw.dx >= ChannelPage.SWIPE_REPLY) this.startReply(sw.m);
+    return true;
   }
 
   protected pressEnd(e?: PointerEvent, m?: Row): void {
     this.cancelPress();
+    if (this.endSwipe()) return;
     // Double tap (touch): ❤️, like Messenger.
     if (!e || !m || e.pointerType === 'mouse' || this.pressFired || isControl(e.target)) return;
     const now = Date.now();

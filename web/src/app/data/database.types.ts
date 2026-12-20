@@ -2489,6 +2489,7 @@ export type Database = {
         Returns: string;
       };
       get_invitation: { Args: { p_token: string }; Returns: Json };
+      home_week: { Args: { p_club_id: string }; Returns: Json };
       in_quiet_hours: { Args: { p_at?: string; p_user_id: string }; Returns: boolean };
       is_anniversary: { Args: { p_date: string; p_today: string }; Returns: boolean };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };

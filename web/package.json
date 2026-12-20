@@ -1,6 +1,6 @@
 {
   "name": "ganggang-web",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "scripts": {
     "ng": "ng",
     "prestart": "node scripts/set-env.mjs",
@@ -10,7 +10,8 @@
     "watch": "ng build --watch --configuration development",
     "pretest": "node scripts/set-env.mjs",
     "test": "ng test",
-    "lint": "prettier --check \"src/**/*.{ts,html,scss}\"",
+    "lint": "prettier --check \"src/**/*.{ts,html,scss}\" && node scripts/icons.mjs --check",
+    "icons": "node scripts/icons.mjs",
     "format": "prettier --write \"src/**/*.{ts,html,scss}\""
   },
   "private": true,
