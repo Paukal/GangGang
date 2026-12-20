@@ -8,12 +8,21 @@ import { ClubService } from '../../core/club.service';
 import { PageState } from '../../shared/ui/page-state';
 import { EventAccess, type CreateScope } from './event-access';
 import { EventCard } from './event-card';
+import { EventCalendar } from './event-calendar';
 import { EventsData } from './events.data';
 import type { EventView } from './events.model';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatButtonModule, MatIconModule, MatTabsModule, PageState, EventCard],
+  imports: [
+    RouterLink,
+    MatButtonModule,
+    MatIconModule,
+    MatTabsModule,
+    PageState,
+    EventCard,
+    EventCalendar,
+  ],
   template: `
     <header class="page-header row">
       <div>
@@ -67,6 +76,11 @@ import type { EventView } from './events.model';
             <app-page-state kind="loading" />
           }
         </div>
+      </mat-tab>
+      <mat-tab label="Calendar">
+        <ng-template matTabContent>
+          <app-event-calendar [myId]="myId()" />
+        </ng-template>
       </mat-tab>
     </mat-tab-group>
   `,

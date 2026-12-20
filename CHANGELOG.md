@@ -7,6 +7,25 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.0.0 · 2026-12-20
+
+- New "Your turn" card at the top of Home: everything waiting on you in one place (fill in your week, events to answer, polls to vote in, and your meet to create if you're the organizer), with buttons to do it right there.
+- "Same as last week": one tap fills in your week like last week, on Home, in Availability, and as a button on the availability notification.
+- Organizers: a new event starts on the best day from everyone's availability.
+- Undo: deleting a message or a photo comment, removing a reaction, unpinning or ending your story now shows "Undo" for a few seconds instead of asking first.
+- Search messages: in the Chat tab ("Search messages"), or in one chat from its ⋮ menu. Tap a result to jump to it.
+- Pin messages: long-press a message → Pin. Up to 5 per chat; they show at the top, tap to jump to them.
+- Notifications now stack per chat ("General · 4 new messages") instead of one per message.
+- More notification buttons (Android): "I'm coming" / "Can't today" on "I'm out" notifications, and "Same as last week" on availability reminders.
+- Share into GangGang from other apps (Android, installed app): Share → GangGang → pick a chat. Photos, videos and links land in the message box.
+- Pull down at the top of a page to refresh it.
+- Install help on Home: a one-tap Install button where the phone allows it, and the steps on iPhone.
+- New members get a short welcome: add a photo and nickname, fill in your week, turn on notifications.
+- Birthdays coming up in the next week show on Home.
+- Events have a Calendar tab: a month view with dots on days with events.
+- Bigger text: Profile → Appearance → Text size.
+- Home: the stories row sits a little closer to "Upcoming events".
+
 ## 6.6.0 · 2026-12-20
 
 - Swipe a message to the right to reply to it, like Messenger.

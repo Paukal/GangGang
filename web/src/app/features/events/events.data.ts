@@ -38,6 +38,20 @@ export class EventsData {
     return data as unknown as EventView[];
   }
 
+  /** Events starting in [from, to) (ISO instants), soonest first: the calendar month. */
+  async between(clubId: string, from: string, to: string): Promise<EventView[]> {
+    const { data, error } = await this.supabase
+      .from('events')
+      .select(EVENT_SELECT)
+      .eq('club_id', clubId)
+      .gte('starts_at', from)
+      .lt('starts_at', to)
+      .order('starts_at')
+      .limit(200);
+    if (error) throw error;
+    return data as unknown as EventView[];
+  }
+
   /** Past events, most recent first; page with `before` = last item's starts_at. */
   async past(clubId: string, before?: string, limit = 20): Promise<EventView[]> {
     const { data, error } = await this.supabase

@@ -159,6 +159,13 @@ export class OutService {
     this.all.update((list) => list.filter((s) => s.id !== id));
   }
 
+  /** Undo right after ending it (the database allows this for a few minutes). */
+  async reopen(id: string): Promise<void> {
+    const { error } = await this.supabase.rpc('reopen_out', { p_status_id: id });
+    if (error) throw error;
+    await this.load();
+  }
+
   /** My answer; null takes it back. Updates the screen straight away. */
   async respond(id: string, me: string, answer: OutAnswer | null): Promise<void> {
     const before = this.all();

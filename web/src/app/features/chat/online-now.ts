@@ -78,7 +78,7 @@ import { openOutViewer } from '../out/out-viewer.dialog';
     ul {
       display: flex;
       gap: 12px;
-      margin: 0 0 16px;
+      margin: 0 0 var(--online-now-gap, 16px);
       padding: 4px 4px 4px;
       list-style: none;
       overflow-x: auto;

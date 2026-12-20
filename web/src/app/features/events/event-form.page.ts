@@ -307,6 +307,10 @@ export class EventFormPage {
           this.form.controls.category.setValue(preset as EventCategory);
       }
       await this.loadSuggestions(clubId);
+      // New event: start on the best day, so the organizer only adds a title and place.
+      const best = this.suggestions()[0];
+      if (!this.editing() && best && !this.form.controls.date.value)
+        this.form.controls.date.setValue(best.date);
       this.state.set('ready');
     } catch (e) {
       console.error(e);

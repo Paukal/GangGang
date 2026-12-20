@@ -1,6 +1,6 @@
 {
   "name": "ganggang-web",
-  "version": "6.6.0",
+  "version": "7.0.0",
   "scripts": {
     "ng": "ng",
     "prestart": "node scripts/set-env.mjs",

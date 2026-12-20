@@ -8,32 +8,140 @@
   background: var(--mat-sys-surface-container-high);
 }
 
-.attention {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  margin-block-end: 12px;
+.todo {
+  margin-block-end: 16px;
+  padding: 12px 12px 4px;
   border-radius: 16px;
   background: var(--mat-sys-primary-container);
   color: var(--mat-sys-on-primary-container);
-  text-decoration: none;
 
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 4px 8px;
+    font: var(--mat-sys-title-small);
+  }
+  .count {
+    min-inline-size: 20px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 10px;
+    background: var(--mat-sys-primary);
+    color: var(--mat-sys-on-primary);
+    font: var(--mat-sys-label-small);
+    line-height: 20px;
+    text-align: center;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 4px;
+    border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  }
+  li:first-child {
+    border-block-start: 0;
+  }
+  li.warn mat-icon:first-child {
+    color: var(--mat-sys-tertiary);
+  }
+  .row {
+    flex: 1 1 180px;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .row:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
   .grow {
     flex: 1;
+    min-inline-size: 0;
     display: flex;
     flex-direction: column;
   }
-
-  &.warn {
-    background: var(--mat-sys-tertiary-container);
-    color: var(--mat-sys-on-tertiary-container);
+  .grow strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-
-  &:focus-visible {
-    outline: 2px solid var(--mat-sys-primary);
-    outline-offset: 2px;
+  .grow .muted {
+    color: inherit;
+    opacity: 0.8;
+    font: var(--mat-sys-body-small);
   }
+  .acts {
+    display: flex;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+  .act {
+    margin-inline-start: auto;
+  }
+  .chev {
+    opacity: 0.7;
+  }
+}
+
+.install {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 16px;
+  padding: 12px 4px 12px 12px;
+  border-radius: 16px;
+  background: var(--mat-sys-surface-container-high);
+
+  img {
+    border-radius: 10px;
+    flex-shrink: 0;
+  }
+  .grow {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font: var(--mat-sys-body-small);
+  }
+  .grow > strong {
+    font: var(--mat-sys-title-small);
+  }
+}
+
+.birthdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-end: 16px;
+}
+.bday {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: var(--mat-sys-tertiary-container);
+  color: var(--mat-sys-on-tertiary-container);
+  text-decoration: none;
+  font: var(--mat-sys-body-medium);
+}
+
+// Stories row: a little closer to "Upcoming events" (about the gap between Home's cards).
+app-online-now {
+  --online-now-gap: 10px;
 }
 
 .grid {

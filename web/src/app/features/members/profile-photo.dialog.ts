@@ -20,7 +20,7 @@ import {
 } from '../chat/message-actions.sheet';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName } from '../../core/club.service';
-import { NotifyService } from '../../core/notify.service';
+import { NotifyService, errorMessage } from '../../core/notify.service';
 import { shortAgo } from '../../core/presence.service';
 import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
 import { avatarPhotoKey, avatarPhotoSrc } from '../../shared/ui/photo-viewer';
@@ -531,17 +531,22 @@ export class ProfilePhotoDialog {
     this.box()?.nativeElement.focus();
   }
 
-  protected async remove(c: PhotoComment): Promise<void> {
+  protected remove(c: PhotoComment): void {
     const before = this.comments();
     // Deleting a comment also removes its replies.
     this.comments.set(before.filter((x) => x.id !== c.id && x.reply_to !== c.id));
     if (this.replyTo()?.id === c.id) this.replyTo.set(null);
-    try {
-      await this.social.deleteComment(c.id);
-    } catch (e) {
-      this.comments.set(before);
-      this.notify.error(e, 'Could not delete the comment.');
-    }
+    this.notify.deferred(
+      'Comment deleted',
+      async () => {
+        try {
+          await this.social.deleteComment(c.id);
+        } catch (e) {
+          throw new Error(errorMessage(e, 'Could not delete the comment.'));
+        }
+      },
+      () => this.comments.set(before),
+    );
   }
 }
 

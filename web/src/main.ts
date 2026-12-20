@@ -1,5 +1,7 @@
 import { bootstrapApplication } from '@angular/platform-browser';
 import { appConfig } from './app/app.config';
+// Catches the browser's install offer as early as possible (Home's Install button).
+import './app/core/install.service';
 import { App } from './app/app';
 
 bootstrapApplication(App, appConfig)

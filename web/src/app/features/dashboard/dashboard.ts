@@ -14,6 +14,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
+import { InstallService } from '../../core/install.service';
 import { PresenceService } from '../../core/presence.service';
 import {
   formatClubInstant,
@@ -23,7 +24,7 @@ import {
 } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
-import { AvailabilityData } from '../availability/availability.data';
+import { AvailabilityData, type HomeWeek } from '../availability/availability.data';
 import {
   DAY_LONG,
   moodEmoji,
@@ -37,7 +38,7 @@ import { TopComments } from '../availability/top-comments';
 import { ActivityFeed } from './activity-feed';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
-import type { EventView } from '../events/events.model';
+import type { EventView, RsvpState } from '../events/events.model';
 import { OutService } from '../out/out.service';
 import { OnlineNow } from '../chat/online-now';
 import { StoryTap } from '../out/story-tap';
@@ -85,6 +86,11 @@ export class Dashboard {
     { user_id: string; score: number; comment: string | null }[]
   >([]);
   protected readonly members = signal<MemberRow[]>([]);
+  protected readonly canRepeat = signal(false);
+  protected readonly rsvpPending = signal<HomeWeek['rsvp_pending']>([]);
+  protected readonly pollsPending = signal<HomeWeek['polls_pending']>([]);
+  private readonly birthdayRows = signal<HomeWeek['birthdays']>([]);
+  protected readonly busy = signal(false);
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly iAmOrganizer = computed(() => this.organizer()?.user_id === this.myId());
@@ -105,6 +111,33 @@ export class Dashboard {
       count: this.summary()!.days[d - 1].available,
     })),
   );
+  protected readonly needsAvailability = computed(() => this.weekOpen() && !this.submitted());
+  /** Everything waiting on me, for the "Your turn" card. */
+  protected readonly todoCount = computed(
+    () =>
+      (this.needsAvailability() ? 1 : 0) +
+      (this.needsReplacement() ? 1 : 0) +
+      (this.needsEvent() ? 1 : 0) +
+      this.rsvpPending().length +
+      this.pollsPending().length,
+  );
+  /** "Tomas · today", "Aistė · in 3 days". */
+  protected readonly birthdays = computed(() => {
+    const byId = new Map(this.members().map((m) => [m.user_id, m]));
+    const me = this.myId();
+    return this.birthdayRows()
+      .filter((b) => byId.has(b.user_id))
+      .map((b) => ({
+        user_id: b.user_id,
+        name: b.user_id === me ? 'Your' : displayName(byId.get(b.user_id)!.profile) + "'s",
+        when:
+          b.days === 0
+            ? 'birthday is today!'
+            : b.days === 1
+              ? 'birthday is tomorrow'
+              : `birthday is in ${b.days} days`,
+      }));
+  });
   /** Organizer without a meet planned for their week yet. */
   protected readonly needsEvent = computed(
     () => this.iAmOrganizer() && this.organizer()?.status === 'assigned' && !this.hasWeekEvent(),
@@ -112,6 +145,12 @@ export class Dashboard {
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
   protected readonly presence = inject(PresenceService);
+  protected readonly install = inject(InstallService);
+
+  protected async installApp(): Promise<void> {
+    if (await this.install.install())
+      this.notify.success('Installed: open GangGang from your home screen.');
+  }
 
   // ------------------------------------------------------------- I'm out / I'm free
   protected readonly outs = inject(OutService);
@@ -154,10 +193,48 @@ export class Dashboard {
     });
   }
 
-  async load(): Promise<void> {
+  protected when(iso: string): string {
+    return formatClubInstant(iso);
+  }
+
+  protected pollLink(p: HomeWeek['polls_pending'][number]): string[] {
+    return p.event_id ? ['/events', p.event_id] : ['/chat', p.slug ?? ''];
+  }
+
+  /** "Same as last week" straight from Home. */
+  protected async repeatLastWeek(): Promise<void> {
+    const week = this.week();
+    if (!week) return;
+    this.busy.set(true);
+    try {
+      await this.availability.repeatLastWeek(week.id);
+      this.submitted.set(true);
+      this.notify.success('Done: same days as last week. Change them in Availability.');
+      void this.load(true);
+    } catch (e) {
+      this.notify.error(e, 'Could not copy last week.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async rsvp(id: string, answer: RsvpState): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.events.setRsvp(id, answer);
+      this.rsvpPending.update((list) => list.filter((e) => e.id !== id));
+      this.notify.success(answer === 'attending' ? "You're going" : 'Saved: not going');
+    } catch (e) {
+      this.notify.error(e, 'Could not save your answer.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async load(quiet = false): Promise<void> {
     const clubId = this.club.clubId();
     if (!clubId) return;
-    this.loading.set(true);
+    if (!quiet) this.loading.set(true);
     this.loadError.set(false);
     try {
       // One request for the week's data, alongside pinned events and the (shared) member list.
@@ -174,6 +251,10 @@ export class Dashboard {
       this.summary.set(home.summary);
       this.organizer.set(home.organizer);
       this.submitted.set(home.submitted);
+      this.canRepeat.set(home.can_repeat);
+      this.rsvpPending.set(home.rsvp_pending ?? []);
+      this.pollsPending.set(home.polls_pending ?? []);
+      this.birthdayRows.set(home.birthdays ?? []);
     } catch (e) {
       console.error(e);
       this.loadError.set(true);

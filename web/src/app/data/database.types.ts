@@ -255,6 +255,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -278,6 +280,8 @@ export type Database = {
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
+          pinned_at?: string | null;
+          pinned_by?: string | null;
           reply_to?: string | null;
           sender_id?: string | null;
           updated_at?: string;
@@ -299,6 +303,8 @@ export type Database = {
           mentions?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
+          pinned_at?: string | null;
+          pinned_by?: string | null;
           reply_to?: string | null;
           sender_id?: string | null;
           updated_at?: string;
@@ -2220,6 +2226,7 @@ export type Database = {
         Returns: undefined;
       };
       compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
+      count_label: { Args: { p_n: number }; Returns: string };
       create_channel: {
         Args: {
           p_club_id: string;
@@ -2374,6 +2381,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -2626,6 +2635,8 @@ export type Database = {
       };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
+      reopen_out: { Args: { p_status_id: string }; Returns: undefined };
+      repeat_last_week: { Args: { p_week_id: string }; Returns: number };
       request_organizer_replacement: {
         Args: { p_note?: string; p_week_id: string };
         Returns: {
@@ -2690,6 +2701,16 @@ export type Database = {
       };
       schedule_minute: { Args: { p: Json }; Returns: number };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
+      search_messages: {
+        Args: { p_channel_id?: string; p_club_id: string; p_query: string };
+        Returns: {
+          body: string;
+          channel_id: string;
+          created_at: string;
+          id: string;
+          sender_id: string;
+        }[];
+      };
       send_big_emoji: {
         Args: { p_channel_id: string; p_client_id?: string; p_emoji: string; p_size: number };
         Returns: {
@@ -2709,6 +2730,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -2747,6 +2770,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -2785,6 +2810,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -2894,6 +2921,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      set_message_pin: { Args: { p_message_id: string; p_pinned: boolean }; Returns: undefined };
       set_mood_like: {
         Args: { p_author_id: string; p_liked: boolean; p_week_id: string };
         Returns: number;
@@ -3018,6 +3046,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;
@@ -3151,6 +3181,8 @@ export type Database = {
           mentions: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
           reply_to: string | null;
           sender_id: string | null;
           updated_at: string;

@@ -7,6 +7,8 @@ html {
   // ThemeService overrides this inline with 'light', 'dark' or 'light dark'.
   color-scheme: light dark;
   height: 100%;
+  // Pull-to-refresh is the app's own (the browser's would reload the whole app).
+  overscroll-behavior-y: contain;
   @include mat.theme(
     (
       color: (
@@ -751,6 +753,48 @@ html[data-app-wall='paint']::after {
 .chat-call-bar span {
   flex: 1;
   min-inline-size: 0;
+}
+
+/* Pinned messages: a bar under the chat header. */
+.chat-pin-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  margin-block: 8px 0;
+  padding: 6px 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-inline-start: 3px solid var(--mat-sys-primary);
+  border-radius: 12px;
+  background: var(--mat-sys-surface-container);
+  color: var(--mat-sys-on-surface);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.chat-pin-bar:focus-visible {
+  outline: 2px solid var(--mat-sys-primary);
+}
+.chat-pin-bar mat-icon {
+  color: var(--mat-sys-primary);
+  font-size: 20px;
+  inline-size: 20px;
+  block-size: 20px;
+}
+.chat-pin-text {
+  display: grid;
+  min-inline-size: 0;
+}
+.chat-pin-label {
+  color: var(--mat-sys-primary);
+  font: var(--mat-sys-label-medium);
+}
+.chat-pin-body {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--mat-sys-body-medium);
 }
 
 /* Calls: emoji reactions float up and fade, like likes on a live stream. */

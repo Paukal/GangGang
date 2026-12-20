@@ -55,6 +55,11 @@ import { OnlineNow } from './online-now';
       </div>
     </header>
 
+    <button type="button" class="search" (click)="search()">
+      <mat-icon aria-hidden="true">search</mat-icon>
+      Search messages
+    </button>
+
     <app-online-now />
 
     @if (chat.error()) {
@@ -193,6 +198,25 @@ import { OnlineNow } from './online-now';
       align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
+    }
+    .search {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      inline-size: 100%;
+      margin-block-end: 12px;
+      padding: 10px 16px;
+      box-sizing: border-box;
+      border: 0;
+      border-radius: 24px;
+      background: var(--mat-sys-surface-container-high);
+      color: var(--mat-sys-on-surface-variant);
+      font: var(--mat-sys-body-large);
+      text-align: start;
+      cursor: pointer;
+    }
+    .search:focus-visible {
+      outline: 2px solid var(--mat-sys-primary);
     }
     .head-actions {
       display: flex;
@@ -350,6 +374,28 @@ export class ChatListPage {
     } catch (e) {
       this.notify.error(e, 'Could not update the channel.');
     }
+  }
+
+  /** Search all chats; picking a result opens that chat at the message. */
+  protected async search(): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    const chats = (this.chat.channels() ?? []).map((c) => ({
+      id: c.id,
+      slug: c.slug,
+      name: c.kind === 'direct' ? this.peerName(c) : c.name,
+    }));
+    const names: Record<string, string> = {};
+    for (const m of this.members()) names[m.user_id] = displayName(m.profile);
+    const { openSearch } = await import('./search.dialog');
+    const pick = await openSearch(this.dialog, {
+      clubId,
+      chats,
+      names,
+      myId: this.club.membership()?.user_id ?? null,
+    });
+    if (pick)
+      void this.router.navigate(['/chat', pick.slug], { queryParams: { m: pick.messageId } });
   }
 
   /** Any active member can create channels. */

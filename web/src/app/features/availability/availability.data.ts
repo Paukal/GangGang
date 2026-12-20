@@ -20,6 +20,20 @@ export interface HomeWeek {
   submitted: boolean;
   has_week_event: boolean;
   moods: MoodRow[];
+  /** I filled in all of last week, so "Same as last week" works. */
+  can_repeat: boolean;
+  /** Upcoming events (next 14 days) I haven't answered. */
+  rsvp_pending: { id: string; title: string; starts_at: string }[];
+  /** Open polls I haven't voted in (chat polls have a slug, event polls an event_id). */
+  polls_pending: {
+    id: string;
+    question: string;
+    slug: string | null;
+    kind: string | null;
+    event_id: string | null;
+  }[];
+  /** Birthdays today (0) and in the next 7 days. */
+  birthdays: { user_id: string; days: number }[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -41,6 +55,12 @@ export class AvailabilityData {
     const { data, error } = await this.supabase.rpc('home_week', { p_club_id: clubId });
     if (error) throw error;
     return data as unknown as HomeWeek;
+  }
+
+  /** Copies my answers from last week into this week (moods aren't copied). */
+  async repeatLastWeek(weekId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('repeat_last_week', { p_week_id: weekId });
+    if (error) throw error;
   }
 
   /** A future week (created if nobody opened it yet). */

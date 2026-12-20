@@ -84,6 +84,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/members/members').then((m) => m.MembersPage),
       },
       {
+        // "Share → GangGang" from another app (the service worker stores it, then opens this).
+        path: 'share',
+        title: 'Share · GangGang',
+        loadComponent: () => import('./features/chat/share.page').then((m) => m.SharePage),
+      },
+      {
         path: 'chat/:slug',
         title: 'Chat · GangGang',
         loadComponent: () => import('./features/chat/channel.page').then((m) => m.ChannelPage),

@@ -393,8 +393,10 @@ export class OutViewerDialog {
   protected async end(s: OutStatus): Promise<void> {
     try {
       await this.outs.end(s.id);
-      this.notify.success('Ended');
       this.ref.close();
+      this.notify.undoable('Your story was removed', () =>
+        this.outs.reopen(s.id).catch((e) => this.notify.error(e, 'Could not bring it back.')),
+      );
     } catch (e) {
       this.notify.error(e, 'Could not end it.');
     }

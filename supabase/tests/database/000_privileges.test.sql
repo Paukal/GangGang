@@ -67,14 +67,14 @@ select is(
     'is_club_member(uuid)','join_call(uuid)','leave_call(uuid,boolean)',
     'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','open_direct_chat(uuid,uuid)',
     'override_organizer(uuid,uuid)',
-    'preview_rotation(uuid,integer)',
+    'preview_rotation(uuid,integer)','reopen_out(uuid)','repeat_last_week(uuid)',
     
     'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_out(uuid,text)',
     'revoke_invitation(uuid)',
-    'save_push_subscription(text,text,text,text)',
+    'save_push_subscription(text,text,text,text)','search_messages(uuid,text,uuid)',
     
     'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid)','send_test_push()',
-    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_nickname(uuid,text)',
+    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_message_pin(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',

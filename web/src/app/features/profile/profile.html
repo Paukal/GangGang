@@ -96,6 +96,17 @@
       <mat-button-toggle value="light">Light</mat-button-toggle>
       <mat-button-toggle value="dark">Dark</mat-button-toggle>
     </mat-button-toggle-group>
+    <h3 class="wall-title">Text size</h3>
+    <mat-button-toggle-group
+      aria-label="Text size"
+      [value]="theme.textSize()"
+      (change)="theme.setTextSize($event.value)"
+      hideSingleSelectionIndicator
+    >
+      <mat-button-toggle value="normal">Normal</mat-button-toggle>
+      <mat-button-toggle value="large"><span class="ts-large">Large</span></mat-button-toggle>
+      <mat-button-toggle value="larger"><span class="ts-larger">Larger</span></mat-button-toggle>
+    </mat-button-toggle-group>
     <h3 class="wall-title">App wallpaper</h3>
     <mat-button-toggle-group
       aria-label="App wallpaper"

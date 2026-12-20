@@ -7,6 +7,14 @@ import type { Json, Tables } from '../../data/database.types';
 export type Channel = Tables<'chat_channels'>;
 /** A chat message (without the server-only `message_preview` helper the types list). */
 export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
+/** A message found by search. */
+export interface SearchHit {
+  id: string;
+  channel_id: string;
+  sender_id: string | null;
+  body: string;
+  created_at: string;
+}
 /** One person's reaction to a message; emoji null = removed. */
 export type Reaction = Pick<
   Tables<'chat_reactions'>,
@@ -152,6 +160,39 @@ export class ChatData {
     const { data, error } = await q;
     if (error) throw error;
     return data;
+  }
+
+  /** Pinned messages of a chat, newest pin first (at most 5). */
+  async pinned(channelId: string): Promise<Message[]> {
+    const { data, error } = await this.supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('channel_id', channelId)
+      .not('pinned_at', 'is', null)
+      .is('deleted_at', null)
+      .order('pinned_at', { ascending: false })
+      .limit(5);
+    if (error) throw error;
+    return data;
+  }
+
+  async setPin(messageId: string, pinned: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_message_pin', {
+      p_message_id: messageId,
+      p_pinned: pinned,
+    });
+    if (error) throw error;
+  }
+
+  /** Messages containing `query` (at least 2 characters), newest first, max 50. */
+  async search(clubId: string, query: string, channelId?: string | null): Promise<SearchHit[]> {
+    const { data, error } = await this.supabase.rpc('search_messages', {
+      p_club_id: clubId,
+      p_query: query,
+      ...(channelId ? { p_channel_id: channelId } : {}),
+    });
+    if (error) throw error;
+    return (data ?? []) as SearchHit[];
   }
 
   /** Messages created or changed after `since` (backfill after reconnecting). */

@@ -29,36 +29,146 @@
     }
   </section>
 
-  <!-- Needs attention -->
-  @if (weekOpen() && !submitted()) {
-    <a class="attention" routerLink="/availability">
-      <mat-icon>event_available</mat-icon>
-      <span class="grow">
-        <strong>Share your availability</strong>
-        <span class="muted">Deadline {{ deadline() }}</span>
-      </span>
-      <mat-icon>chevron_right</mat-icon>
-    </a>
+  @if (todoCount()) {
+    <section class="todo" aria-labelledby="todo-title">
+      <h2 id="todo-title">
+        Your turn
+        <span class="count">{{ todoCount() }}</span>
+      </h2>
+      <ul>
+        @if (needsAvailability()) {
+          <li>
+            <a class="row" routerLink="/availability">
+              <mat-icon aria-hidden="true">event_available</mat-icon>
+              <span class="grow">
+                <strong>Share your availability</strong>
+                <span class="muted">Deadline {{ deadline() }}</span>
+              </span>
+            </a>
+            @if (canRepeat()) {
+              <button
+                mat-stroked-button
+                type="button"
+                class="act"
+                [disabled]="busy()"
+                (click)="repeatLastWeek()"
+              >
+                Same as last week
+              </button>
+            } @else {
+              <mat-icon class="chev" aria-hidden="true">chevron_right</mat-icon>
+            }
+          </li>
+        }
+        @if (needsReplacement()) {
+          <li class="warn">
+            <a class="row" routerLink="/rotation">
+              <mat-icon aria-hidden="true">sos</mat-icon>
+              <span class="grow">
+                <strong>This week's organizer needs a replacement</strong>
+                <span class="muted">Can you take over?</span>
+              </span>
+            </a>
+            <mat-icon class="chev" aria-hidden="true">chevron_right</mat-icon>
+          </li>
+        }
+        @if (needsEvent()) {
+          <li>
+            <a class="row" routerLink="/events/new">
+              <mat-icon aria-hidden="true">star</mat-icon>
+              <span class="grow">
+                <strong>You're organizing this week</strong>
+                <span class="muted">
+                  {{ bestDays().length ? 'Best day: ' + bestDays()[0].name : 'Create the meet' }}
+                </span>
+              </span>
+            </a>
+            <a mat-flat-button class="act" routerLink="/events/new">Create</a>
+          </li>
+        }
+        @for (e of rsvpPending(); track e.id) {
+          <li>
+            <a class="row" [routerLink]="['/events', e.id]">
+              <mat-icon aria-hidden="true">event</mat-icon>
+              <span class="grow">
+                <strong>{{ e.title }}</strong>
+                <span class="muted">{{ when(e.starts_at) }} · are you going?</span>
+              </span>
+            </a>
+            <span class="acts">
+              <button
+                mat-flat-button
+                type="button"
+                [disabled]="busy()"
+                (click)="rsvp(e.id, 'attending')"
+              >
+                Going
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="busy()"
+                (click)="rsvp(e.id, 'not_attending')"
+              >
+                Can't
+              </button>
+            </span>
+          </li>
+        }
+        @for (p of pollsPending(); track p.id) {
+          <li>
+            <a class="row" [routerLink]="pollLink(p)">
+              <mat-icon aria-hidden="true">ballot</mat-icon>
+              <span class="grow">
+                <strong>{{ p.question }}</strong>
+                <span class="muted">Poll · tap to vote</span>
+              </span>
+            </a>
+            <mat-icon class="chev" aria-hidden="true">chevron_right</mat-icon>
+          </li>
+        }
+      </ul>
+    </section>
   }
-  @if (needsReplacement()) {
-    <a class="attention warn" routerLink="/rotation">
-      <mat-icon>sos</mat-icon>
-      <span class="grow">
-        <strong>This week's organizer needs a replacement</strong>
-        <span>Can you take over?</span>
-      </span>
-      <mat-icon>chevron_right</mat-icon>
-    </a>
+
+  @if (install.offer(); as offer) {
+    <section class="install" aria-label="Install the app">
+      <img src="icons/icon-96x96.png" alt="" width="40" height="40" />
+      <div class="grow">
+        <strong>Get GangGang on your home screen</strong>
+        @if (offer === 'button') {
+          <span>It opens like an app, with notifications.</span>
+        } @else {
+          <span>
+            Tap
+            <mat-icon inline aria-label="Share">ios_share</mat-icon>
+            Share, then
+            <strong>Add to Home Screen</strong>
+            . Notifications only work from there.
+          </span>
+        }
+      </div>
+      @if (offer === 'button') {
+        <button mat-flat-button type="button" (click)="installApp()">Install</button>
+      }
+      <button mat-icon-button type="button" aria-label="Not now" (click)="install.dismiss()">
+        <mat-icon>close</mat-icon>
+      </button>
+    </section>
   }
-  @if (needsEvent()) {
-    <a class="attention" routerLink="/events/new">
-      <mat-icon>star</mat-icon>
-      <span class="grow">
-        <strong>You're organizing this week</strong>
-        <span class="muted">Pick one of the best days and create the event.</span>
-      </span>
-      <mat-icon>chevron_right</mat-icon>
-    </a>
+
+  @if (birthdays().length) {
+    <section class="birthdays" aria-label="Birthdays">
+      @for (b of birthdays(); track b.user_id) {
+        <a class="bday" [routerLink]="['/members', b.user_id]">
+          <span aria-hidden="true">🎂</span>
+          <span>
+            <strong>{{ b.name }}</strong>
+            {{ b.when }}
+          </span>
+        </a>
+      }
+    </section>
   }
 
   <section class="grid" aria-label="This week">

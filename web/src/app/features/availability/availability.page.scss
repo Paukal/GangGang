@@ -38,6 +38,7 @@
 
 .quick {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-block-end: 12px;
 }

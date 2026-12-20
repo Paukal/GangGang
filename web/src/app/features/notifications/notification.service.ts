@@ -1,4 +1,5 @@
 import { Injectable, effect, inject, signal, untracked } from '@angular/core';
+import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
 import { Router } from '@angular/router';
@@ -184,17 +185,6 @@ function waitFor(ready: () => boolean): Promise<void> {
     const check = () => (ready() ? resolve() : setTimeout(check, 200));
     check();
   });
-}
-
-function isIos(): boolean {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent);
-}
-
-function isStandalone(): boolean {
-  return (
-    matchMedia('(display-mode: standalone)').matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true
-  );
 }
 
 /** Does the subscription use this VAPID public key (base64url)? */

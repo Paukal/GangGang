@@ -194,20 +194,29 @@ export class AvailabilityPage {
   }
 
   /** Future weeks: copy my answers from this week. */
-  protected async sameAsThisWeek(): Promise<void> {
+  protected sameAsThisWeek(): Promise<void> {
+    return this.copyFrom(this.currentWeek, "You haven't filled in this week yet.");
+  }
+
+  /** This week: copy my answers from last week (Submit saves them). */
+  protected sameAsLastWeek(): Promise<void> {
+    return this.copyFrom(addDays(this.ws(), -7), "You didn't fill in last week.");
+  }
+
+  private async copyFrom(weekStart: string, missing: string): Promise<void> {
     const clubId = this.club.clubId();
     const me = this.myId();
     if (!clubId || !me) return;
     try {
-      const days = await this.data.myDays(clubId, this.currentWeek, me);
+      const days = await this.data.myDays(clubId, weekStart, me);
       if (!days) {
-        this.notify.success("You haven't filled in this week yet.");
+        this.notify.success(missing);
         return;
       }
       this.draft.set(Object.fromEntries(DAYS.map((d) => [d, days[d] ?? null])) as DayDraft);
       this.dirty.set(true);
     } catch (e) {
-      this.notify.error(e, 'Could not copy this week.');
+      this.notify.error(e, 'Could not copy those answers.');
     }
   }
 

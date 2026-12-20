@@ -80,6 +80,11 @@
               <button mat-stroked-button type="button" (click)="sameAsThisWeek()">
                 Same as this week
               </button>
+            } @else {
+              <button mat-stroked-button type="button" (click)="sameAsLastWeek()">
+                <mat-icon>history</mat-icon>
+                Same as last week
+              </button>
             }
           </div>
         }

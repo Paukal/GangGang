@@ -25,6 +25,8 @@ export interface MessageActionsData {
   canReply?: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  /** Offer "Pin" or "Unpin" (null: neither). */
+  pin?: 'pin' | 'unpin' | null;
   /** Who reacted with what (names already resolved). */
   reactors: { name: string; emoji: string }[];
 }
@@ -35,7 +37,8 @@ export type MessageAction =
   | { type: 'copy' }
   | { type: 'forward' }
   | { type: 'edit' }
-  | { type: 'delete' };
+  | { type: 'delete' }
+  | { type: 'pin' };
 
 /** Long-press / hover sheet for a chat message: react, copy, edit, delete. */
 @Component({
@@ -100,7 +103,14 @@ export type MessageAction =
           }
         </ul>
       }
-      @if (data.canReply || data.canCopy || data.canForward || data.canEdit || data.canDelete) {
+      @if (
+        data.canReply ||
+        data.canCopy ||
+        data.canForward ||
+        data.canEdit ||
+        data.canDelete ||
+        data.pin
+      ) {
         <mat-action-list>
           @if (data.canReply) {
             <button mat-list-item type="button" (click)="done({ type: 'reply' })">
@@ -118,6 +128,14 @@ export type MessageAction =
             <button mat-list-item type="button" (click)="done({ type: 'forward' })">
               <mat-icon matListItemIcon>forward</mat-icon>
               <span matListItemTitle>Forward</span>
+            </button>
+          }
+          @if (data.pin) {
+            <button mat-list-item type="button" (click)="done({ type: 'pin' })">
+              <mat-icon matListItemIcon>
+                {{ data.pin === 'pin' ? 'push_pin' : 'keep_off' }}
+              </mat-icon>
+              <span matListItemTitle>{{ data.pin === 'pin' ? 'Pin' : 'Unpin' }}</span>
             </button>
           }
           @if (data.canEdit) {

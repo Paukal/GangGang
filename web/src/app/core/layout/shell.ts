@@ -1,5 +1,12 @@
 import { Logo } from '../../shared/ui/logo';
-import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CallService } from '../../features/calls/call.service';
@@ -11,12 +18,16 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { PresenceService } from '../presence.service';
 import { LiveLocationService } from '../../features/chat/live-location.service';
 import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
-import { ClubService, displayName } from '../club.service';
+import { ClubService, displayName, shortName } from '../club.service';
+import { MatDialog } from '@angular/material/dialog';
+import { firstValueFrom } from 'rxjs';
 import { ThemeService } from '../theme.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
+import { PullToRefresh } from './pull-to-refresh';
+import { InstallService } from '../install.service';
 
 type BadgeNavigator = Navigator & {
   setAppBadge?: (n?: number) => Promise<void>;
@@ -28,6 +39,8 @@ function setAppBadge(count: number): void {
   if (!nav.setAppBadge || !nav.clearAppBadge) return;
   void (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge()).catch(() => {});
 }
+
+const WELCOME_KEY = 'gg-welcome-seen';
 
 interface NavItem {
   path: string;
@@ -51,6 +64,7 @@ interface NavItem {
     Avatar,
     CallScreen,
     IncomingCall,
+    PullToRefresh,
   ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
@@ -73,9 +87,43 @@ export class Shell {
     { path: '/profile', label: 'Profile', icon: 'person' },
   ];
 
+  /** Bumped by pull-to-refresh to re-create the page. */
+  protected readonly pageKey = signal(0);
+  /** In a chat (it scrolls by itself and loads older messages at the top): no pull-to-refresh. */
+  protected readonly inChat = signal(false);
+
+  protected refreshPage(): void {
+    this.pageKey.update((k) => k + 1);
+    void this.chat.refresh();
+    void this.notifications.refreshCount();
+  }
+
+  private readonly dialog = inject(MatDialog);
+
+  /** Once per phone, for members who joined in the last 2 weeks. Resolves true if shown. */
+  private async welcomeIfNew(): Promise<boolean> {
+    if (localStorage.getItem(WELCOME_KEY)) return false;
+    for (let i = 0; i < 40 && !this.clubService.membership(); i++)
+      await new Promise((r) => setTimeout(r, 250));
+    const since = this.clubService.membership()?.member_since;
+    if (!since || Date.now() - Date.parse(since) > 14 * 86_400_000) return false;
+    localStorage.setItem(WELCOME_KEY, '1');
+    await this.notifications.refreshPushState().catch(() => undefined);
+    const { WelcomeDialog } = await import('../../shared/ui/welcome.dialog');
+    const ref = this.dialog.open(WelcomeDialog, {
+      data: { firstName: shortName(this.profile()) },
+      maxWidth: '420px',
+      autoFocus: 'dialog',
+    });
+    await firstValueFrom(ref.afterClosed());
+    return true;
+  }
+
   constructor() {
     // Starts online status for the signed-in member.
     inject(PresenceService);
+    // Keeps the browser's install offer for Home's "Install GangGang" button.
+    inject(InstallService);
     // A live location share still running (from before the app closed) keeps moving.
     const live = inject(LiveLocationService);
     // Club emoji show in messages, reactions and photo reactions everywhere.
@@ -97,6 +145,7 @@ export class Shell {
     const router = inject(Router);
     router.events.pipe(takeUntilDestroyed()).subscribe((e) => {
       if (!(e instanceof NavigationEnd)) return;
+      this.inChat.set(/^\/chat\/(?!members\/)[^/?#]+/.test(e.urlAfterRedirects));
       const tree = router.parseUrl(e.urlAfterRedirects);
       const callId = tree.queryParams['call'];
       if (typeof callId !== 'string') return;
@@ -110,8 +159,11 @@ export class Shell {
     // while the app is closed; this keeps it right while it's open).
     effect(() => setAppBadge(this.notifications.unread() + this.chat.unreadTotal()));
     // After an update: "What's new" once; then ask for notifications (every open until on).
+    // A new member gets the welcome instead (it ends with turning notifications on).
     void inject(VersionService)
       .whatsNewOnOpen()
-      .finally(() => void this.notifications.promptOnOpen());
+      .finally(async () => {
+        if (!(await this.welcomeIfNew())) void this.notifications.promptOnOpen();
+      });
   }
 }

@@ -28,10 +28,10 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, shortName } from '../../core/club.service';
-import { NotifyService } from '../../core/notify.service';
+import { NotifyService, errorMessage } from '../../core/notify.service';
+import { ShareService } from '../../core/share.service';
 import { formatClubInstant, formatDate, localDate } from '../../shared/time/club-time';
 import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
-import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { PollCard } from '../polls/poll-card';
@@ -324,6 +324,10 @@ interface Item {
             <mat-icon>photo_library</mat-icon>
             Media
           </button>
+          <button mat-menu-item type="button" (click)="openSearch()">
+            <mat-icon>search</mat-icon>
+            Search
+          </button>
           <button mat-menu-item type="button" (click)="markUnread()">
             <mat-icon>mark_chat_unread</mat-icon>
             Mark as unread
@@ -366,6 +370,26 @@ interface Item {
           (change)="pickedChannelPhoto($event)"
         />
       </header>
+
+      @if (pinShown(); as pin) {
+        <button
+          type="button"
+          class="chat-pin-bar"
+          (click)="nextPin()"
+          [attr.aria-label]="'Pinned message: ' + pinText(pin) + '. Tap to see it'"
+        >
+          <mat-icon aria-hidden="true">push_pin</mat-icon>
+          <span class="chat-pin-text">
+            <span class="chat-pin-label">
+              Pinned
+              @if (pins().length > 1) {
+                · {{ (pinIndex() % pins().length) + 1 }} of {{ pins().length }}
+              }
+            </span>
+            <span class="chat-pin-body">{{ pinText(pin) }}</span>
+          </span>
+        </button>
+      }
 
       @if (activeCall(); as ac) {
         @if (calls.call()?.id !== ac.id) {
@@ -1294,12 +1318,21 @@ export class ChannelPage {
   protected readonly club = inject(ClubService);
 
   readonly slug = input.required<string>();
+  /** ?m=<message id>: open the chat at that message (from search). */
+  readonly m = input<string | undefined>();
 
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
 
   protected readonly channel = signal<Channel | null>(null);
   protected readonly messages = signal<Row[]>([]);
+  /** Pinned messages (newest pin first), also ones older than what's loaded. */
+  protected readonly pins = signal<Message[]>([]);
+  protected readonly pinIndex = signal(0);
+  protected readonly pinShown = computed(() => {
+    const list = this.pins();
+    return list.length ? list[this.pinIndex() % list.length] : null;
+  });
   protected readonly members = signal<Map<string, MemberRow>>(new Map());
   protected readonly notFound = signal(false);
   protected readonly loadError = signal(false);
@@ -1439,6 +1472,7 @@ export class ChannelPage {
 
   protected readonly presence = inject(PresenceService);
   private readonly router = inject(Router);
+  private readonly share = inject(ShareService);
   protected readonly theme = inject(ThemeService);
   protected readonly calls = inject(CallService);
   /** A call running in this chat right now. */
@@ -1782,6 +1816,22 @@ export class ChannelPage {
             this.typingLink.typing$.subscribe((uid) => this.markTyping(uid));
           }
           void this.loadPolls();
+          void this.loadPins(channel.id);
+          // Shared from another app: into the message box, ready to send.
+          const shared = this.share.take();
+          if (shared) {
+            if (shared.text) {
+              const now = this.form.controls.body.value;
+              this.form.controls.body.setValue(now ? `${now} ${shared.text}` : shared.text);
+              this.saveDraft();
+            }
+            void this.addFiles(shared.files);
+          }
+          const target = untracked(() => this.m());
+          if (target) {
+            void this.router.navigate([], { queryParams: { m: null }, replaceUrl: true });
+            void this.jumpToMessage(target);
+          }
           pollSub = this.pollsData
             .changes(clubId, `chat:${channel.id}`)
             .pipe(debounceTime(250))
@@ -1935,6 +1985,16 @@ export class ChannelPage {
   /** Inserts or replaces a message (from realtime, backfill or a send result). */
   private upsert(m: Message): void {
     if (m.channel_id !== this.channel()?.id) return;
+    this.syncPin(m);
+    // A change to an old message that isn't loaded (e.g. someone pinned it): nothing to show.
+    const oldest = this.messages().find((x) => !x.pending && !x.failed);
+    if (
+      this.hasOlder() &&
+      oldest &&
+      m.created_at < oldest.created_at &&
+      !this.messages().some((x) => x.id === m.id)
+    )
+      return;
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -2194,6 +2254,8 @@ export class ChannelPage {
       location: null,
       live_until: null,
       emoji_size: this.takeEmojiSize(body),
+      pinned_at: null,
+      pinned_by: null,
       localPhotos: picked.map((p) =>
         p.audio
           ? {
@@ -2443,7 +2505,11 @@ export class ChannelPage {
       ariaLabel: 'Reactions',
     });
     ref.afterDismissed().subscribe((result) => {
-      if (result === 'remove' && !this.channel()?.is_archived) void this.react(m, null);
+      if (result === 'remove' && !this.channel()?.is_archived) {
+        const before = this.myReaction(m);
+        void this.react(m, null);
+        if (before) this.notify.undoable('Reaction removed', () => this.react(m, before));
+      }
     });
   }
 
@@ -2475,6 +2541,7 @@ export class ChannelPage {
       canReply: user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
       canEdit: user && mine && !m.location,
       canDelete: user && (mine || this.club.isAdmin()),
+      pin: user && !this.channel()?.is_archived ? (m.pinned_at ? 'unpin' : 'pin') : null,
       reactors: byUser
         ? [...byUser.entries()].map(([uid, emoji]) => ({
             name: uid === this.myId() ? 'You' : this.nameOf(uid),
@@ -2496,7 +2563,8 @@ export class ChannelPage {
           if (this.clipboard.copy(m.body)) this.notify.success('Copied');
         } else if (a.type === 'forward') void this.forward(m);
         else if (a.type === 'edit') this.startEdit(m);
-        else if (a.type === 'delete') void this.remove(m);
+        else if (a.type === 'delete') this.remove(m);
+        else if (a.type === 'pin') void this.togglePin(m);
       });
   }
 
@@ -2678,6 +2746,11 @@ export class ChannelPage {
     const input = e.target as HTMLInputElement;
     const files = [...(input.files ?? [])];
     input.value = '';
+    await this.addFiles(files);
+  }
+
+  /** Photos and videos into the message being written (gallery, or shared from another app). */
+  private async addFiles(files: File[]): Promise<void> {
     if (!files.length) return;
     const room = 2 - this.picked().length;
     if (files.length > room) this.notify.success('Up to 2 photos or videos per message.');
@@ -2953,12 +3026,109 @@ export class ChannelPage {
   protected jumpTo(id: string): void {
     const el = this.host.nativeElement.querySelector<HTMLElement>(`[data-mid="${id}"]`);
     if (!el) {
-      this.notify.success('That message is further up: scroll up to load older messages.');
+      void this.jumpToMessage(id);
       return;
     }
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     this.flashId.set(id);
     setTimeout(() => this.flashId.update((x) => (x === id ? null : x)), 1600);
+  }
+
+  /** Scrolls to a message, loading older pages until it's there (up to ~1000 messages back). */
+  protected async jumpToMessage(id: string): Promise<void> {
+    for (let i = 0; i < 20 && !this.messages().some((x) => x.id === id); i++) {
+      if (!this.hasOlder()) break;
+      if (this.loadingOlder()) await new Promise((r) => setTimeout(r, 150));
+      else await this.loadOlder();
+    }
+    if (!this.messages().some((x) => x.id === id)) {
+      this.notify.success('That message is no longer here.');
+      return;
+    }
+    this.stickToBottom = false;
+    await new Promise<void>((r) => afterNextRender(() => r(), { injector: this.injector }));
+    const el = this.host.nativeElement.querySelector<HTMLElement>(`[data-mid="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    this.flashId.set(id);
+    setTimeout(() => this.flashId.update((x) => (x === id ? null : x)), 1600);
+  }
+
+  // ------------------------------------------------------------- pins
+
+  private async loadPins(channelId: string): Promise<void> {
+    try {
+      const list = await this.data.pinned(channelId);
+      if (this.channel()?.id === channelId) this.pins.set(list);
+    } catch (e) {
+      console.warn('Could not load pinned messages', e);
+    }
+  }
+
+  /** Keeps the pinned list in step with a changed message. */
+  private syncPin(m: Message): void {
+    const was = this.pins().some((p) => p.id === m.id);
+    const is = !!m.pinned_at && !m.deleted_at;
+    if (!was && !is) return;
+    this.pins.update((list) => {
+      const rest = list.filter((p) => p.id !== m.id);
+      return is
+        ? [...rest, m].sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
+        : rest;
+    });
+  }
+
+  protected pinText(m: Message): string {
+    const text = m.body.trim() || mediaPreview(m);
+    const who = m.sender_id === this.myId() ? 'You' : this.nameOf(m.sender_id ?? '');
+    return `${who}: ${text}`;
+  }
+
+  /** Tap the pinned bar: go to that message, and the next tap shows the next pin. */
+  protected nextPin(): void {
+    const pin = this.pinShown();
+    if (!pin) return;
+    void this.jumpToMessage(pin.id);
+    this.pinIndex.update((i) => i + 1);
+  }
+
+  private async togglePin(m: Row): Promise<void> {
+    const pinned = !m.pinned_at;
+    try {
+      await this.data.setPin(m.id, pinned);
+      const stamp = pinned ? new Date().toISOString() : null;
+      const me = this.myId();
+      this.messages.update((list) =>
+        list.map((x) =>
+          x.id === m.id ? { ...x, pinned_at: stamp, pinned_by: pinned ? me : null } : x,
+        ),
+      );
+      this.syncPin({ ...m, pinned_at: stamp, pinned_by: pinned ? me : null });
+      this.pinIndex.set(0);
+      if (pinned) this.notify.success('Pinned to the top of this chat');
+      else this.notify.undoable('Unpinned', () => this.togglePin({ ...m, pinned_at: null }));
+    } catch (e) {
+      this.notify.error(e, pinned ? 'Could not pin it.' : 'Could not unpin it.');
+    }
+  }
+
+  // ------------------------------------------------------------- search
+
+  protected async openSearch(): Promise<void> {
+    const channel = this.channel();
+    const clubId = this.club.clubId();
+    if (!channel || !clubId) return;
+    const names: Record<string, string> = {};
+    for (const id of this.members().keys()) names[id] = this.nameOf(id);
+    const { openSearch } = await import('./search.dialog');
+    const pick = await openSearch(this.dialog, {
+      clubId,
+      channelId: channel.id,
+      chats: [{ id: channel.id, slug: channel.slug, name: this.peer()?.name ?? channel.name }],
+      names,
+      myId: this.myId(),
+    });
+    if (pick) void this.jumpToMessage(pick.messageId);
   }
 
   /** Loads replied-to messages that are older than what's on screen. */
@@ -3015,27 +3185,30 @@ export class ChannelPage {
     if (key) localStorage.removeItem(key);
   }
 
-  async remove(m: Row): Promise<void> {
-    const ok = await confirmAction(this.dialog, {
-      title: 'Delete message?',
-      message: 'The message will be replaced with "Message deleted" for everyone.',
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await this.data.remove(m.id);
-      const paths = photosOf(m).map((p) => p.path);
-      if (paths.length && m.sender_id === this.myId())
-        void this.data.removePhotos(paths).catch((e) => console.warn('Photo cleanup failed', e));
-      this.messages.update((list) =>
-        list.map((x) =>
-          x.id === m.id ? { ...x, body: '', photos: [], deleted_at: new Date().toISOString() } : x,
-        ),
-      );
-    } catch (e) {
-      this.notify.error(e, 'Could not delete the message.');
-    }
+  /** Deletes after a few seconds, with Undo; "Message deleted" shows straight away. */
+  remove(m: Row): void {
+    const original = this.messages().find((x) => x.id === m.id) ?? m;
+    const restore = () =>
+      this.messages.update((list) => list.map((x) => (x.id === m.id ? original : x)));
+    this.messages.update((list) =>
+      list.map((x) =>
+        x.id === m.id ? { ...x, body: '', photos: [], deleted_at: new Date().toISOString() } : x,
+      ),
+    );
+    this.notify.deferred(
+      'Message deleted',
+      async () => {
+        try {
+          await this.data.remove(m.id);
+        } catch (e) {
+          throw new Error(errorMessage(e, 'Could not delete the message.'));
+        }
+        const paths = photosOf(m).map((p) => p.path);
+        if (paths.length && m.sender_id === this.myId())
+          void this.data.removePhotos(paths).catch((e) => console.warn('Photo cleanup failed', e));
+      },
+      restore,
+    );
   }
 
   // ------------------------------------------------------------- channel actions
@@ -3194,4 +3367,14 @@ function isOffline(e: unknown): boolean {
   if (!navigator.onLine || e instanceof TypeError) return true;
   const msg = String((e as { message?: string } | null)?.message ?? '');
   return /failed to fetch|network|load failed|fetch failed/i.test(msg);
+}
+
+/** A short label for a message without text (pinned bar). */
+function mediaPreview(m: Message): string {
+  if (m.location) return m.live_until ? '📍 Live location' : '📍 Location';
+  const kinds = photosOf(m).map((p) => p.kind ?? 'photo');
+  if (kinds.includes('audio')) return '🎤 Voice message';
+  if (kinds.includes('video')) return '🎥 Video';
+  if (kinds.length) return kinds.length > 1 ? `📷 ${kinds.length} photos` : '📷 Photo';
+  return 'Message';
 }
