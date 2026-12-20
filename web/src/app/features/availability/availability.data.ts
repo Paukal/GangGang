@@ -80,14 +80,26 @@ export class AvailabilityData {
     return data;
   }
 
-  /** Who liked which mood comment this week. */
-  async getMoodLikes(weekId: string): Promise<{ author_id: string; user_id: string }[]> {
+  /** Who reacted with what to which mood comment this week. */
+  async getMoodLikes(
+    weekId: string,
+  ): Promise<{ author_id: string; user_id: string; emoji: string }[]> {
     const { data, error } = await this.supabase
       .from('mood_comment_likes')
-      .select('author_id, user_id')
+      .select('author_id, user_id, emoji')
       .eq('week_id', weekId);
     if (error) throw error;
     return data;
+  }
+
+  /** My reaction on someone's mood comment; null takes it back. */
+  async setMoodReaction(weekId: string, authorId: string, emoji: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_mood_reaction', {
+      p_week_id: weekId,
+      p_author_id: authorId,
+      p_emoji: emoji as string,
+    });
+    if (error) throw error;
   }
 
   /** Like or unlike someone's mood comment; returns its like count. */

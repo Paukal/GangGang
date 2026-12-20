@@ -31,10 +31,12 @@ import { MembersData, type MemberDetail } from './members.data';
 
 /** A fellow member's profile: names, nickname (editable by anyone), contact, dates. */
 import { OutService } from '../out/out.service';
-import { openStoryFirst } from '../out/out-viewer.dialog';
+import { openOutViewer } from '../out/out-viewer.dialog';
+import { MatMenuModule } from '@angular/material/menu';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    MatMenuModule,
     PhotoStats,
     FormsModule,
     RouterLink,
@@ -65,8 +67,11 @@ import { openStoryFirst } from '../out/out-viewer.dialog';
             type="button"
             class="photo-btn"
             [disabled]="!hasPhoto() && !outs.byUser().has(m.user_id)"
-            aria-label="Open profile photo"
-            (click)="openPhoto()"
+            [attr.aria-label]="
+              outs.byUser().has(m.user_id) ? 'Story or profile photo' : 'Open profile photo'
+            "
+            [matMenuTriggerFor]="outs.byUser().has(m.user_id) ? photoMenu : null"
+            (click)="outs.byUser().has(m.user_id) || openPhoto()"
           >
             <app-avatar
               [path]="m.profile.avatar_path"
@@ -77,6 +82,18 @@ import { openStoryFirst } from '../out/out-viewer.dialog';
               [agoLabel]="false"
             />
           </button>
+          <mat-menu #photoMenu="matMenu">
+            <button mat-menu-item type="button" (click)="openStory()">
+              <mat-icon>
+                {{ outs.byUser().get(m.user_id)?.mode === 'free' ? 'waving_hand' : 'local_bar' }}
+              </mat-icon>
+              View story
+            </button>
+            <button mat-menu-item type="button" [disabled]="!hasPhoto()" (click)="openPhoto()">
+              <mat-icon>account_circle</mat-icon>
+              View profile photo
+            </button>
+          </mat-menu>
           <div class="names">
             <h1>{{ name() }}</h1>
             @if (m.profile.nickname) {
@@ -334,12 +351,16 @@ export class MemberProfilePage {
   /** Bumped when the photo dialog closes, so the like/comment counts refresh. */
   protected readonly photoVersion = signal(0);
   protected readonly outs = inject(OutService);
+  protected openStory(): void {
+    const m = this.member();
+    const s = m ? this.outs.byUser().get(m.user_id) : undefined;
+    if (m && s)
+      openOutViewer(this.dialog, { statuses: [s], index: 0, members: new Map([[m.user_id, m]]) });
+  }
+
   protected async openPhoto(comments = false): Promise<void> {
     const m = this.member();
     if (!m) return;
-    // An unseen story comes first (like Instagram); the next tap opens the photo.
-    if (!comments && openStoryFirst(this.dialog, this.outs, m.user_id, new Map([[m.user_id, m]])))
-      return;
     if (!this.hasPhoto()) return;
     const p = m.profile;
     await openProfilePhoto(

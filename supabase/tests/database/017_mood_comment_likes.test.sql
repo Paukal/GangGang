@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(11);
+select plan(17);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000017a1', 'a@likes.test', '{"given_name":"Ann"}'),
@@ -63,6 +63,23 @@ update public.weekly_moods set score = 5 where user_id = '00000000-0000-4000-800
 select is((select count(*)::int from public.mood_comment_likes), 1, 'changing only the score keeps likes');
 update public.weekly_moods set comment = 'Even better week' where user_id = '00000000-0000-4000-8000-0000000017a1';
 select is((select count(*)::int from public.mood_comment_likes), 0, 'new comment text clears them');
+
+-- Reactions (any emoji, one each).
+reset role;
+delete from public.mood_comment_likes;
+select pg_temp.login('00000000-0000-4000-8000-0000000017b1');
+select lives_ok($$ select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1',
+  '00000000-0000-4000-8000-0000000017a1', '😂') $$, 'members react to a comment');
+select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1', '00000000-0000-4000-8000-0000000017a1', '🔥');
+select is((select string_agg(emoji, '') from public.mood_comment_likes), '🔥', 'one reaction each: a new emoji replaces it');
+select throws_ok($$ select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1',
+  '00000000-0000-4000-8000-0000000017a1', 'lol') $$, 'P0001', null, 'only emoji');
+select throws_ok($$ select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1',
+  '00000000-0000-4000-8000-0000000017b1', '😂') $$, 'P0001', null, 'not your own comment');
+select throws_ok($$ select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1',
+  '00000000-0000-4000-8000-0000000017c1', '😂') $$, '42501', null, 'not hidden comments');
+select public.set_mood_reaction('00000000-0000-4000-8000-0000000017d1', '00000000-0000-4000-8000-0000000017a1', null);
+select is((select count(*)::int from public.mood_comment_likes), 0, 'null takes it back');
 
 select * from finish();
 rollback;

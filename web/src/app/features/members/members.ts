@@ -13,9 +13,11 @@ import { PageState } from '../../shared/ui/page-state';
 import { InvitePanel } from '../invitations/invite-panel';
 import { MembersData, type MemberRow } from './members.data';
 
+import { StoryTap } from '../out/story-tap';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    StoryTap,
     RouterLink,
     MatButtonModule,
     MatCardModule,
@@ -52,6 +54,7 @@ import { MembersData, type MemberRow } from './members.data';
               <li>
                 <a class="who" [routerLink]="['/members', m.user_id]">
                   <app-avatar
+                    [appStoryTap]="m.user_id"
                     [path]="m.profile.avatar_path"
                     [url]="m.profile.avatar_url"
                     [name]="name(m)"
@@ -90,6 +93,7 @@ import { MembersData, type MemberRow } from './members.data';
               <a mat-list-item [routerLink]="['/members', m.user_id]">
                 <app-avatar
                   matListItemAvatar
+                  [appStoryTap]="m.user_id"
                   [path]="m.profile.avatar_path"
                   [url]="m.profile.avatar_url"
                   [name]="name(m)"

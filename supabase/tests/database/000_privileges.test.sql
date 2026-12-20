@@ -74,7 +74,7 @@ select is(
     'save_push_subscription(text,text,text,text)',
     
     'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid)','send_test_push()',
-    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_nickname(uuid,text)',
+    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',

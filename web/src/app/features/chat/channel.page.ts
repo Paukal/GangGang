@@ -56,8 +56,7 @@ import { MentionPicker } from './mention-picker';
 import { LongPress } from '../../shared/ui/long-press';
 import { openPhotoViewer } from '../../shared/ui/photo-viewer';
 import { ReactionsSheet, type ReactionEntry } from './reactions.sheet';
-import { OutService } from '../out/out.service';
-import { openStoryFirst } from '../out/out-viewer.dialog';
+import { StoryTap } from '../out/story-tap';
 import { PeopleRow, type Person } from './people';
 import { CallService } from '../calls/call.service';
 import { noteReaction } from './reaction-favorites';
@@ -135,6 +134,7 @@ interface Item {
   imports: [
     NgTemplateOutlet,
     LongPress,
+    StoryTap,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
@@ -168,11 +168,11 @@ interface Item {
         @if (peer(); as p) {
           <a
             class="chat-peer-avatar"
-            [attr.href]="'/members/' + p.id"
-            (click)="tapPerson($event, p.id)"
+            [routerLink]="['/members', p.id]"
             [attr.aria-label]="'Profile of ' + p.name"
           >
             <app-avatar
+              [appStoryTap]="p.id"
               [path]="p.avatarPath"
               [url]="p.avatarUrl"
               [name]="p.name"
@@ -441,11 +441,11 @@ interface Item {
                     @if (!it.grouped && m.sender_id !== myId()) {
                       <a
                         class="who"
-                        [attr.href]="'/members/' + m.sender_id"
-                        (click)="tapPerson($event, m.sender_id)"
+                        [routerLink]="['/members', m.sender_id]"
                         [attr.aria-label]="'Profile of ' + senderName(m)"
                       >
                         <app-avatar
+                          [appStoryTap]="m.sender_id"
                           [path]="sender(m)?.profile?.avatar_path ?? null"
                           [url]="sender(m)?.profile?.avatar_url ?? null"
                           [name]="senderName(m)"
@@ -2412,15 +2412,6 @@ export class ChannelPage {
   }
   protected chipLabel(list: Chip[]): string {
     return `Reactions: ${list.map((c) => `${c.emoji} ${c.count}`).join(', ')}. Tap to see who reacted`;
-  }
-
-  private readonly outs = inject(OutService);
-  /** Tapping someone's picture: their unseen story first (like Instagram), else their profile. */
-  protected tapPerson(e: Event, userId: string | null): void {
-    e.preventDefault();
-    if (!userId) return;
-    if (openStoryFirst(this.dialog, this.outs, userId, this.members())) return;
-    void this.router.navigate(['/members', userId]);
   }
 
   /** Double-tap: same emoji as mine removes it, another one switches to it. */

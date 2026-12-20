@@ -84,11 +84,11 @@ export interface ReactionEntry {
       margin: 0 0 8px;
       font: var(--mat-sys-title-medium);
     }
+    /* Wraps onto more lines instead of scrolling sideways (nothing gets cut off). */
     .tabs {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
-      overflow-x: auto;
-      scrollbar-width: none;
       margin-block-end: 8px;
       button {
         flex: none;

@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.5.0 · 2026-12-20
+
+- Tapping someone's picture always opens their "I'm out / I'm free" story when they have one; tapping their name opens their profile. On a profile, tapping the photo asks: View story or View profile photo.
+- In a story, tap the person's picture or name to go to their profile.
+- Home now has the same "Around now" row as the Chat tab: who's out or free, who's online, and + to post your own.
+- Top comments: react with any emoji, not only 👍. Tap the reaction button to pick one or to see who reacted. Earlier likes became 👍.
+- Fixed: in the Reactions list, the emoji filters no longer get cut off at the left; they wrap onto a second line.
 ## 6.4.0 · 2026-12-20
 
 - Drunk-o-meter 🍺: when you post "I'm out" or "I'm free", add a 0–100% meter. Everyone sees it in your story with a funny label and a random club emoji as the indicator. Slide it up or down in your story as the night goes on.

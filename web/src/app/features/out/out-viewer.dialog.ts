@@ -47,16 +47,23 @@ export interface OutViewerData {
             </div>
           }
           <div class="who">
-            <app-avatar
-              [path]="member(s.user_id)?.profile?.avatar_path ?? null"
-              [url]="member(s.user_id)?.profile?.avatar_url ?? null"
-              [name]="name(s.user_id)"
-              [size]="36"
-            />
-            <span class="who-text">
-              <strong>{{ s.user_id === me() ? 'You' : name(s.user_id) }}</strong>
-              <span>{{ icon(s) }} {{ s.mode === 'out' ? 'Out' : 'Free' }} · {{ until(s) }}</span>
-            </span>
+            <a
+              class="who-link"
+              [routerLink]="['/members', s.user_id]"
+              [attr.aria-label]="'Profile of ' + name(s.user_id)"
+              (click)="ref.close()"
+            >
+              <app-avatar
+                [path]="member(s.user_id)?.profile?.avatar_path ?? null"
+                [url]="member(s.user_id)?.profile?.avatar_url ?? null"
+                [name]="name(s.user_id)"
+                [size]="36"
+              />
+              <span class="who-text">
+                <strong>{{ s.user_id === me() ? 'You' : name(s.user_id) }}</strong>
+                <span>{{ icon(s) }} {{ s.mode === 'out' ? 'Out' : 'Free' }} · {{ until(s) }}</span>
+              </span>
+            </a>
             <button mat-icon-button type="button" aria-label="Close" (click)="ref.close()">
               <mat-icon>close</mat-icon>
             </button>
@@ -206,6 +213,14 @@ export interface OutViewerData {
         margin-inline-start: auto;
       }
     }
+    .who-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-inline-size: 0;
+      color: inherit;
+      text-decoration: none;
+    }
     .who-text {
       display: flex;
       flex-direction: column;
@@ -319,10 +334,6 @@ export class OutViewerDialog {
 
   constructor() {
     effect(() => {
-      const shown = this.status();
-      if (shown) this.outs.markSeen(shown.id);
-    });
-    effect(() => {
       const photo = this.status()?.photo as ChatPhoto | null | undefined;
       this.photoUrl.set(null);
       if (photo?.path) void this.chat.photoUrl(photo.path).then((url) => this.photoUrl.set(url));
@@ -401,20 +412,4 @@ export function openOutViewer(dialog: MatDialog, data: OutViewerData): void {
     panelClass: 'photo-viewer-panel',
     ariaLabel: 'Spontaneous plans',
   });
-}
-
-/**
- * Instagram-style photo tap: if they have a story I haven't opened yet, show it and return
- * true; otherwise return false and the caller does the normal thing (photo, profile).
- */
-export function openStoryFirst(
-  dialog: MatDialog,
-  outs: OutService,
-  userId: string,
-  members: Map<string, MemberRow>,
-): boolean {
-  const s = outs.unseenStory(userId);
-  if (!s) return false;
-  openOutViewer(dialog, { statuses: [s], index: 0, members });
-  return true;
 }

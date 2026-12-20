@@ -887,6 +887,7 @@ export type Database = {
         Row: {
           author_id: string;
           created_at: string;
+          emoji: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -895,6 +896,7 @@ export type Database = {
         Insert: {
           author_id: string;
           created_at?: string;
+          emoji?: string;
           updated_at?: string;
           user_id: string;
           week_id: string;
@@ -902,6 +904,7 @@ export type Database = {
         Update: {
           author_id?: string;
           created_at?: string;
+          emoji?: string;
           updated_at?: string;
           user_id?: string;
           week_id?: string;
@@ -2893,6 +2896,10 @@ export type Database = {
       set_mood_like: {
         Args: { p_author_id: string; p_liked: boolean; p_week_id: string };
         Returns: number;
+      };
+      set_mood_reaction: {
+        Args: { p_author_id: string; p_emoji: string; p_week_id: string };
+        Returns: undefined;
       };
       set_nickname: {
         Args: { p_nickname: string; p_user_id: string };

@@ -7,6 +7,7 @@ import {
   input,
   signal,
 } from '@angular/core';
+import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatIconModule } from '@angular/material/icon';
 import { AuthService } from '../../core/auth.service';
 import { shortName } from '../../core/club.service';
@@ -14,6 +15,12 @@ import { NotifyService } from '../../core/notify.service';
 import { moodEmoji } from './availability.model';
 import type { MemberRow } from '../members/members.data';
 import { AvailabilityData } from './availability.data';
+import { Emoji } from '../emoji/emoji';
+import {
+  MessageActionsSheet,
+  type MessageAction,
+  type MessageActionsData,
+} from '../chat/message-actions.sheet';
 
 export interface MoodComment {
   user_id: string;
@@ -21,11 +28,11 @@ export interface MoodComment {
   comment: string | null;
 }
 
-/** "Top comments": this week's mood comments, most liked first, with a like button. */
+/** "Top comments": this week's mood comments, most reacted first, with emoji reactions. */
 @Component({
   selector: 'app-top-comments',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule],
+  imports: [MatIconModule, Emoji],
   template: `
     @if (rows().length) {
       <h3>Top comments</h3>
@@ -37,20 +44,18 @@ export interface MoodComment {
             <span class="text"><strong>{{ c.name }}</strong><span class="muted"> · {{ c.comment }}</span></span>
             <button
               type="button"
-              class="like"
-              [class.on]="c.mine"
-              [disabled]="c.own"
-              [attr.aria-pressed]="c.own ? null : c.mine"
-              [attr.aria-label]="
-                c.own
-                  ? c.count + ' likes'
-                  : (c.mine ? 'Unlike' : 'Like') + ', ' + c.count + ' likes'
-              "
-              (click)="toggle(c.user_id, !c.mine)"
+              class="react"
+              [class.on]="!!c.mine"
+              [attr.aria-label]="label(c)"
+              (click)="open(c)"
             >
-              <mat-icon aria-hidden="true">thumb_up</mat-icon>
-              @if (c.count) {
+              @if (c.top.length) {
+                @for (e of c.top; track e) {
+                  <app-emoji class="e" [value]="e" />
+                }
                 <span>{{ c.count }}</span>
+              } @else {
+                <mat-icon aria-hidden="true">add_reaction</mat-icon>
               }
             </button>
           </li>
@@ -86,39 +91,33 @@ export interface MoodComment {
       flex: 1;
       min-inline-size: 0;
     }
-    .like {
+    .react {
       display: inline-flex;
       align-items: center;
       gap: 2px;
       flex: none;
-      min-block-size: 32px;
-      padding: 0 6px;
-      border: 0;
-      border-radius: 16px;
+      min-block-size: 30px;
+      padding: 0 8px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 15px;
       background: none;
       color: var(--mat-sys-on-surface-variant);
       font: var(--mat-sys-label-medium);
       cursor: pointer;
     }
-    .like mat-icon {
+    .react .e {
+      font-size: 15px;
+      line-height: 1;
+    }
+    .react mat-icon {
       font-size: 18px;
       inline-size: 18px;
       block-size: 18px;
     }
-    .like.on {
-      color: var(--mat-sys-primary);
-    }
-    .like.on mat-icon {
-      font-variation-settings: 'FILL' 1;
-      animation: gg-pop 280ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .like.on mat-icon {
-        animation: none;
-      }
-    }
-    .like:disabled {
-      cursor: default;
+    .react.on {
+      border-color: var(--mat-sys-primary);
+      background: var(--mat-sys-primary-container);
+      color: var(--mat-sys-on-primary-container);
     }
   `,
 })
@@ -126,29 +125,41 @@ export class TopComments {
   private readonly data = inject(AvailabilityData);
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
+  private readonly sheet = inject(MatBottomSheet);
 
   readonly weekId = input.required<string>();
   readonly moods = input.required<MoodComment[]>();
   readonly members = input.required<MemberRow[]>();
 
-  /** author id → people who liked it */
-  private readonly likes = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+  /** author id → (user id → emoji) */
+  private readonly reactions = signal<ReadonlyMap<string, ReadonlyMap<string, string>>>(new Map());
   protected readonly emoji = moodEmoji;
+
+  private name(id: string): string {
+    return shortName(this.members().find((x) => x.user_id === id)?.profile) || 'Member';
+  }
 
   protected readonly rows = computed(() => {
     const me = this.auth.user()?.id;
     return this.moods()
       .filter((m) => !!m.comment?.trim())
       .map((m) => {
-        const likers = this.likes().get(m.user_id) ?? new Set<string>();
+        const byUser = this.reactions().get(m.user_id) ?? new Map<string, string>();
+        const counts = new Map<string, number>();
+        for (const e of byUser.values()) counts.set(e, (counts.get(e) ?? 0) + 1);
         return {
           user_id: m.user_id,
           score: m.score,
           comment: m.comment,
-          name: shortName(this.members().find((x) => x.user_id === m.user_id)?.profile) || 'Member',
-          count: likers.size,
-          mine: !!me && likers.has(me),
+          name: this.name(m.user_id),
+          count: byUser.size,
+          top: [...counts.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
+            .map(([e]) => e),
+          mine: (me && byUser.get(me)) || null,
           own: m.user_id === me,
+          byUser,
         };
       })
       .sort((a, b) => b.count - a.count || b.score - a.score);
@@ -161,34 +172,67 @@ export class TopComments {
         .getMoodLikes(weekId)
         .then((rows) => {
           if (this.weekId() !== weekId) return;
-          const map = new Map<string, Set<string>>();
+          const map = new Map<string, Map<string, string>>();
           for (const r of rows)
-            map.set(r.author_id, (map.get(r.author_id) ?? new Set()).add(r.user_id));
-          this.likes.set(map);
+            map.set(r.author_id, (map.get(r.author_id) ?? new Map()).set(r.user_id, r.emoji));
+          this.reactions.set(map);
         })
-        .catch((e) => console.warn('Could not load likes', e));
+        .catch((e) => console.warn('Could not load reactions', e));
     });
   }
 
-  async toggle(authorId: string, liked: boolean): Promise<void> {
-    const me = this.auth.user()?.id;
-    if (!me) return;
-    const before = this.likes();
-    this.setLike(authorId, me, liked);
-    try {
-      await this.data.setMoodLike(this.weekId(), authorId, liked);
-    } catch (e) {
-      this.likes.set(before);
-      this.notify.error(e, 'Could not save your like.');
-    }
+  protected label(c: { count: number; own: boolean; mine: string | null }): string {
+    if (c.own) return `${c.count} reactions. Tap to see who reacted`;
+    return c.mine ? `You reacted ${c.mine}. ${c.count} reactions` : `React. ${c.count} reactions`;
   }
 
-  private setLike(authorId: string, userId: string, liked: boolean): void {
-    const next = new Map(this.likes());
-    const set = new Set(next.get(authorId) ?? []);
-    if (liked) set.add(userId);
-    else set.delete(userId);
-    next.set(authorId, set);
-    this.likes.set(next);
+  /** Reaction picker (your own comment: just who reacted). */
+  protected open(c: {
+    user_id: string;
+    own: boolean;
+    mine: string | null;
+    byUser: ReadonlyMap<string, string>;
+  }): void {
+    const me = this.auth.user()?.id;
+    const data: MessageActionsData = {
+      mine: c.mine,
+      canReact: !c.own,
+      canCopy: false,
+      canForward: false,
+      canEdit: false,
+      canDelete: false,
+      reactors: [...c.byUser].map(([uid, emoji]) => ({
+        name: uid === me ? 'You' : this.name(uid),
+        emoji,
+      })),
+    };
+    if (c.own && !data.reactors.length) return;
+    this.sheet
+      .open<MessageActionsSheet, MessageActionsData, MessageAction>(MessageActionsSheet, {
+        data,
+        ariaLabel: 'React',
+      })
+      .afterDismissed()
+      .subscribe((action) => {
+        if (action?.type === 'react') void this.react(c.user_id, action.emoji);
+      });
+  }
+
+  private async react(authorId: string, emoji: string | null): Promise<void> {
+    const me = this.auth.user()?.id;
+    if (!me) return;
+    const before = this.reactions();
+    const next = new Map(before);
+    const byUser = new Map(next.get(authorId) ?? []);
+    if (emoji) byUser.set(me, emoji);
+    else byUser.delete(me);
+    next.set(authorId, byUser);
+    this.reactions.set(next);
+    try {
+      await this.data.setMoodReaction(this.weekId(), authorId, emoji);
+    } catch (e) {
+      this.reactions.set(before);
+      this.notify.error(e, 'Could not save your reaction.');
+    }
   }
 }

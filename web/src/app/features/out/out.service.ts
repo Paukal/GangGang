@@ -118,19 +118,6 @@ export class OutService {
     return data.find((c) => c.slug === 'weekly') ?? data[0] ?? null;
   }
 
-  /** Stories opened this session (Instagram-style: a photo tap shows an unseen story first). */
-  private readonly seen = new Set<string>();
-
-  /** Their active story if I haven't opened it yet this session. */
-  unseenStory(userId: string): OutStatus | null {
-    const s = this.byUser().get(userId);
-    return s && !this.seen.has(s.id) ? s : null;
-  }
-
-  markSeen(id: string): void {
-    this.seen.add(id);
-  }
-
   async start(
     clubId: string,
     mode: OutMode,

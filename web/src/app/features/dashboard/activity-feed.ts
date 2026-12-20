@@ -33,10 +33,11 @@ interface Line {
 
 /** "Latest activity" on Home: photo changes, comments and reactions, and shared moods. */
 import { Emoji } from '../emoji/emoji';
+import { StoryTap } from '../out/story-tap';
 @Component({
   selector: 'app-activity-feed',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Avatar, Emoji],
+  imports: [StoryTap, RouterLink, Avatar, Emoji],
   template: `
     @if (lines().length) {
       <ul class="feed">
@@ -44,6 +45,7 @@ import { Emoji } from '../emoji/emoji';
           <li>
             <a class="who" [routerLink]="['/members', l.actorId]" [attr.aria-label]="l.actorName">
               <app-avatar
+                [appStoryTap]="l.actorId"
                 [path]="l.actor?.avatar_path ?? null"
                 [url]="l.actor?.avatar_url ?? null"
                 [name]="l.actorName"

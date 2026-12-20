@@ -7,7 +7,6 @@ import {
   signal,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatDialog } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -39,8 +38,9 @@ import { ActivityFeed } from './activity-feed';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
 import type { EventView } from '../events/events.model';
-import { OUT_ICON, OutService, type OutStatus } from '../out/out.service';
-import { OutStartSheet } from '../out/out-start.sheet';
+import { OutService } from '../out/out.service';
+import { OnlineNow } from '../chat/online-now';
+import { StoryTap } from '../out/story-tap';
 import { openOutViewer } from '../out/out-viewer.dialog';
 
 @Component({
@@ -55,6 +55,8 @@ import { openOutViewer } from '../out/out-viewer.dialog';
     EventCard,
     TopComments,
     ActivityFeed,
+    OnlineNow,
+    StoryTap,
   ],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss',
@@ -114,35 +116,17 @@ export class Dashboard {
 
   // ------------------------------------------------------------- I'm out / I'm free
   protected readonly outs = inject(OutService);
-  private readonly sheet = inject(MatBottomSheet);
   private readonly dialog = inject(MatDialog);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly notify = inject(NotifyService);
-  protected readonly shortName = shortName;
   /** Mine first, then everyone else's, newest first. */
   protected readonly outList = computed(() => {
     const me = this.myId();
     const list = this.outs.active();
     return [...list.filter((s) => s.user_id === me), ...list.filter((s) => s.user_id !== me)];
   });
-  protected readonly myOut = computed(() => this.outs.byUser().get(this.myId() ?? '') ?? null);
   private readonly memberMap = computed(() => new Map(this.members().map((m) => [m.user_id, m])));
-
-  protected member(id: string): MemberRow | undefined {
-    return this.memberMap().get(id);
-  }
-  protected outIcon(s: OutStatus): string {
-    return OUT_ICON[s.mode as 'out' | 'free'] ?? '🍻';
-  }
-
-  protected startOut(): void {
-    this.sheet.open(OutStartSheet, { ariaLabel: "I'm out or I'm free" });
-  }
-
-  protected openOut(i: number): void {
-    openOutViewer(this.dialog, { statuses: this.outList(), index: i, members: this.memberMap() });
-  }
 
   /** From a notification: /?out=<id> opens that status. */
   private async openOutFromLink(id: string): Promise<void> {
