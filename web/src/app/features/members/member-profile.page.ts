@@ -30,6 +30,8 @@ import { ChatData } from '../chat/chat.data';
 import { MembersData, type MemberDetail } from './members.data';
 
 /** A fellow member's profile: names, nickname (editable by anyone), contact, dates. */
+import { OutService } from '../out/out.service';
+import { openStoryFirst } from '../out/out-viewer.dialog';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -62,7 +64,7 @@ import { MembersData, type MemberDetail } from './members.data';
           <button
             type="button"
             class="photo-btn"
-            [disabled]="!hasPhoto()"
+            [disabled]="!hasPhoto() && !outs.byUser().has(m.user_id)"
             aria-label="Open profile photo"
             (click)="openPhoto()"
           >
@@ -331,9 +333,14 @@ export class MemberProfilePage {
   );
   /** Bumped when the photo dialog closes, so the like/comment counts refresh. */
   protected readonly photoVersion = signal(0);
+  protected readonly outs = inject(OutService);
   protected async openPhoto(comments = false): Promise<void> {
     const m = this.member();
     if (!m) return;
+    // An unseen story comes first (like Instagram); the next tap opens the photo.
+    if (!comments && openStoryFirst(this.dialog, this.outs, m.user_id, new Map([[m.user_id, m]])))
+      return;
+    if (!this.hasPhoto()) return;
     const p = m.profile;
     await openProfilePhoto(
       this.dialog,

@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { resizeImage } from '../profile/resize-image';
 import { Observable, Subject } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
 import type { Json, Tables } from '../../data/database.types';
@@ -25,6 +26,8 @@ export interface ChannelOverview {
   /** Temporary channels are deleted at this time. */
   expires_at: string | null;
   created_by: string | null;
+  /** Channel photo in the avatars bucket. */
+  photo_path: string | null;
   /** Picked for a private channel (admins see private channels without being picked). */
   is_member: boolean;
   /** Private chats: the other person. */
@@ -264,6 +267,38 @@ export class ChatData {
     });
     if (error) throw error;
     return data as Message;
+  }
+
+  /**
+   * Sets a channel's photo: uploads it into my avatars folder (fellow members can read it),
+   * then the database checks I may change it. Removes the old file when it was mine.
+   */
+  async setChannelPhoto(
+    channel: Channel,
+    userId: string,
+    file: File | null,
+  ): Promise<string | null> {
+    let path: string | null = null;
+    if (file) {
+      const blob = await resizeImage(file, 512);
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      path = `${userId}/channel-${channel.id}-${Date.now()}.${ext}`;
+      const { error } = await this.supabase.storage
+        .from('avatars')
+        .upload(path, blob, { contentType: blob.type, upsert: false });
+      if (error) throw error;
+    }
+    const { error } = await this.supabase.rpc('set_channel_photo', {
+      p_channel_id: channel.id,
+      p_path: path as string,
+    });
+    if (error) {
+      if (path) await this.supabase.storage.from('avatars').remove([path]);
+      throw error;
+    }
+    const old = channel.photo_path;
+    if (old?.startsWith(`${userId}/`)) await this.supabase.storage.from('avatars').remove([old]);
+    return path;
   }
 
   /** Uploads a shrunk photo into my folder for this channel; returns its path. */

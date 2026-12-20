@@ -16,6 +16,7 @@ import { NotifyService } from '../../core/notify.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { ChatData, type ChatPhoto } from '../chat/chat.data';
 import type { MemberRow } from '../members/members.data';
+import { DrunkMeter } from './drunk-meter';
 import { OUT_ICON, OutService, outUntilLabel, type OutAnswer, type OutStatus } from './out.service';
 
 export interface OutViewerData {
@@ -28,7 +29,7 @@ export interface OutViewerData {
 /** A status full screen, like a story: photo, where/what, and "I'm coming" / "Can't today". */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Avatar, MatButtonModule, MatIconModule, RouterLink],
+  imports: [Avatar, MatButtonModule, MatIconModule, RouterLink, DrunkMeter],
   template: `
     @if (status(); as s) {
       <div class="story" [class.has-photo]="!!photoUrl()">
@@ -72,6 +73,21 @@ export interface OutViewerData {
           <p class="note">
             {{ s.note || (s.mode === 'out' ? "I'm out!" : "I'm free, who's in?") }}
           </p>
+          @if (s.tipsy !== null) {
+            <app-drunk-meter class="meter" [value]="s.tipsy" [emojiCode]="s.tipsy_emoji" />
+            @if (s.user_id === me()) {
+              <input
+                class="meter-slider"
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                aria-label="Change how drunk you are, in percent"
+                [value]="s.tipsy"
+                (change)="setTipsy(s, +$any($event.target).value)"
+              />
+            }
+          }
         </div>
 
         <div class="bottom">
@@ -213,6 +229,18 @@ export interface OutViewerData {
       font: var(--mat-sys-headline-small);
       text-shadow: 0 1px 6px var(--mat-sys-surface);
     }
+    .meter {
+      inline-size: min(100%, 300px);
+      margin-block-start: 14px;
+      padding: 10px 14px 12px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--mat-sys-surface) 55%, transparent);
+    }
+    .meter-slider {
+      inline-size: min(100%, 300px);
+      margin-block-start: 6px;
+      accent-color: var(--mat-sys-primary);
+    }
     .has-photo .middle {
       place-items: end center;
     }
@@ -291,6 +319,10 @@ export class OutViewerDialog {
 
   constructor() {
     effect(() => {
+      const shown = this.status();
+      if (shown) this.outs.markSeen(shown.id);
+    });
+    effect(() => {
       const photo = this.status()?.photo as ChatPhoto | null | undefined;
       this.photoUrl.set(null);
       if (photo?.path) void this.chat.photoUrl(photo.path).then((url) => this.photoUrl.set(url));
@@ -317,6 +349,14 @@ export class OutViewerDialog {
   }
   protected mine(s: OutStatus): OutAnswer | null {
     return s.responses.find((r) => r.user_id === this.me())?.answer ?? null;
+  }
+
+  protected async setTipsy(s: OutStatus, value: number): Promise<void> {
+    try {
+      await this.outs.setTipsy(s.id, value);
+    } catch (e) {
+      this.notify.error(e, 'Could not update the drunk-o-meter.');
+    }
   }
 
   protected go(step: number): void {
@@ -361,4 +401,20 @@ export function openOutViewer(dialog: MatDialog, data: OutViewerData): void {
     panelClass: 'photo-viewer-panel',
     ariaLabel: 'Spontaneous plans',
   });
+}
+
+/**
+ * Instagram-style photo tap: if they have a story I haven't opened yet, show it and return
+ * true; otherwise return false and the caller does the normal thing (photo, profile).
+ */
+export function openStoryFirst(
+  dialog: MatDialog,
+  outs: OutService,
+  userId: string,
+  members: Map<string, MemberRow>,
+): boolean {
+  const s = outs.unseenStory(userId);
+  if (!s) return false;
+  openOutViewer(dialog, { statuses: [s], index: 0, members });
+  return true;
 }

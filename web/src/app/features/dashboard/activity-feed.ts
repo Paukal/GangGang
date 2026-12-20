@@ -26,14 +26,17 @@ interface Line {
   targetId: string | null;
   targetName: string | null;
   emoji: string | null;
+  /** Photo reaction emoji (may be a club emoji code). */
+  reaction: string | null;
   ago: string;
 }
 
-/** "Latest activity" on Home: photo changes, photo comments and shared moods. */
+/** "Latest activity" on Home: photo changes, comments and reactions, and shared moods. */
+import { Emoji } from '../emoji/emoji';
 @Component({
   selector: 'app-activity-feed',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Avatar],
+  imports: [RouterLink, Avatar, Emoji],
   template: `
     @if (lines().length) {
       <ul class="feed">
@@ -49,7 +52,13 @@ interface Line {
             </a>
             <span class="text">
               <a [routerLink]="['/members', l.actorId]">{{ l.actorName }}</a>
-              @if (l.targetId) {
+              @if (l.reaction) {
+                reacted
+                <app-emoji class="emoji" [value]="l.reaction" />
+                to
+                <a [routerLink]="['/members', l.targetId]">{{ l.targetName }}'s</a>
+                photo
+              } @else if (l.targetId) {
                 commented on
                 <a [routerLink]="['/members', l.targetId]">{{ l.targetName }}'s</a>
                 photo
@@ -144,7 +153,8 @@ export class ActivityFeed {
         actor,
         actorName: actor ? shortName(actor) : 'A former member',
         text: a.kind === 'photo_changed' ? 'changed their profile photo' : '',
-        targetId: a.kind === 'photo_comment' ? a.target_id : null,
+        targetId: a.kind === 'photo_comment' || a.kind === 'photo_reaction' ? a.target_id : null,
+        reaction: a.kind === 'photo_reaction' ? a.emoji : null,
         targetName: target ? shortName(target) : 'someone',
         emoji: a.kind === 'mood' ? moodEmoji(a.score) : null,
         ago: shortAgo(Date.parse(a.created_at), now),

@@ -118,12 +118,26 @@ export class OutService {
     return data.find((c) => c.slug === 'weekly') ?? data[0] ?? null;
   }
 
+  /** Stories opened this session (Instagram-style: a photo tap shows an unseen story first). */
+  private readonly seen = new Set<string>();
+
+  /** Their active story if I haven't opened it yet this session. */
+  unseenStory(userId: string): OutStatus | null {
+    const s = this.byUser().get(userId);
+    return s && !this.seen.has(s.id) ? s : null;
+  }
+
+  markSeen(id: string): void {
+    this.seen.add(id);
+  }
+
   async start(
     clubId: string,
     mode: OutMode,
     note: string,
     minutes: number,
     photo: ChatPhoto | null,
+    tipsy: number | null = null,
   ): Promise<OutStatus> {
     const { data, error } = await this.supabase.rpc('start_out', {
       p_club_id: clubId,
@@ -131,10 +145,25 @@ export class OutService {
       p_note: note,
       p_minutes: minutes,
       p_photo: (photo as unknown as Json) ?? undefined,
+      p_tipsy: tipsy ?? undefined,
     });
     if (error) throw error;
     await this.load(clubId);
     return { ...(data as Tables<'out_statuses'>), responses: [] };
+  }
+
+  /** Change my drunk-o-meter (0–100). Updates the screen straight away. */
+  async setTipsy(id: string, tipsy: number): Promise<void> {
+    const before = this.all();
+    this.all.update((list) => list.map((s) => (s.id === id ? { ...s, tipsy } : s)));
+    const { error } = await this.supabase.rpc('set_out_tipsy', {
+      p_status_id: id,
+      p_tipsy: tipsy,
+    });
+    if (error) {
+      this.all.set(before);
+      throw error;
+    }
   }
 
   async end(id: string): Promise<void> {

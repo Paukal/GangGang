@@ -177,6 +177,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;
@@ -195,6 +196,7 @@ export type Database = {
           is_archived?: boolean;
           kind?: string;
           name: string;
+          photo_path?: string | null;
           position?: number;
           slug: string;
           updated_at?: string;
@@ -212,6 +214,7 @@ export type Database = {
           is_archived?: boolean;
           kind?: string;
           name?: string;
+          photo_path?: string | null;
           position?: number;
           slug?: string;
           updated_at?: string;
@@ -439,6 +442,7 @@ export type Database = {
           actor_id: string;
           club_id: string;
           created_at: string;
+          emoji: string | null;
           id: string;
           kind: string;
           score: number | null;
@@ -451,6 +455,7 @@ export type Database = {
           actor_id: string;
           club_id: string;
           created_at?: string;
+          emoji?: string | null;
           id?: string;
           kind: string;
           score?: number | null;
@@ -462,6 +467,7 @@ export type Database = {
           actor_id?: string;
           club_id?: string;
           created_at?: string;
+          emoji?: string | null;
           id?: string;
           kind?: string;
           score?: number | null;
@@ -1272,6 +1278,8 @@ export type Database = {
           note: string;
           photo: Json | null;
           pushed: boolean;
+          tipsy: number | null;
+          tipsy_emoji: string | null;
           until: string;
           updated_at: string;
           user_id: string;
@@ -1287,6 +1295,8 @@ export type Database = {
           note?: string;
           photo?: Json | null;
           pushed?: boolean;
+          tipsy?: number | null;
+          tipsy_emoji?: string | null;
           until: string;
           updated_at?: string;
           user_id: string;
@@ -1301,6 +1311,8 @@ export type Database = {
           note?: string;
           photo?: Json | null;
           pushed?: boolean;
+          tipsy?: number | null;
+          tipsy_emoji?: string | null;
           until?: string;
           updated_at?: string;
           user_id?: string;
@@ -2225,6 +2237,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;
@@ -2539,6 +2552,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;
@@ -2793,6 +2807,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;
@@ -2819,6 +2834,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;
@@ -2842,6 +2858,7 @@ export type Database = {
         Returns: undefined;
       };
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
+      set_channel_photo: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
       set_event_pinned: {
         Args: { p_event_id: string; p_pinned: boolean };
         Returns: {
@@ -2904,6 +2921,7 @@ export type Database = {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
+      set_out_tipsy: { Args: { p_status_id: string; p_tipsy: number }; Returns: undefined };
       set_photo_comment_like: { Args: { p_comment_id: string; p_liked: boolean }; Returns: number };
       set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
@@ -2947,6 +2965,7 @@ export type Database = {
           p_mode: string;
           p_note: string;
           p_photo?: Json;
+          p_tipsy?: number;
         };
         Returns: {
           chat_message_id: string | null;
@@ -2958,6 +2977,8 @@ export type Database = {
           note: string;
           photo: Json | null;
           pushed: boolean;
+          tipsy: number | null;
+          tipsy_emoji: string | null;
           until: string;
           updated_at: string;
           user_id: string;
@@ -3049,6 +3070,7 @@ export type Database = {
           is_archived: boolean;
           kind: string;
           name: string;
+          photo_path: string | null;
           position: number;
           slug: string;
           updated_at: string;

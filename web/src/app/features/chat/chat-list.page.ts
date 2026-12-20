@@ -69,7 +69,11 @@ import { OnlineNow } from './online-now';
               (appLongPress)="actions(c)"
               [class.unread]="c.unread && !quiet(c)"
             >
-              <mat-icon class="kind" aria-hidden="true">{{ icon(c) }}</mat-icon>
+              @if (c.photo_path) {
+                <app-avatar class="kind-photo" [path]="c.photo_path" [name]="c.name" [size]="36" />
+              } @else {
+                <mat-icon class="kind" aria-hidden="true">{{ icon(c) }}</mat-icon>
+              }
               <span class="body">
                 <span class="top">
                   <strong>{{ c.name }}</strong>
@@ -226,6 +230,10 @@ import { OnlineNow } from './online-now';
     }
     .kind {
       color: var(--mat-sys-on-surface-variant);
+    }
+    .kind-photo {
+      flex: none;
+      margin-inline: -6px;
     }
     .body {
       display: grid;

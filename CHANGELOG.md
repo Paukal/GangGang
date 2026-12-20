@@ -7,6 +7,16 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 6.4.0 · 2026-12-20
+
+- Drunk-o-meter 🍺: when you post "I'm out" or "I'm free", add a 0–100% meter. Everyone sees it in your story with a funny label and a random club emoji as the indicator. Slide it up or down in your story as the night goes on.
+- Channel photos: give any channel a picture (⋮ → Add channel photo). It shows in the Chat tab and at the top of the chat; tap or long-press it to see it full screen.
+- Reactions on a message now sit together in one pill. Tap it to see who reacted with what; to remove yours, tap your own name there.
+- Tap someone's picture (in a chat or on their profile) and you see their "I'm out / I'm free" story first, like Instagram. Tap again for their profile or photo.
+- Latest activity on Home now also shows reactions to profile photos ("Tomas reacted 😂 to Linas's photo").
+- Chat tab: "Online now" is now "Around now". It shows who's out or free right now (tap to open their story) and who's online, and the + lets you post your own "I'm out / I'm free".
+- @mentions are underlined: tap one to see who it is and open their profile. (Only names picked from the @ list become mentions and notify the person.)
+
 ## 6.3.0 · 2026-12-19
 
 - New: "I'm out" / "I'm free". Already somewhere, or just got free? Tap + at the top of Home, say where or what, pick how long (1 h, 2 h, 4 h or tonight) and add a photo if you like. Everyone gets a notification, it's posted in the Meet chat, and your profile picture gets a coloured ring. Others open it full screen like a story and tap "I'm coming" (you're told) or "Can't today". Turn these notifications off in Notification settings → Spontaneous plans.

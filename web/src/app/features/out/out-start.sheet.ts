@@ -9,12 +9,13 @@ import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { ChatData, type ChatPhoto } from '../chat/chat.data';
 import { shrinkPhoto, type ShrunkPhoto } from '../chat/shrink-image';
+import { DrunkMeter } from './drunk-meter';
 import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.service';
 
 /** Post "I'm out" / "I'm free": where or what, how long, and an optional photo. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule, DrunkMeter],
   template: `
     <h2>Spontaneous plans</h2>
     <div class="modes" role="radiogroup" aria-label="What's up">
@@ -70,6 +71,34 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
         >
           {{ d.label }}
         </button>
+      }
+    </div>
+
+    <div class="tipsy">
+      @if (tipsy() === null) {
+        <button type="button" class="chip" (click)="tipsy.set(30)">🍺 Add a drunk-o-meter</button>
+      } @else {
+        <app-drunk-meter [value]="tipsy()!" [surprise]="true" />
+        <span class="hint">🎁 A random club emoji shows up when you post. Surprise!</span>
+        <div class="tipsy-row">
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            aria-label="How drunk are you, in percent"
+            [value]="tipsy()"
+            (input)="tipsy.set(+$any($event.target).value)"
+          />
+          <button
+            type="button"
+            class="chip"
+            aria-label="Remove the drunk-o-meter"
+            (click)="tipsy.set(null)"
+          >
+            ✕
+          </button>
+        </div>
       }
     </div>
 
@@ -185,6 +214,22 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
         color: var(--mat-sys-on-secondary-container);
       }
     }
+    .tipsy {
+      margin-block-end: 12px;
+      app-drunk-meter {
+        margin-block-end: 4px;
+      }
+    }
+    .tipsy-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      input {
+        flex: 1;
+        min-inline-size: 0;
+        accent-color: var(--mat-sys-primary);
+      }
+    }
     .photo-row {
       display: flex;
       align-items: center;
@@ -252,6 +297,8 @@ export class OutStartSheet {
   protected readonly durations = OUT_DURATIONS;
   protected readonly mode = signal<OutMode>('out');
   protected readonly minutes = signal(120);
+  /** Drunk-o-meter 0–100, or null = none. */
+  protected readonly tipsy = signal<number | null>(null);
   protected readonly preview = signal<string | null>(null);
   protected readonly posting = signal(false);
   protected note = '';
@@ -301,7 +348,14 @@ export class OutStartSheet {
         );
         photo = { path, w: this.photo.width, h: this.photo.height };
       }
-      const status = await this.outs.start(clubId, this.mode(), this.note, this.minutes(), photo);
+      const status = await this.outs.start(
+        clubId,
+        this.mode(),
+        this.note,
+        this.minutes(),
+        photo,
+        this.tipsy(),
+      );
       this.notify.success(
         status.pushed
           ? 'Posted. Everyone has been told.'

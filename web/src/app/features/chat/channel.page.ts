@@ -30,7 +30,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { formatClubInstant, formatDate, localDate } from '../../shared/time/club-time';
-import { Avatar } from '../../shared/ui/avatar';
+import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { MembersData, type MemberRow } from '../members/members.data';
@@ -53,6 +53,11 @@ import {
 } from './chat.data';
 import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
+import { LongPress } from '../../shared/ui/long-press';
+import { openPhotoViewer } from '../../shared/ui/photo-viewer';
+import { ReactionsSheet, type ReactionEntry } from './reactions.sheet';
+import { OutService } from '../out/out.service';
+import { openStoryFirst } from '../out/out-viewer.dialog';
 import { PeopleRow, type Person } from './people';
 import { CallService } from '../calls/call.service';
 import { noteReaction } from './reaction-favorites';
@@ -129,6 +134,7 @@ interface Item {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     NgTemplateOutlet,
+    LongPress,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
@@ -162,7 +168,8 @@ interface Item {
         @if (peer(); as p) {
           <a
             class="chat-peer-avatar"
-            [routerLink]="['/members', p.id]"
+            [attr.href]="'/members/' + p.id"
+            (click)="tapPerson($event, p.id)"
             [attr.aria-label]="'Profile of ' + p.name"
           >
             <app-avatar
@@ -175,11 +182,22 @@ interface Item {
             />
           </a>
         }
+        @if (!peer() && c.photo_path) {
+          <button
+            type="button"
+            class="chat-channel-photo"
+            aria-label="Channel photo, full screen"
+            (click)="viewChannelPhoto()"
+            (appLongPress)="viewChannelPhoto()"
+          >
+            <app-avatar [path]="c.photo_path" [name]="c.name" [size]="40" />
+          </button>
+        }
         <div class="title" [class.chat-peer-title]="!!peer()">
           <h1>
             @if (peer(); as p) {
               <span class="name">{{ p.name }}</span>
-            } @else {
+            } @else if (!c.photo_path) {
               <mat-icon [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : null">
                 {{
                   c.kind === 'announcements'
@@ -189,6 +207,8 @@ interface Item {
                       : 'tag'
                 }}
               </mat-icon>
+            }
+            @if (!peer()) {
               <span class="name">{{ c.name }}</span>
             }
             @if (muted()) {
@@ -265,6 +285,30 @@ interface Item {
         >
           <mat-icon>more_vert</mat-icon>
         </button>
+        <!-- Tapping an @mention: who it is. -->
+        <mat-menu #mentionMenu="matMenu" class="chat-mention-menu">
+          <ng-template matMenuContent let-id="id">
+            @if (person(id); as p) {
+              <div class="chat-mention-card">
+                <app-avatar
+                  [path]="p.avatarPath"
+                  [url]="p.avatarUrl"
+                  [name]="p.name"
+                  [size]="40"
+                  [presenceOf]="id"
+                />
+                <span>
+                  <strong>{{ p.name }}</strong>
+                  <span class="muted">{{ presence.activeText(id) || 'Member' }}</span>
+                </span>
+              </div>
+              <a mat-menu-item [routerLink]="['/members', id]">
+                <mat-icon>person</mat-icon>
+                View profile
+              </a>
+            }
+          </ng-template>
+        </mat-menu>
         <mat-menu #channelMenu="matMenu" xPosition="before">
           <button mat-menu-item type="button" (click)="toggleMute()">
             <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
@@ -295,6 +339,18 @@ interface Item {
               Channel members
             </button>
           }
+          @if (canSetPhoto()) {
+            <button mat-menu-item type="button" (click)="channelPhotoInput.click()">
+              <mat-icon>add_photo_alternate</mat-icon>
+              {{ c.photo_path ? 'Change channel photo' : 'Add channel photo' }}
+            </button>
+            @if (c.photo_path) {
+              <button mat-menu-item type="button" (click)="changeChannelPhoto(null)">
+                <mat-icon>hide_image</mat-icon>
+                Remove channel photo
+              </button>
+            }
+          }
           @if (canManage()) {
             <button mat-menu-item type="button" (click)="toggleArchive()">
               <mat-icon>{{ c.is_archived ? 'unarchive' : 'archive' }}</mat-icon>
@@ -302,6 +358,13 @@ interface Item {
             </button>
           }
         </mat-menu>
+        <input
+          #channelPhotoInput
+          type="file"
+          accept="image/*"
+          hidden
+          (change)="pickedChannelPhoto($event)"
+        />
       </header>
 
       @if (activeCall(); as ac) {
@@ -378,7 +441,8 @@ interface Item {
                     @if (!it.grouped && m.sender_id !== myId()) {
                       <a
                         class="who"
-                        [routerLink]="['/members', m.sender_id]"
+                        [attr.href]="'/members/' + m.sender_id"
+                        (click)="tapPerson($event, m.sender_id)"
                         [attr.aria-label]="'Profile of ' + senderName(m)"
                       >
                         <app-avatar
@@ -467,7 +531,7 @@ interface Item {
                           </span>
                         } @else if (m.body) {
                           <!-- prettier-ignore -->
-                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<span class="chat-mention">{{ part.text }}</span>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
+                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
                         }
                       }
                       <span class="meta">
@@ -530,22 +594,22 @@ interface Item {
           [class.mine]="m.sender_id === myId() && !system"
           [class.system-r]="system"
         >
-          @for (c of list; track c.emoji) {
-            <button
-              type="button"
-              class="chip gg-pop"
-              [class.on]="c.mine"
-              [attr.aria-pressed]="c.mine"
-              [attr.aria-label]="c.emoji + ' ' + c.count + ': ' + c.names"
-              [matTooltip]="c.names"
-              (click)="toggleReaction(m, c.emoji)"
-            >
+          <!-- One pill with the emojis together (like Messenger); tap it to see who reacted. -->
+          <button
+            type="button"
+            class="chip gg-pop"
+            [class.on]="chipMine(list)"
+            [attr.aria-label]="chipLabel(list)"
+            [matTooltip]="chipNames(list)"
+            (click)="openReactions(m)"
+          >
+            @for (c of list.slice(0, 3); track c.emoji) {
               <app-emoji class="e" [value]="c.emoji" />
-              @if (c.count > 1) {
-                <span class="n">{{ c.count }}</span>
-              }
-            </button>
-          }
+            }
+            @if (chipTotal(list) > 1) {
+              <span class="n">{{ chipTotal(list) }}</span>
+            }
+          </button>
         </div>
       </ng-template>
 
@@ -1340,7 +1404,40 @@ export class ChannelPage {
     if (!c || isProtectedChannel(c) || this.club.membership()?.status !== 'active') return false;
     return this.club.isAdmin() || c.created_by === this.myId();
   });
-  private readonly presence = inject(PresenceService);
+  /** Channel photo: anyone in the club (not on private 1-to-1 chats). */
+  protected readonly canSetPhoto = computed(() => {
+    const c = this.channel();
+    return !!c && c.kind !== 'direct' && this.club.membership()?.status === 'active';
+  });
+  private readonly avatarUrls = inject(AvatarUrlService);
+
+  protected async viewChannelPhoto(): Promise<void> {
+    const path = this.channel()?.photo_path;
+    const url = path ? await this.avatarUrls.url(path) : null;
+    if (url) openPhotoViewer(this.dialog, [url]);
+  }
+
+  protected pickedChannelPhoto(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = '';
+    if (file) void this.changeChannelPhoto(file);
+  }
+
+  protected async changeChannelPhoto(file: File | null): Promise<void> {
+    const c = this.channel();
+    const me = this.myId();
+    if (!c || !me) return;
+    try {
+      const path = await this.data.setChannelPhoto(c, me, file);
+      this.channel.set({ ...c, photo_path: path });
+      this.notify.success(path ? 'Channel photo updated' : 'Channel photo removed');
+    } catch (err) {
+      this.notify.error(err, 'Could not change the channel photo.');
+    }
+  }
+
+  protected readonly presence = inject(PresenceService);
   private readonly router = inject(Router);
   protected readonly theme = inject(ThemeService);
   protected readonly calls = inject(CallService);
@@ -1366,7 +1463,7 @@ export class ChannelPage {
     return this.members().has(userId) && (!picked || picked.has(userId));
   }
 
-  private person(userId: string): Person | null {
+  protected person(userId: string): Person | null {
     const m = this.members().get(userId);
     return m
       ? {
@@ -1450,9 +1547,11 @@ export class ChannelPage {
 
   /** Message text split so "@Name" of mentioned people can be highlighted. */
   /** Message text split into plain text, @mentions and club emoji pictures. */
-  protected bodyParts(m: Row): { text: string; mention: boolean; url: string | null }[] {
+  protected bodyParts(
+    m: Row,
+  ): { text: string; mention: boolean; url: string | null; userId?: string }[] {
     return this.mentionParts(m).flatMap(
-      (p): { text: string; mention: boolean; url: string | null }[] =>
+      (p): { text: string; mention: boolean; url: string | null; userId?: string }[] =>
         p.mention
           ? [{ ...p, url: null }]
           : this.clubEmoji.parts(p.text).map((e) => ({ text: e.text, mention: false, url: e.url })),
@@ -1466,24 +1565,27 @@ export class ChannelPage {
     return codes.every((c) => !!this.clubEmoji.urlOf(c));
   }
 
-  private mentionParts(m: Row): { text: string; mention: boolean }[] {
+  private mentionParts(m: Row): { text: string; mention: boolean; userId?: string }[] {
     const ids = m.mentions ?? [];
     if (!ids.length || !m.body.includes('@')) return [{ text: m.body, mention: false }];
-    const names = new Set<string>();
+    const names = new Map<string, string>(); // name → member id
     for (const id of ids) {
       const member = this.members().get(id);
       if (!member) continue;
-      names.add(shortName(member.profile));
-      names.add(displayName(member.profile));
+      names.set(shortName(member.profile), id);
+      names.set(displayName(member.profile), id);
     }
-    const list = [...names].filter(Boolean).sort((a, b) => b.length - a.length);
+    const list = [...names.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
     if (!list.length) return [{ text: m.body, mention: false }];
     const escaped = list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const re = new RegExp(`(@(?:${escaped.join('|')}))`, 'g');
     return m.body
       .split(re)
       .filter((t) => t !== '')
-      .map((text) => ({ text, mention: list.some((n) => text === `@${n}`) }));
+      .map((text) => {
+        const id = text.startsWith('@') ? names.get(text.slice(1)) : undefined;
+        return { text, mention: !!id, userId: id };
+      });
   }
 
   protected readonly peer = computed(() => {
@@ -2299,12 +2401,59 @@ export class ChannelPage {
     return (me && this.reactions().get(m.id)?.get(me)) || null;
   }
 
-  /** Tapping a chip: same emoji as mine removes it, another one switches to it. */
-  protected toggleReaction(m: Row, emoji: string): void {
+  protected chipTotal(list: Chip[]): number {
+    return list.reduce((n, c) => n + c.count, 0);
+  }
+  protected chipMine(list: Chip[]): boolean {
+    return list.some((c) => c.mine);
+  }
+  protected chipNames(list: Chip[]): string {
+    return list.map((c) => c.names).join(', ');
+  }
+  protected chipLabel(list: Chip[]): string {
+    return `Reactions: ${list.map((c) => `${c.emoji} ${c.count}`).join(', ')}. Tap to see who reacted`;
+  }
+
+  private readonly outs = inject(OutService);
+  /** Tapping someone's picture: their unseen story first (like Instagram), else their profile. */
+  protected tapPerson(e: Event, userId: string | null): void {
+    e.preventDefault();
+    if (!userId) return;
+    if (openStoryFirst(this.dialog, this.outs, userId, this.members())) return;
+    void this.router.navigate(['/members', userId]);
+  }
+
+  /** Double-tap: same emoji as mine removes it, another one switches to it. */
+  private toggleReaction(m: Row, emoji: string): void {
     if (this.channel()?.is_archived) return;
     const adding = this.myReaction(m) !== emoji;
     if (adding) noteReaction(emoji);
     void this.react(m, adding ? emoji : null);
+  }
+
+  /** Tapping the reactions pill: who reacted with what; tapping my own row removes mine. */
+  protected openReactions(m: Row): void {
+    const me = this.myId();
+    const byUser = this.reactions().get(m.id);
+    if (!byUser?.size) return;
+    const entries: ReactionEntry[] = [...byUser].map(([userId, emoji]) => {
+      const p = this.person(userId);
+      return {
+        userId,
+        emoji,
+        mine: userId === me,
+        name: p?.name ?? this.nameOf(userId),
+        avatarPath: p?.avatarPath ?? null,
+        avatarUrl: p?.avatarUrl ?? null,
+      };
+    });
+    const ref = this.sheet.open<ReactionsSheet, ReactionEntry[], 'remove'>(ReactionsSheet, {
+      data: entries,
+      ariaLabel: 'Reactions',
+    });
+    ref.afterDismissed().subscribe((result) => {
+      if (result === 'remove' && !this.channel()?.is_archived) void this.react(m, null);
+    });
   }
 
   private async react(m: Row, emoji: string | null): Promise<void> {
