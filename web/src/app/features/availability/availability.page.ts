@@ -51,6 +51,7 @@ import {
   type WeekSummary,
 } from './availability.model';
 import { WeekMatrix } from './week-matrix';
+import { AvailabilityCalendar } from './availability-calendar';
 
 const emptyDays = (): DayDraft => ({
   1: null,
@@ -78,6 +79,7 @@ const isMonday = (s: string | undefined): s is string =>
     MatSlideToggleModule,
     PageState,
     WeekMatrix,
+    AvailabilityCalendar,
   ],
   templateUrl: './availability.page.html',
   styleUrl: './availability.page.scss',
@@ -93,6 +95,16 @@ export class AvailabilityPage {
 
   /** `?week=YYYY-MM-DD` (a Monday); defaults to the current week. */
   readonly week = input<string>();
+  /** `?view=calendar`: the month calendar instead of one week. */
+  readonly view = input<string>();
+  protected readonly isCalendar = computed(() => this.view() === 'calendar');
+
+  protected setView(v: 'week' | 'calendar'): void {
+    void this.router.navigate([], {
+      queryParams: { view: v === 'calendar' ? 'calendar' : null, week: null },
+      replaceUrl: true,
+    });
+  }
 
   protected readonly days = DAYS;
   protected readonly dayShort = DAY_SHORT;

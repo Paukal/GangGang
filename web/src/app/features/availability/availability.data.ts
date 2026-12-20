@@ -4,6 +4,7 @@ import { SUPABASE } from '../../core/supabase';
 import type { Json } from '../../data/database.types';
 import type {
   AvailabilityRow,
+  AvailabilityState,
   DayDraft,
   MoodDraft,
   MoodRow,
@@ -60,6 +61,38 @@ export class AvailabilityData {
   /** Copies my answers from last week into this week (moods aren't copied). */
   async repeatLastWeek(weekId: string): Promise<void> {
     const { error } = await this.supabase.rpc('repeat_last_week', { p_week_id: weekId });
+    if (error) throw error;
+  }
+
+  /** Everyone's answers for the weeks starting in [fromMonday, toMonday] (the calendar). */
+  async range(
+    clubId: string,
+    fromMonday: string,
+    toMonday: string,
+  ): Promise<
+    {
+      week_start: string;
+      closes_at: string;
+      rows: Pick<AvailabilityRow, 'user_id' | 'day' | 'state'>[];
+    }[]
+  > {
+    const { data, error } = await this.supabase
+      .from('weeks')
+      .select('week_start, closes_at, rows:weekly_availability(user_id, day, state)')
+      .eq('club_id', clubId)
+      .gte('week_start', fromMonday)
+      .lte('week_start', toMonday);
+    if (error) throw error;
+    return data;
+  }
+
+  /** One day of my availability (null clears it); the week is created if needed. */
+  async setMyDay(clubId: string, date: string, state: AvailabilityState | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_my_day', {
+      p_club_id: clubId,
+      p_date: date,
+      p_state: state as AvailabilityState,
+    });
     if (error) throw error;
   }
 

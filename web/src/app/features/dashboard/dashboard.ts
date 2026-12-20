@@ -17,9 +17,13 @@ import { NotifyService } from '../../core/notify.service';
 import { InstallService } from '../../core/install.service';
 import { PresenceService } from '../../core/presence.service';
 import {
+  addDays,
+  clubInstant,
+  clubLocalParts,
   formatClubInstant,
   formatWeekRange,
   isoWeekNumber,
+  localDate,
   weekStart,
 } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
@@ -83,6 +87,24 @@ export class Dashboard {
   protected readonly pinned = signal<EventView[]>([]);
   /** This week's events (the meet), shown above the pinned ones. */
   protected readonly weekEvents = signal<EventView[]>([]);
+  /** Events today and tomorrow (club time): the reminder at the top of Home. */
+  private readonly nearEvents = signal<EventView[]>([]);
+  protected readonly soon = computed(() => {
+    const today = localDate();
+    const now = Date.now();
+    const e = this.nearEvents().find(
+      (x) =>
+        x.status === 'scheduled' &&
+        Date.parse(x.ends_at ?? x.starts_at) + (x.ends_at ? 0 : 2 * 3_600_000) > now,
+    );
+    if (!e) return null;
+    const { date, time } = clubLocalParts(e.starts_at);
+    return {
+      event: e,
+      label: `${date === today ? 'Today' : 'Tomorrow'} · ${time}`,
+      mine: e.attendance.find((a) => a.user_id === this.myId())?.rsvp ?? null,
+    };
+  });
   /** Pinned events that aren't already shown as this week's. */
   protected readonly pinnedOnly = computed(() => {
     const shown = new Set(this.weekEvents().map((e) => e.id));
@@ -120,12 +142,17 @@ export class Dashboard {
   );
   protected readonly needsAvailability = computed(() => this.weekOpen() && !this.submitted());
   /** Everything waiting on me, for the "Your turn" card. */
+  /** Events to answer, minus the one in the Today/Tomorrow card (shown there). */
+  protected readonly rsvpList = computed(() => {
+    const id = this.soon()?.event.id;
+    return this.rsvpPending().filter((e) => e.id !== id);
+  });
   protected readonly todoCount = computed(
     () =>
       (this.needsAvailability() ? 1 : 0) +
       (this.needsReplacement() ? 1 : 0) +
       (this.needsEvent() ? 1 : 0) +
-      this.rsvpPending().length +
+      this.rsvpList().length +
       this.pollsPending().length,
   );
   /** "Tomas · today", "Aistė · in 3 days". */
@@ -230,6 +257,21 @@ export class Dashboard {
     try {
       await this.events.setRsvp(id, answer);
       this.rsvpPending.update((list) => list.filter((e) => e.id !== id));
+      const me = this.myId();
+      if (me)
+        this.nearEvents.update((list) =>
+          list.map((e) =>
+            e.id === id
+              ? {
+                  ...e,
+                  attendance: [
+                    ...e.attendance.filter((a) => a.user_id !== me),
+                    { user_id: me, rsvp: answer },
+                  ],
+                }
+              : e,
+          ),
+        );
       this.notify.success(answer === 'attending' ? "You're going" : 'Saved: not going');
     } catch (e) {
       this.notify.error(e, 'Could not save your answer.');
@@ -245,13 +287,20 @@ export class Dashboard {
     this.loadError.set(false);
     try {
       // One request for the week's data, alongside pinned events and the (shared) member list.
-      const [home, pinned, weekEvents, members] = await Promise.all([
+      const today = localDate();
+      const [home, pinned, weekEvents, near, members] = await Promise.all([
         this.availability.homeWeek(clubId),
         this.events.pinned(clubId),
         this.events.thisWeek(clubId, this.monday),
+        this.events.between(
+          clubId,
+          clubInstant(today, '00:00'),
+          clubInstant(addDays(today, 2), '00:00'),
+        ),
         this.membersData.list(clubId, ['active', 'paused']),
       ]);
       this.weekEvents.set(weekEvents);
+      this.nearEvents.set(near);
       this.moodRows.set(home.moods);
       this.members.set(members);
       this.pinned.set(pinned);

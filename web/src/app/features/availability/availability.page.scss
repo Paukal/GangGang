@@ -222,3 +222,11 @@ mat-button-toggle-group {
 .mood-list .muted {
   margin-inline-start: 4px;
 }
+
+.view-toggle {
+  display: flex;
+  margin-block-end: 12px;
+  mat-button-toggle {
+    flex: 1;
+  }
+}

@@ -15,6 +15,58 @@
 } @else if (loadError()) {
   <app-page-state kind="error" title="Couldn't load this week" (retry)="load()" />
 } @else {
+  @if (soon(); as s) {
+    <section class="soon" aria-label="Reminder">
+      <a class="soon-main" [routerLink]="['/events', s.event.id]">
+        <mat-icon aria-hidden="true">notifications_active</mat-icon>
+        <span class="grow">
+          <span class="when">{{ s.label }}</span>
+          <strong>{{ s.event.title }}</strong>
+          @if (s.event.location) {
+            <span class="muted">{{ s.event.location }}</span>
+          }
+        </span>
+      </a>
+      @switch (s.mine) {
+        @case ('attending') {
+          <span class="answer">
+            <mat-icon inline aria-hidden="true">check_circle</mat-icon>
+            You're going
+          </span>
+        }
+        @case ('maybe') {
+          <span class="answer">
+            <mat-icon inline aria-hidden="true">help</mat-icon>
+            Maybe
+          </span>
+        }
+        @case ('not_attending') {
+          <span class="answer">Not going</span>
+        }
+        @default {
+          <span class="acts">
+            <button
+              mat-flat-button
+              type="button"
+              [disabled]="busy()"
+              (click)="rsvp(s.event.id, 'attending')"
+            >
+              Going
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="busy()"
+              (click)="rsvp(s.event.id, 'not_attending')"
+            >
+              Can't
+            </button>
+          </span>
+        }
+      }
+    </section>
+  }
+
   <app-online-now />
 
   <section class="pinned" aria-labelledby="pinned-title">
@@ -96,7 +148,7 @@
             <a mat-flat-button class="act" routerLink="/events/new">Create</a>
           </li>
         }
-        @for (e of rsvpPending(); track e.id) {
+        @for (e of rsvpList(); track e.id) {
           <li>
             <a class="row" [routerLink]="['/events', e.id]">
               <mat-icon aria-hidden="true">event</mat-icon>

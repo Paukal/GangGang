@@ -99,7 +99,7 @@ function payload(d: Delivery): string {
       // Alert (sound/vibration) again even when replacing the channel's notification.
       renotify: true,
       silent: false,
-      vibrate: isRinging(d) ? [600, 300, 600, 300, 600, 300, 600, 300, 600] : [200, 100, 200],
+      vibrate: isRinging(d) ? [600, 300, 600, 300, 600, 300, 600, 300, 600] : [90, 70, 90],
       requireInteraction: isRinging(d),
       actions: actions.map((a) => ({ action: a.action, title: a.title })),
       data: {

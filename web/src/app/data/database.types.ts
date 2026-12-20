@@ -2939,6 +2939,14 @@ export type Database = {
         Args: { p_author_id: string; p_emoji: string; p_week_id: string };
         Returns: undefined;
       };
+      set_my_day: {
+        Args: {
+          p_club_id: string;
+          p_date: string;
+          p_state: Database['public']['Enums']['availability_state'];
+        };
+        Returns: undefined;
+      };
       set_nickname: {
         Args: { p_nickname: string; p_user_id: string };
         Returns: {

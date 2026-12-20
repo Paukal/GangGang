@@ -27,6 +27,7 @@ import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
 import { PullToRefresh } from './pull-to-refresh';
+import { OutService } from '../../features/out/out.service';
 import { InstallService } from '../install.service';
 
 type BadgeNavigator = Navigator & {
@@ -96,9 +97,11 @@ export class Shell {
     this.pageKey.update((k) => k + 1);
     void this.chat.refresh();
     void this.notifications.refreshCount();
+    void this.out.load();
   }
 
   private readonly dialog = inject(MatDialog);
+  private readonly out = inject(OutService);
 
   /** Once per phone, for members who joined in the last 2 weeks. Resolves true if shown. */
   private async welcomeIfNew(): Promise<boolean> {

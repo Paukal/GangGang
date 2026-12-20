@@ -54,6 +54,7 @@ export class OutService {
         return;
       }
       void this.load(clubId);
+      let connected = 0;
       this.channel = this.supabase
         .channel(`out:${clubId}`)
         .on(
@@ -64,8 +65,20 @@ export class OutService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'out_responses' }, () =>
           this.reloadSoon(clubId),
         )
-        .subscribe();
+        // (Re)connected, e.g. after the phone slept: changes made meanwhile weren't sent.
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && connected++) this.reloadSoon(clubId);
+        });
+      // Back in the app or back online: catch up on stories posted while away.
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') this.reloadSoon(clubId);
+      };
+      const onOnline = () => this.reloadSoon(clubId);
+      document.addEventListener('visibilitychange', onVisible);
+      window.addEventListener('online', onOnline);
       onCleanup(() => {
+        document.removeEventListener('visibilitychange', onVisible);
+        window.removeEventListener('online', onOnline);
         if (this.channel) void this.supabase.removeChannel(this.channel);
         this.channel = null;
       });

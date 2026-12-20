@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.2.0 · 2026-12-20
+
+- Meet reminder the day before: a "Tomorrow" notification at 18:00 (with Going / Can't buttons), and a Today / Tomorrow card at the top of Home.
+- Notifications buzz twice, short and quick (where the phone lets the app choose).
+- Fixed: stories posted while the app was in the background didn't show until you restarted it.
+- Availability calendar: in Availability, switch to Calendar to see the month, how many are free each day and your own answers. Tap a day to see who's free and set your answer for that day.
+
 ## 7.1.0 · 2026-12-20
 
 - Home → Upcoming events: this week's meet shows first, with the pinned events below it.
