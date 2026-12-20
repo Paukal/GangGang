@@ -216,6 +216,8 @@ export class ChatData {
     mentions: string[] = [],
     forwarded = false,
     replyTo: string | null = null,
+    /** Self-destructing: seconds until it's deleted for everyone (60, 300, 3600, 86400). */
+    expiresIn: number | null = null,
   ): Promise<Message> {
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
@@ -225,6 +227,7 @@ export class ChatData {
       p_mentions: mentions,
       p_forwarded: forwarded,
       p_reply_to: replyTo ?? undefined,
+      ...(expiresIn ? { p_expires_in: expiresIn } : {}),
     });
     if (error) throw error;
     return data as Message;

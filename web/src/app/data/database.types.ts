@@ -247,6 +247,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -272,6 +273,7 @@ export type Database = {
           deleted_at?: string | null;
           edited_at?: string | null;
           emoji_size?: number | null;
+          expires_at?: string | null;
           forwarded?: boolean;
           id?: string;
           kind?: string;
@@ -295,6 +297,7 @@ export type Database = {
           deleted_at?: string | null;
           edited_at?: string | null;
           emoji_size?: number | null;
+          expires_at?: string | null;
           forwarded?: boolean;
           id?: string;
           kind?: string;
@@ -2373,6 +2376,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -2488,6 +2492,7 @@ export type Database = {
         Returns: string;
       };
       expire_direct_messages: { Args: { p_now?: string }; Returns: number };
+      expire_timed_messages: { Args: { p_now?: string }; Returns: number };
       format_event_when: {
         Args: {
           p_event: Omit<
@@ -2722,6 +2727,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -2762,6 +2768,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -2788,6 +2795,7 @@ export type Database = {
           p_body: string;
           p_channel_id: string;
           p_client_id?: string;
+          p_expires_in?: number;
           p_forwarded?: boolean;
           p_mentions?: string[];
           p_photos?: Json;
@@ -2802,6 +2810,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -3038,6 +3047,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;
@@ -3173,6 +3183,7 @@ export type Database = {
           deleted_at: string | null;
           edited_at: string | null;
           emoji_size: number | null;
+          expires_at: string | null;
           forwarded: boolean;
           id: string;
           kind: string;

@@ -559,6 +559,16 @@ interface Item {
                         }
                       }
                       <span class="meta">
+                        @if (m.expires_at && !m.deleted_at) {
+                          <span
+                            class="chat-countdown"
+                            [attr.aria-label]="'Disappears in ' + timeLeft(m)"
+                            title="Self-destructing message"
+                          >
+                            <mat-icon inline aria-hidden="true">timer</mat-icon>
+                            {{ timeLeft(m) }} ·
+                          </span>
+                        }
                         @if (m.edited_at && !m.deleted_at) {
                           <span>edited ·</span>
                         }
@@ -743,6 +753,23 @@ interface Item {
               </button>
             </div>
           }
+          @if (timerLabel(); as t) {
+            <div class="chat-replying chat-timer-on" role="status">
+              <mat-icon aria-hidden="true">timer</mat-icon>
+              <span class="chat-replying-text">
+                <span class="chat-replying-who">Self-destructing messages</span>
+                <span class="chat-replying-quote">Gone for everyone {{ t }} after sending</span>
+              </span>
+              <button
+                mat-icon-button
+                type="button"
+                aria-label="Turn off self-destructing messages"
+                (click)="setTimer(null)"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+          }
           @if (editing(); as e) {
             <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
@@ -830,6 +857,26 @@ interface Item {
                 <mat-icon>share_location</mat-icon>
                 <span>Share live location · 1 hour</span>
               </button>
+              <button mat-menu-item type="button" [matMenuTriggerFor]="timerMenu">
+                <mat-icon>timer</mat-icon>
+                <span>Self-destructing message</span>
+              </button>
+            </mat-menu>
+            <mat-menu #timerMenu="matMenu">
+              @for (t of timers; track t.secs) {
+                <button mat-menu-item type="button" (click)="setTimer(t.secs)">
+                  <mat-icon>
+                    {{ timer() === t.secs ? 'radio_button_checked' : 'radio_button_unchecked' }}
+                  </mat-icon>
+                  <span>Gone after {{ t.label }}</span>
+                </button>
+              }
+              @if (timer()) {
+                <button mat-menu-item type="button" (click)="setTimer(null)">
+                  <mat-icon>timer_off</mat-icon>
+                  <span>Turn off</span>
+                </button>
+              }
             </mat-menu>
             <button
               mat-icon-button
@@ -1702,6 +1749,37 @@ export class ChannelPage {
   protected readonly polls = signal<Poll[]>([]);
   /** Ticks so deadlines take polls out of the pinned bar without a reload. */
   protected readonly now = signal(Date.now());
+  /** Ticks every second while a self-destructing message is on screen (its countdown). */
+  protected readonly tick = signal(Date.now());
+  private readonly hasTimed = computed(() =>
+    this.messages().some((m) => !!m.expires_at && !m.deleted_at),
+  );
+
+  // ------------------------------------------------------------- self-destructing messages
+  protected readonly timers = [
+    { secs: 60, label: '1 minute' },
+    { secs: 300, label: '5 minutes' },
+    { secs: 3600, label: '1 hour' },
+    { secs: 86400, label: '24 hours' },
+  ];
+  /** On: every message sent from here disappears this many seconds after sending. */
+  protected readonly timer = signal<number | null>(null);
+  protected readonly timerLabel = computed(
+    () => this.timers.find((t) => t.secs === this.timer())?.label ?? null,
+  );
+
+  protected setTimer(secs: number | null): void {
+    this.timer.set(secs);
+    if (secs) this.box()?.nativeElement.focus();
+  }
+
+  /** "0:42", "4:05", "37m", "23h". */
+  protected timeLeft(m: Row): string {
+    const s = Math.max(0, Math.ceil((Date.parse(m.expires_at!) - this.tick()) / 1000));
+    if (s < 600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (s < 3600) return `${Math.floor(s / 60)}m`;
+    return `${Math.floor(s / 3600)}h`;
+  }
   protected readonly openPolls = computed(() =>
     this.polls().filter((p) => isPollOpen(p, this.now())),
   );
@@ -1730,6 +1808,7 @@ export class ChannelPage {
     const cutoff = this.channel()?.kind === 'direct' ? this.now() - 24 * 3_600_000 : null;
     for (const m of this.messages()) {
       if (cutoff !== null && !m.pending && Date.parse(m.created_at) < cutoff) continue;
+      if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) continue;
       const d = localDate(new Date(m.created_at));
       if (d !== day) {
         day = d;
@@ -1864,6 +1943,12 @@ export class ChannelPage {
     };
     document.addEventListener('visibilitychange', onVisible);
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
+    effect((onCleanup) => {
+      if (!this.hasTimed()) return;
+      this.tick.set(Date.now());
+      const t = setInterval(() => this.tick.set(Date.now()), 1000);
+      onCleanup(() => clearInterval(t));
+    });
     const onOnline = () => this.scheduleResend(1500);
     window.addEventListener('online', onOnline);
     this.destroyRef.onDestroy(() => {
@@ -1878,6 +1963,7 @@ export class ChannelPage {
   }
 
   private reset(): void {
+    this.timer.set(null);
     this.channel.set(null);
     this.messages.set([]);
     this.polls.set([]);
@@ -2256,6 +2342,9 @@ export class ChannelPage {
       emoji_size: this.takeEmojiSize(body),
       pinned_at: null,
       pinned_by: null,
+      expires_at: this.timer()
+        ? new Date(Date.parse(now) + this.timer()! * 1000).toISOString()
+        : null,
       localPhotos: picked.map((p) =>
         p.audio
           ? {
@@ -2315,6 +2404,9 @@ export class ChannelPage {
             draft.mentions ?? [],
             false,
             draft.reply_to ?? null,
+            draft.expires_at
+              ? Math.round((Date.parse(draft.expires_at) - Date.parse(draft.created_at)) / 1000)
+              : null,
           );
       this.pendingPhotos.delete(draft.client_id!);
       outboxRemove(draft.client_id!);
@@ -2537,11 +2629,16 @@ export class ChannelPage {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
       canCopy: !!m.body,
-      canForward: user && !this.channel()?.is_archived,
+      canForward: user && !this.channel()?.is_archived && !m.expires_at,
       canReply: user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
       canEdit: user && mine && !m.location,
       canDelete: user && (mine || this.club.isAdmin()),
-      pin: user && !this.channel()?.is_archived ? (m.pinned_at ? 'unpin' : 'pin') : null,
+      pin:
+        user && !this.channel()?.is_archived && !m.expires_at
+          ? m.pinned_at
+            ? 'unpin'
+            : 'pin'
+          : null,
       reactors: byUser
         ? [...byUser.entries()].map(([uid, emoji]) => ({
             name: uid === this.myId() ? 'You' : this.nameOf(uid),

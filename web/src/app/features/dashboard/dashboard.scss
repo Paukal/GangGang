@@ -212,6 +212,12 @@ a.person:hover span {
   min-inline-size: 0;
   margin-block-end: 20px;
 
+  .sub {
+    margin: 4px 0 0;
+    font: var(--mat-sys-label-medium);
+    color: var(--mat-sys-on-surface-variant);
+  }
+
   .section-head {
     display: flex;
     align-items: center;

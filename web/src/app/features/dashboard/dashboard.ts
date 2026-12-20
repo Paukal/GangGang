@@ -81,6 +81,13 @@ export class Dashboard {
   protected readonly submitted = signal(false);
   /** Admin-pinned events that haven't finished (top of Home). */
   protected readonly pinned = signal<EventView[]>([]);
+  /** This week's events (the meet), shown above the pinned ones. */
+  protected readonly weekEvents = signal<EventView[]>([]);
+  /** Pinned events that aren't already shown as this week's. */
+  protected readonly pinnedOnly = computed(() => {
+    const shown = new Set(this.weekEvents().map((e) => e.id));
+    return this.pinned().filter((e) => !shown.has(e.id));
+  });
   private readonly hasWeekEvent = signal(false);
   protected readonly moodRows = signal<
     { user_id: string; score: number; comment: string | null }[]
@@ -238,11 +245,13 @@ export class Dashboard {
     this.loadError.set(false);
     try {
       // One request for the week's data, alongside pinned events and the (shared) member list.
-      const [home, pinned, members] = await Promise.all([
+      const [home, pinned, weekEvents, members] = await Promise.all([
         this.availability.homeWeek(clubId),
         this.events.pinned(clubId),
+        this.events.thisWeek(clubId, this.monday),
         this.membersData.list(clubId, ['active', 'paused']),
       ]);
+      this.weekEvents.set(weekEvents);
       this.moodRows.set(home.moods);
       this.members.set(members);
       this.pinned.set(pinned);

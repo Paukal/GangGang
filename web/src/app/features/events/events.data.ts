@@ -38,6 +38,20 @@ export class EventsData {
     return data as unknown as EventView[];
   }
 
+  /** This week's events (scheduled, not finished yet), soonest first: top of Home. */
+  async thisWeek(clubId: string, weekStart: string): Promise<EventView[]> {
+    const { data, error } = await this.supabase
+      .from('events')
+      .select(EVENT_SELECT)
+      .eq('club_id', clubId)
+      .eq('week_start', weekStart)
+      .eq('status', 'scheduled')
+      .gte('starts_at', new Date(Date.now() - ONGOING_MS).toISOString())
+      .order('starts_at');
+    if (error) throw error;
+    return data as unknown as EventView[];
+  }
+
   /** Events starting in [from, to) (ISO instants), soonest first: the calendar month. */
   async between(clubId: string, from: string, to: string): Promise<EventView[]> {
     const { data, error } = await this.supabase

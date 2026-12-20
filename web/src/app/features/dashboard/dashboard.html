@@ -22,10 +22,20 @@
       <h2 id="pinned-title">Upcoming events</h2>
       <a mat-button routerLink="/events">All events</a>
     </div>
-    @for (e of pinned(); track e.id) {
-      <app-event-card [event]="e" [myId]="myId()" />
-    } @empty {
-      <p class="muted">No pinned events right now.</p>
+    @if (weekEvents().length) {
+      <p class="sub">This week</p>
+      @for (e of weekEvents(); track e.id) {
+        <app-event-card [event]="e" [myId]="myId()" />
+      }
+    }
+    @if (pinnedOnly().length) {
+      <p class="sub">Pinned</p>
+      @for (e of pinnedOnly(); track e.id) {
+        <app-event-card [event]="e" [myId]="myId()" />
+      }
+    }
+    @if (!weekEvents().length && !pinnedOnly().length) {
+      <p class="muted">Nothing planned this week yet.</p>
     }
   </section>
 

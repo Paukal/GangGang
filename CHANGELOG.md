@@ -7,6 +7,11 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.1.0 · 2026-12-20
+
+- Home → Upcoming events: this week's meet shows first, with the pinned events below it.
+- Self-destructing messages: in a chat, tap ＋ → Self-destructing message and pick 1 minute, 5 minutes, 1 hour or 24 hours. Messages you send then show a countdown and disappear for everyone when it runs out. Notifications don't show their text. Tap × above the message box to turn it off.
+
 ## 7.0.0 · 2026-12-20
 
 - New "Your turn" card at the top of Home: everything waiting on you in one place (fill in your week, events to answer, polls to vote in, and your meet to create if you're the organizer), with buttons to do it right there.
