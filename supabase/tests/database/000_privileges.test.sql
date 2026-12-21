@@ -52,7 +52,7 @@ select is(
     'can_access_week(uuid)','can_manage_channel(uuid)',
     'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
-    'chat_overview(uuid)','check_in(uuid,boolean)',
+    'chat_overview(uuid)','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
     'club_scores(uuid)','club_week_start(uuid,timestamp with time zone)',
     'confirm_attendance(uuid,uuid[])',
     'create_channel(uuid,text,text,uuid[],integer)',
@@ -70,7 +70,7 @@ select is(
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)','reopen_out(uuid)','repeat_last_week(uuid)',
     
-    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_out(uuid,text)',
+    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_organizer_offer(uuid,boolean)','respond_out(uuid,text)',
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)','search_messages(uuid,text,uuid)',
     

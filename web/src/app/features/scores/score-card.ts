@@ -12,10 +12,12 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
+import { openPointsHistory } from './points-history.dialog';
 import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { openScoreEdit } from './score-edit.dialog';
-import { POINTS, ScoresData, type Score } from './scores.data';
+import { POINTS, ScoresData, streakBadges, type Standing } from './scores.data';
 
 const R = 52;
 const CIRC = 2 * Math.PI * R;
@@ -32,11 +34,18 @@ interface Slice {
 @Component({
   selector: 'app-score-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatCardModule, MatButtonModule, MatIconModule],
+  imports: [MatCardModule, MatButtonModule, MatIconModule, RouterLink],
   template: `
     <mat-card appearance="outlined">
       <mat-card-header class="head">
-        <mat-card-title>Points</mat-card-title>
+        <mat-card-title>
+          Points
+          @if (score(); as s) {
+            @if (s.points > 0) {
+              <span class="rank">#{{ s.rank }} of {{ of() }}</span>
+            }
+          }
+        </mat-card-title>
         @if (club.isAdmin() && score()) {
           <button mat-button type="button" (click)="edit()">
             <mat-icon>edit</mat-icon>
@@ -85,6 +94,13 @@ interface Slice {
               </li>
             </ul>
           </div>
+          @if (badges().length) {
+            <p class="badges">
+              @for (b of badges(); track b) {
+                <span>{{ b }}</span>
+              }
+            </p>
+          }
           <p class="rule">
             {{ points.attended }} per event attended · {{ points.organized }} per meet organized ·
             {{ points.failed }} per failed attempt
@@ -95,6 +111,12 @@ interface Slice {
           <p class="muted">Loading…</p>
         }
       </mat-card-content>
+      @if (score()) {
+        <mat-card-actions>
+          <button mat-button type="button" (click)="history()">History</button>
+          <a mat-button routerLink="/leaderboard">Leaderboard</a>
+        </mat-card-actions>
+      }
     </mat-card>
   `,
   styles: `
@@ -186,6 +208,20 @@ interface Slice {
       flex: 1;
       min-inline-size: 0;
     }
+    .rank {
+      margin-inline-start: 8px;
+      font: var(--mat-sys-label-large);
+      color: var(--mat-sys-primary);
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px 12px;
+      margin: 12px 0 0;
+      font: var(--mat-sys-label-medium);
+      color: var(--mat-sys-tertiary);
+    }
     .rule {
       margin: 16px 0 0;
       font: var(--mat-sys-body-small);
@@ -205,7 +241,13 @@ export class ScoreCard {
 
   protected readonly r = R;
   protected readonly points = POINTS;
-  protected readonly score = signal<Score | null>(null);
+  protected readonly score = signal<Standing | null>(null);
+  /** How many members are ranked. */
+  protected readonly of = signal(0);
+  protected readonly badges = computed(() => {
+    const s = this.score();
+    return s ? streakBadges(s) : [];
+  });
   protected readonly failed = signal(false);
 
   /** Ring slices sized by the three counts; empty ring when they're all 0. */
@@ -251,12 +293,24 @@ export class ScoreCard {
     if (!clubId) return;
     this.failed.set(false);
     try {
-      const s = await this.data.forMember(clubId, userId);
-      if (userId === this.userId()) this.score.set(s);
+      const { standing, of } = await this.data.forMember(clubId, userId);
+      if (userId !== this.userId()) return;
+      this.score.set(standing);
+      this.of.set(of);
     } catch (e) {
       console.error(e);
       this.failed.set(true);
     }
+  }
+
+  protected history(): void {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    openPointsHistory(this.dialog, {
+      clubId,
+      userId: this.userId(),
+      name: this.name() || 'Member',
+    });
   }
 
   protected async edit(): Promise<void> {

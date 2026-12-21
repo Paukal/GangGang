@@ -12,6 +12,13 @@ export type Assignment = Tables<'organizer_assignments'> & {
   week: Pick<Tables<'weeks'>, 'week_start' | 'closes_at'>;
   profile: ProfileBits;
 };
+/** "Can you organize this week?" waiting for my answer. */
+export interface OrganizerOffer {
+  week_id: string;
+  week_start: string;
+  /** Who can't organize. */
+  from_user_id: string | null;
+}
 export interface PreviewEntry {
   week_start: string;
   user_id: string;
@@ -73,6 +80,40 @@ export class RotationData {
     const { error } = await this.supabase.rpc('request_organizer_replacement', {
       p_week_id: weekId,
       p_note: note,
+    });
+    if (error) throw error;
+  }
+
+  /** Questions asking me to take over a week. */
+  async myOffers(userId: string): Promise<OrganizerOffer[]> {
+    const { data, error } = await this.supabase
+      .from('organizer_offers')
+      .select('week_id, week:weeks(week_start, assignment:organizer_assignments(skipped_by))')
+      .eq('user_id', userId)
+      .eq('status', 'offered');
+    if (error) throw error;
+    type Row = {
+      week_id: string;
+      // One assignment per week, so PostgREST returns an object (an array in older versions).
+      week: {
+        week_start: string;
+        assignment: { skipped_by: string | null } | { skipped_by: string | null }[] | null;
+      } | null;
+    };
+    return (data as unknown as Row[]).map((r) => {
+      const a = r.week?.assignment;
+      return {
+        week_id: r.week_id,
+        week_start: r.week?.week_start ?? '',
+        from_user_id: (Array.isArray(a) ? a[0] : a)?.skipped_by ?? null,
+      };
+    });
+  }
+
+  async respondOffer(weekId: string, accept: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('respond_organizer_offer', {
+      p_week_id: weekId,
+      p_accept: accept,
     });
     if (error) throw error;
   }

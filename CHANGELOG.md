@@ -7,6 +7,20 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.4.0 · 2026-12-21
+
+- Can't organize this week? Tap "Can't organize" on Home (or in Rotation). The next person in the rotation is asked to take over, and you take their next turn. If they can't, the next one is asked. If nobody can, there's no penalty.
+- No penalty when a meet wasn't possible: if on every day the organizer is free fewer than 3 others are free, a week without a meet isn't counted as failed, and the organizer keeps the turn for next week.
+- Chat → Members: Call next to Message.
+- Leaderboard: everyone ranked by points, with tabs for all time, this month and this week. Open it from Profile → Leaderboard, any Points card, or Home.
+- Home shows this month's top 3 and your place.
+- Points next to names in Members and Chat → Members.
+- Streaks: 🔥 for 3+ events attended in a row, ⭐ for 2+ meets organized in a row.
+- Points card: your rank ("#3 of 9") and History, which lists every change with its reason.
+- You get a notification when you earn or lose points (+10 for Bowling, you're #2). You can turn it off in Notification settings → Points and leaderboard.
+- Latest activity on Home shows "Tomas organized Bowling +20".
+- Club emoji now show as pictures in notifications and in profile photo reactions and comments.
+
 ## 7.3.0 · 2026-12-21
 
 - More room on screen: the top bar is gone. The logo and the notifications bell are now at the top of Home, and the Profile tab shows how many notifications you haven't read (Profile → Notifications).

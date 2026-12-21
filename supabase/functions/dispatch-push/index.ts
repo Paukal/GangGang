@@ -90,8 +90,8 @@ function payload(d: Delivery): string {
   }
   return JSON.stringify({
     notification: {
-      title: d.title,
-      body: d.body,
+      title: plainEmoji(d.title),
+      body: plainEmoji(d.body),
       icon: '/icons/icon-192x192.png',
       // Status-bar icon: Android uses only its shape, so white on transparent.
       badge: '/icons/badge-96.png',
@@ -195,3 +195,11 @@ Deno.serve(
     return json({ processed: total, removed });
   }),
 );
+
+/**
+ * Phones can't show club emoji pictures in a notification, so ":party_cat:" becomes
+ * "“party cat”". Codes need a letter, so times like 10:30:45 stay as they are.
+ */
+function plainEmoji(text: string): string {
+  return text.replace(/:([a-z0-9_]*[a-z][a-z0-9_]*):/g, (_, name: string) => `“${name.replace(/_/g, ' ')}”`);
+}

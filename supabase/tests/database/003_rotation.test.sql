@@ -84,14 +84,15 @@ select is(
   'b', 'another member takes over');
 reset role;
 
--- Override/swap must not move the pointer: next week continues after A (the rotation pick).
-select is(pg_temp.assign(public.club_week_start('00000000-0000-4000-8000-00000000a0b1') + 7), 'b',
-  'overrides and swaps do not move the rotation pointer');
+-- The pointer stays after A (the rotation pick), so B is next, but C couldn't organize and B
+-- covered, so C takes B's turn (swap).
+select is(pg_temp.assign(public.club_week_start('00000000-0000-4000-8000-00000000a0b1') + 7), 'c',
+  'overrides don''t move the rotation pointer; the one who couldn''t takes the cover''s turn');
 
 select is(
   (select count(*)::int from public.notifications
     where category = 'organizer_replacement' and club_id = '00000000-0000-4000-8000-00000000a0b1'),
-  3, 'replacement request notifies other active members; takeover notifies requester');
+  2, 'replacement request asks the next person; takeover notifies requester');
 
 select * from finish();
 rollback;

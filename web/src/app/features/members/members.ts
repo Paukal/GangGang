@@ -6,6 +6,9 @@ import { NotifyService } from '../../core/notify.service';
 import { ChatData } from '../chat/chat.data';
 import { MatCardModule } from '@angular/material/card';
 import { MatListModule } from '@angular/material/list';
+import { MatMenuModule } from '@angular/material/menu';
+import { CallService } from '../calls/call.service';
+import { ChatService } from '../chat/chat.service';
 import { ClubService, displayName } from '../../core/club.service';
 import { PresenceService, activeLabel } from '../../core/presence.service';
 import { Avatar } from '../../shared/ui/avatar';
@@ -14,9 +17,11 @@ import { InvitePanel } from '../invitations/invite-panel';
 import { MembersData, type MemberRow } from './members.data';
 
 import { StoryTap } from '../out/story-tap';
+import { ScoresData } from '../scores/scores.data';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    MatMenuModule,
     StoryTap,
     RouterLink,
     MatButtonModule,
@@ -62,7 +67,12 @@ import { StoryTap } from '../out/story-tap';
                     [agoLabel]="false"
                   />
                   <span class="lines">
-                    <span class="title">{{ name(m) }}</span>
+                    <span class="title">
+                      {{ name(m) }}
+                      @if (points().get(m.user_id); as p) {
+                        <span class="pts">{{ p }} pts</span>
+                      }
+                    </span>
                     @if (active(m); as a) {
                       <!-- prettier-ignore -->
                       <span class="muted small" [class.now]="presence.isOnline(m.user_id)">{{ a }}</span>
@@ -70,22 +80,48 @@ import { StoryTap } from '../out/story-tap';
                   </span>
                 </a>
                 @if (m.user_id !== me() && m.status === 'active') {
-                  <button
-                    mat-stroked-button
-                    type="button"
-                    class="msg"
-                    [disabled]="opening() === m.user_id"
-                    [attr.aria-label]="'Message ' + name(m)"
-                    (click)="message(m)"
-                  >
-                    <mat-icon>chat_bubble</mat-icon>
-                    Message
-                  </button>
+                  <span class="acts">
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      class="msg"
+                      [disabled]="opening() === m.user_id"
+                      [attr.aria-label]="'Message ' + name(m)"
+                      (click)="message(m)"
+                    >
+                      <mat-icon>chat_bubble</mat-icon>
+                      Message
+                    </button>
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      class="msg"
+                      [matMenuTriggerFor]="callMenu"
+                      [matMenuTriggerData]="{ m }"
+                      [disabled]="opening() === m.user_id || !!calls.call()"
+                      [attr.aria-label]="'Call ' + name(m)"
+                    >
+                      <mat-icon>call</mat-icon>
+                      Call
+                    </button>
+                  </span>
                 }
               </li>
             }
           </ul>
         </mat-card>
+        <mat-menu #callMenu="matMenu">
+          <ng-template matMenuContent let-m="m">
+            <button mat-menu-item type="button" (click)="call(m, false)">
+              <mat-icon>call</mat-icon>
+              Voice call
+            </button>
+            <button mat-menu-item type="button" (click)="call(m, true)">
+              <mat-icon>videocam</mat-icon>
+              Video call
+            </button>
+          </ng-template>
+        </mat-menu>
       } @else {
         <mat-card appearance="outlined">
           <mat-nav-list>
@@ -100,7 +136,12 @@ import { StoryTap } from '../out/story-tap';
                   [presenceOf]="m.user_id"
                   [agoLabel]="false"
                 />
-                <span matListItemTitle>{{ name(m) }}</span>
+                <span matListItemTitle>
+                  {{ name(m) }}
+                  @if (points().get(m.user_id); as p) {
+                    <span class="pts">{{ p }} pts</span>
+                  }
+                </span>
                 <!-- prettier-ignore -->
                 <span matListItemLine class="muted">{{ m.role === 'admin' ? 'Administrator' : 'Member' }} · since {{ m.member_since }}{{ m.status === 'paused' ? ' · paused' : '' }}</span>
                 @if (active(m); as a) {
@@ -139,6 +180,7 @@ import { StoryTap } from '../out/story-tap';
     .people li {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
       padding: 8px 16px;
     }
@@ -149,7 +191,7 @@ import { StoryTap } from '../out/story-tap';
       display: flex;
       align-items: center;
       gap: 12px;
-      flex: 1;
+      flex: 1 1 140px;
       min-inline-size: 0;
       color: inherit;
       text-decoration: none;
@@ -165,6 +207,20 @@ import { StoryTap } from '../out/story-tap';
     }
     .small {
       font: var(--mat-sys-body-small);
+    }
+    .pts {
+      margin-inline-start: 6px;
+      padding: 1px 6px;
+      border-radius: 8px;
+      font: var(--mat-sys-label-small);
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+      vertical-align: middle;
+    }
+    .acts {
+      display: flex;
+      gap: 8px;
+      margin-inline-start: auto;
     }
     .msg {
       flex-shrink: 0;
@@ -198,6 +254,9 @@ export class MembersPage {
   protected readonly opening = signal<string | null>(null);
 
   protected readonly members = signal<MemberRow[] | null>(null);
+  /** All-time points by member (only shown when above 0). */
+  protected readonly points = signal(new Map<string, number>());
+  private readonly scores = inject(ScoresData);
   protected readonly error = signal(false);
   protected readonly presence = inject(PresenceService);
   protected readonly name = (m: MemberRow) => displayName(m.profile);
@@ -207,6 +266,28 @@ export class MembersPage {
 
   constructor() {
     void this.load();
+  }
+
+  protected readonly calls = inject(CallService);
+  private readonly chatService = inject(ChatService);
+
+  protected async call(m: MemberRow, video: boolean): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    this.opening.set(m.user_id);
+    try {
+      const channel = await this.chat.openDirect(clubId, m.user_id);
+      // A brand-new private chat isn't in the chat list yet; the call needs it to ring.
+      if (!this.chatService.channels()?.some((c) => c.id === channel.id)) {
+        await this.chatService.refresh();
+      }
+      await this.router.navigate(['/chat', channel.slug]);
+      void this.calls.start(channel.id, video, this.name(m));
+    } catch (e) {
+      this.notify.error(e, 'Could not start the call.');
+    } finally {
+      this.opening.set(null);
+    }
   }
 
   protected async message(m: MemberRow): Promise<void> {
@@ -229,6 +310,11 @@ export class MembersPage {
     this.error.set(false);
     try {
       this.members.set(await this.data.list(clubId, ['active', 'paused']));
+      // Points are extra: the list works without them.
+      void this.scores
+        .forClub(clubId)
+        .then((all) => this.points.set(new Map(all.map((s) => [s.user_id, s.points]))))
+        .catch(() => undefined);
     } catch {
       this.error.set(true);
     }

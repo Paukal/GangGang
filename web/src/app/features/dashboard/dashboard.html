@@ -158,6 +158,35 @@
             }
           </li>
         }
+        @for (o of offers(); track o.week_id) {
+          <li class="warn">
+            <span class="row">
+              <mat-icon aria-hidden="true">sos</mat-icon>
+              <span class="grow">
+                <strong>Can you organize {{ offerWeek(o) }}?</strong>
+                <span class="muted">{{ offerFrom(o) }} can't. You'd swap turns.</span>
+              </span>
+            </span>
+            <span class="acts">
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="busy()"
+                (click)="answerOffer(o, false)"
+              >
+                Can't
+              </button>
+              <button
+                mat-flat-button
+                type="button"
+                [disabled]="busy()"
+                (click)="answerOffer(o, true)"
+              >
+                Take over
+              </button>
+            </span>
+          </li>
+        }
         @if (needsReplacement()) {
           <li class="warn">
             <a class="row" routerLink="/rotation">
@@ -302,8 +331,28 @@
       </mat-card-content>
       <mat-card-actions>
         <a mat-button routerLink="/rotation">Rotation</a>
+        @if (canSkip()) {
+          <button mat-button type="button" [disabled]="busy()" (click)="cantOrganize()">
+            Can't organize
+          </button>
+        }
       </mat-card-actions>
     </mat-card>
+
+    @if (club.clubId(); as clubId) {
+      <mat-card appearance="outlined" class="label-card">
+        <mat-card-content>
+          <p class="overline">
+            <mat-icon aria-hidden="true">emoji_events</mat-icon>
+            Top this month
+          </p>
+          <app-top-month [clubId]="clubId" [members]="members()" [version]="loadCount()" />
+        </mat-card-content>
+        <mat-card-actions>
+          <a mat-button routerLink="/leaderboard">Leaderboard</a>
+        </mat-card-actions>
+      </mat-card>
+    }
 
     <mat-card appearance="outlined" class="label-card">
       <mat-card-content>

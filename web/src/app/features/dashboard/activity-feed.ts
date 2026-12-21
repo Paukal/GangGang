@@ -28,6 +28,8 @@ interface Line {
   emoji: string | null;
   /** Photo reaction emoji (may be a club emoji code). */
   reaction: string | null;
+  /** Meet they organized ("+20"). */
+  organized: string | null;
   ago: string;
 }
 
@@ -64,6 +66,9 @@ import { StoryTap } from '../out/story-tap';
                 commented on
                 <a [routerLink]="['/members', l.targetId]">{{ l.targetName }}'s</a>
                 photo
+              } @else if (l.organized) {
+                organized {{ l.organized }}
+                <a class="plus" routerLink="/leaderboard">+20</a>
               } @else if (l.emoji) {
                 is in
                 <span class="emoji">{{ l.emoji }}</span>
@@ -124,6 +129,11 @@ import { StoryTap } from '../out/story-tap';
     .muted {
       color: var(--mat-sys-on-surface-variant);
     }
+    .plus {
+      font-weight: 600;
+      color: var(--mat-sys-tertiary);
+      text-decoration: none;
+    }
   `,
 })
 export class ActivityFeed {
@@ -159,6 +169,7 @@ export class ActivityFeed {
         reaction: a.kind === 'photo_reaction' ? a.emoji : null,
         targetName: target ? shortName(target) : 'someone',
         emoji: a.kind === 'mood' ? moodEmoji(a.score) : null,
+        organized: a.kind === 'organized' ? (a.detail ?? 'a meet') : null,
         ago: shortAgo(Date.parse(a.created_at), now),
       };
     });

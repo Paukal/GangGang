@@ -451,6 +451,7 @@ export type Database = {
           actor_id: string;
           club_id: string;
           created_at: string;
+          detail: string | null;
           emoji: string | null;
           id: string;
           kind: string;
@@ -464,6 +465,7 @@ export type Database = {
           actor_id: string;
           club_id: string;
           created_at?: string;
+          detail?: string | null;
           emoji?: string | null;
           id?: string;
           kind: string;
@@ -476,6 +478,7 @@ export type Database = {
           actor_id?: string;
           club_id?: string;
           created_at?: string;
+          detail?: string | null;
           emoji?: string | null;
           id?: string;
           kind?: string;
@@ -1185,11 +1188,14 @@ export type Database = {
           club_id: string;
           created_at: string;
           id: string;
+          kept_turn: boolean;
           note: string | null;
           rotation_position: number | null;
           rotation_user_id: string | null;
+          skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -1200,11 +1206,14 @@ export type Database = {
           club_id: string;
           created_at?: string;
           id?: string;
+          kept_turn?: boolean;
           note?: string | null;
           rotation_position?: number | null;
           rotation_user_id?: string | null;
+          skipped_by?: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status?: Database['public']['Enums']['assignment_status'];
+          swap_settled?: boolean;
           updated_at?: string;
           user_id: string;
           week_id: string;
@@ -1214,11 +1223,14 @@ export type Database = {
           club_id?: string;
           created_at?: string;
           id?: string;
+          kept_turn?: boolean;
           note?: string | null;
           rotation_position?: number | null;
           rotation_user_id?: string | null;
+          skipped_by?: string | null;
           source?: Database['public']['Enums']['assignment_source'];
           status?: Database['public']['Enums']['assignment_status'];
+          swap_settled?: boolean;
           updated_at?: string;
           user_id?: string;
           week_id?: string;
@@ -1246,6 +1258,13 @@ export type Database = {
             referencedColumns: ['id'];
           },
           {
+            foreignKeyName: 'organizer_assignments_skipped_by_fkey';
+            columns: ['skipped_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
             foreignKeyName: 'organizer_assignments_user_id_fkey';
             columns: ['user_id'];
             isOneToOne: false;
@@ -1256,6 +1275,62 @@ export type Database = {
             foreignKeyName: 'organizer_assignments_week_id_fkey';
             columns: ['week_id'];
             isOneToOne: true;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      organizer_offers: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          id: string;
+          responded_at: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          id?: string;
+          responded_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          id?: string;
+          responded_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'organizer_offers_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_offers_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_offers_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
             referencedRelation: 'weeks';
             referencedColumns: ['id'];
           },
@@ -2272,11 +2347,14 @@ export type Database = {
           club_id: string;
           created_at: string;
           id: string;
+          kept_turn: boolean;
           note: string | null;
           rotation_position: number | null;
           rotation_user_id: string | null;
+          skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -2381,12 +2459,32 @@ export type Database = {
       claim_push_deliveries: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
       claim_storage_cleanup: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
       close_due_polls: { Args: { p_now?: string }; Returns: number };
+      club_leaderboard: {
+        Args: { p_club_id: string; p_period?: string };
+        Returns: {
+          attend_streak: number;
+          attended: number;
+          failed: number;
+          organize_streak: number;
+          organized: number;
+          points: number;
+          rank: number;
+          user_id: string;
+        }[];
+      };
       club_scores: {
         Args: { p_club_id: string };
         Returns: {
           attended: number;
           failed: number;
           organized: number;
+          points: number;
+          user_id: string;
+        }[];
+      };
+      club_scores_internal: {
+        Args: { p_club_id: string };
+        Returns: {
           points: number;
           user_id: string;
         }[];
@@ -2710,6 +2808,7 @@ export type Database = {
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
+      member_rank_text: { Args: { p_club_id: string; p_user_id: string }; Returns: string };
       member_short_name: { Args: { p_user_id: string }; Returns: string };
       message_preview: {
         Args: {
@@ -2731,6 +2830,7 @@ export type Database = {
           user_id: string;
         }[];
       };
+      offer_next_organizer: { Args: { p_week_id: string }; Returns: string };
       open_direct_chat: {
         Args: { p_club_id: string; p_user_id: string };
         Returns: {
@@ -2758,6 +2858,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      organizer_excused: { Args: { p_week_id: string }; Returns: boolean };
       override_organizer: {
         Args: { p_user_id: string; p_week_id: string };
         Returns: {
@@ -2765,11 +2866,14 @@ export type Database = {
           club_id: string;
           created_at: string;
           id: string;
+          kept_turn: boolean;
           note: string | null;
           rotation_position: number | null;
           rotation_user_id: string | null;
+          skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -2824,11 +2928,14 @@ export type Database = {
           club_id: string;
           created_at: string;
           id: string;
+          kept_turn: boolean;
           note: string | null;
           rotation_position: number | null;
           rotation_user_id: string | null;
+          skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -2863,6 +2970,10 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      respond_organizer_offer: {
+        Args: { p_accept: boolean; p_week_id: string };
+        Returns: undefined;
+      };
       respond_out: { Args: { p_answer: string; p_status_id: string }; Returns: undefined };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
@@ -2872,6 +2983,7 @@ export type Database = {
       run_club_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_event_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_missed_messages: { Args: { p_club_id: string; p_now: string }; Returns: number };
+      run_organizer_offer_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
       run_push_action: { Args: { p_token: string }; Returns: Json };
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
@@ -3285,11 +3397,14 @@ export type Database = {
           club_id: string;
           created_at: string;
           id: string;
+          kept_turn: boolean;
           note: string | null;
           rotation_position: number | null;
           rotation_user_id: string | null;
+          skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
           status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
           updated_at: string;
           user_id: string;
           week_id: string;

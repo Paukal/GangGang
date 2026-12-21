@@ -38,10 +38,12 @@ import {
   type Week,
   type WeekSummary,
 } from '../availability/availability.model';
-import type { Assignment } from '../rotation/rotation.data';
+import { RotationData, type Assignment, type OrganizerOffer } from '../rotation/rotation.data';
+import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { EventCard } from '../events/event-card';
 import { TopComments } from '../availability/top-comments';
 import { ActivityFeed } from './activity-feed';
+import { TopMonth } from '../scores/top-month';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
 import { checkInOpen, type EventView, type RsvpState } from '../events/events.model';
@@ -63,6 +65,7 @@ import { openOutViewer } from '../out/out-viewer.dialog';
     EventCard,
     TopComments,
     ActivityFeed,
+    TopMonth,
     OnlineNow,
     StoryTap,
   ],
@@ -73,6 +76,7 @@ export class Dashboard {
   private readonly availability = inject(AvailabilityData);
   private readonly events = inject(EventsData);
   private readonly membersData = inject(MembersData);
+  private readonly rotation = inject(RotationData);
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
 
@@ -126,6 +130,10 @@ export class Dashboard {
   protected readonly pollsPending = signal<HomeWeek['polls_pending']>([]);
   private readonly birthdayRows = signal<HomeWeek['birthdays']>([]);
   protected readonly busy = signal(false);
+  /** "Can you organize this week?" questions for me. */
+  protected readonly offers = signal<OrganizerOffer[]>([]);
+  /** Counts loads, so child cards refresh with Home. */
+  protected readonly loadCount = signal(0);
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly iAmOrganizer = computed(() => this.organizer()?.user_id === this.myId());
@@ -138,7 +146,14 @@ export class Dashboard {
     return !!w && weekPhase(w) === 'open';
   });
   protected readonly needsReplacement = computed(
-    () => this.organizer()?.status === 'replacement_requested' && !this.iAmOrganizer(),
+    () =>
+      this.organizer()?.status === 'replacement_requested' &&
+      !this.iAmOrganizer() &&
+      !this.offers().some((o) => o.week_id === this.week()?.id),
+  );
+  /** The organizer can still pass the week on (no meet yet). */
+  protected readonly canSkip = computed(
+    () => this.iAmOrganizer() && this.organizer()?.status === 'assigned' && !this.hasWeekEvent(),
   );
   protected readonly bestDays = computed(() =>
     (this.summary()?.top_days ?? []).map((d) => ({
@@ -157,6 +172,7 @@ export class Dashboard {
     () =>
       (this.needsAvailability() ? 1 : 0) +
       (this.needsReplacement() ? 1 : 0) +
+      this.offers().length +
       (this.needsEvent() ? 1 : 0) +
       this.rsvpList().length +
       this.pollsPending().length,
@@ -241,6 +257,57 @@ export class Dashboard {
     return p.event_id ? ['/events', p.event_id] : ['/chat', p.slug ?? ''];
   }
 
+  protected offerFrom(o: OrganizerOffer): string {
+    const m = this.members().find((x) => x.user_id === o.from_user_id);
+    return m ? shortName(m.profile) : 'The organizer';
+  }
+
+  protected offerWeek(o: OrganizerOffer): string {
+    return o.week_start === this.monday
+      ? 'this week'
+      : 'the week of ' + formatWeekRange(o.week_start);
+  }
+
+  protected async answerOffer(o: OrganizerOffer, accept: boolean): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.rotation.respondOffer(o.week_id, accept);
+      this.offers.update((list) => list.filter((x) => x.week_id !== o.week_id));
+      this.notify.success(
+        accept ? "You're organizing. Thank you!" : 'Thanks. The next person will be asked.',
+      );
+      if (accept) void this.load(true);
+    } catch (e) {
+      this.notify.error(e, 'Could not save your answer.');
+      void this.load(true);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Organizer: "Can't organize this week". */
+  protected async cantOrganize(): Promise<void> {
+    const week = this.week();
+    if (!week) return;
+    const ok = await confirmAction(this.dialog, {
+      title: "Can't organize this week?",
+      message:
+        "The next person in the rotation is asked to take over, and you'll take their next turn. If nobody can, there's no penalty and you keep your turn for next week.",
+      confirmLabel: "Can't organize",
+    });
+    if (!ok) return;
+    this.busy.set(true);
+    try {
+      await this.rotation.requestReplacement(week.id, '');
+      this.notify.success('The next person has been asked');
+      void this.load(true);
+    } catch (e) {
+      this.notify.error(e, 'Could not pass the week on.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   /** "Same as last week" straight from Home. */
   protected async repeatLastWeek(): Promise<void> {
     const week = this.week();
@@ -313,7 +380,8 @@ export class Dashboard {
     try {
       // One request for the week's data, alongside pinned events and the (shared) member list.
       const today = localDate();
-      const [home, pinned, weekEvents, near, members] = await Promise.all([
+      const me = this.myId();
+      const [home, pinned, weekEvents, near, members, offers] = await Promise.all([
         this.availability.homeWeek(clubId),
         this.events.pinned(clubId),
         this.events.thisWeek(clubId, this.monday),
@@ -323,7 +391,10 @@ export class Dashboard {
           clubInstant(addDays(today, 2), '00:00'),
         ),
         this.membersData.list(clubId, ['active', 'paused']),
+        me ? this.rotation.myOffers(me) : Promise.resolve([]),
       ]);
+      this.offers.set(offers);
+      this.loadCount.update((n) => n + 1);
       this.weekEvents.set(weekEvents);
       this.nearEvents.set(near);
       this.moodRows.set(home.moods);

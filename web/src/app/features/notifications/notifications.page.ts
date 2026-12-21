@@ -15,9 +15,10 @@ import { PageState } from '../../shared/ui/page-state';
 import { NotificationService } from './notification.service';
 import { CATEGORY_ICON, NotificationsData, type AppNotification } from './notifications.data';
 
+import { EmojiText } from '../emoji/emoji-text';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatButtonModule, MatIconModule, PageState],
+  imports: [RouterLink, MatButtonModule, MatIconModule, PageState, EmojiText],
   template: `
     <header class="page-header row">
       <h1>Notifications</h1>
@@ -45,9 +46,9 @@ import { CATEGORY_ICON, NotificationsData, type AppNotification } from './notifi
               <button type="button" class="item" [class.unread]="!n.read_at" (click)="open(n)">
                 <mat-icon class="icon" aria-hidden="true">{{ icon(n.category) }}</mat-icon>
                 <span class="text">
-                  <strong>{{ n.title }}</strong>
+                  <strong><app-emoji-text [value]="n.title" /></strong>
                   @if (n.body) {
-                    <span class="body">{{ n.body }}</span>
+                    <span class="body"><app-emoji-text [value]="n.body" /></span>
                   }
                   <time class="muted">{{ when(n.created_at) }}</time>
                 </span>

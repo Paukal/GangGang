@@ -27,6 +27,7 @@ import { avatarPhotoKey, avatarPhotoSrc } from '../../shared/ui/photo-viewer';
 import { MembersData, type MemberRow } from './members.data';
 import { PhotoSocialData, type PhotoComment } from './photo-social.data';
 import { Emoji } from '../emoji/emoji';
+import { EmojiText } from '../emoji/emoji-text';
 
 interface ProfilePhotoData {
   ownerId: string;
@@ -39,7 +40,16 @@ interface ProfilePhotoData {
 /** A member's profile photo full screen, with emoji reactions and comments. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Emoji, FormsModule, MatDialogModule, MatButtonModule, MatIconModule, Avatar, LongPress],
+  imports: [
+    Emoji,
+    EmojiText,
+    FormsModule,
+    MatDialogModule,
+    MatButtonModule,
+    MatIconModule,
+    Avatar,
+    LongPress,
+  ],
   template: `
     <div class="stage">
       <img [src]="data.src" alt="Profile photo" referrerpolicy="no-referrer" />
@@ -85,7 +95,12 @@ interface ProfilePhotoData {
       </button>
       @if (summary(); as sum) {
         <button type="button" class="likers" (click)="showReactors()" aria-label="Who reacted">
-          {{ sum }}
+          @for (s of sum; track s.e) {
+            <span class="sum">
+              <app-emoji [value]="s.e" />
+              {{ s.n }}
+            </span>
+          }
         </button>
       }
     </div>
@@ -103,7 +118,7 @@ interface ProfilePhotoData {
               />
               <div class="text">
                 <!-- prettier-ignore -->
-                <p><strong>{{ name(c.user_id) }}</strong> {{ c.body }}</p>
+                <p><strong>{{ name(c.user_id) }}</strong> <app-emoji-text [value]="c.body" /></p>
                 <div class="meta">
                   <span class="when">{{ ago(c.created_at) }}</span>
                   @if (c.user_id !== me()) {
@@ -240,6 +255,9 @@ interface ProfilePhotoData {
     }
     .act:disabled {
       cursor: default;
+    }
+    .sum + .sum {
+      margin-inline-start: 10px;
     }
     .likers {
       flex: 1;
@@ -395,10 +413,7 @@ export class ProfilePhotoDialog {
     const counts = new Map<string, number>();
     for (const e of this.reactions().values()) counts.set(e, (counts.get(e) ?? 0) + 1);
     if (!counts.size) return null;
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([e, n]) => `${e} ${n}`)
-      .join('  ');
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([e, n]) => ({ e, n }));
   });
 
   constructor() {

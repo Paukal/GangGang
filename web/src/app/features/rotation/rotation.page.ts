@@ -112,7 +112,10 @@ export class RotationPage {
 
   protected sourceLabel(a: Assignment): string {
     if (a.source === 'override') return 'set by admin';
-    if (a.source === 'swap') return 'took over';
+    if (a.kept_turn) return 'kept the turn from last week';
+    if (a.source === 'swap') {
+      return a.rotation_user_id && a.rotation_user_id !== a.user_id ? 'swapped turns' : 'took over';
+    }
     return '';
   }
 
@@ -149,15 +152,15 @@ export class RotationPage {
     const week = this.week();
     if (!week) return;
     const ok = await confirmAction(this.dialog, {
-      title: 'Ask for a replacement?',
+      title: "Can't organize this week?",
       message:
-        "Other members will be notified that you can't organize this week. You stay organizer until someone takes over.",
-      confirmLabel: 'Ask for help',
+        "The next person in the rotation is asked to take over, and you'll take their next turn. If nobody can, there's no penalty and you keep your turn for next week.",
+      confirmLabel: "Can't organize",
     });
     if (!ok) return;
     await this.run(
       () => this.data.requestReplacement(week.id, this.replacementNote()),
-      'Replacement requested',
+      'The next person has been asked',
     );
     this.replacementNote.set('');
   }
