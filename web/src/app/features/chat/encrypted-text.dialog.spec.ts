@@ -1,0 +1,108 @@
+// @vitest-environment node
+import { Injector, runInInjectionContext } from '@angular/core';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { vi } from 'vitest';
+import { ChatData, type Message } from './chat.data';
+import {
+  generateChatCode,
+  decryptText,
+  importChatCode,
+  encryptText,
+} from './encrypted-text.crypto';
+import { EncryptedTextDialog, type EncryptedTextData } from './encrypted-text.dialog';
+
+class DialogHarness extends EncryptedTextDialog {
+  setInput(code: string, text = '') {
+    this.changeCode(code);
+    this.draft.set(text);
+  }
+  send() {
+    return this.submit();
+  }
+  result() {
+    return this.opened();
+  }
+  failure() {
+    return this.error();
+  }
+}
+
+function setup() {
+  const close = vi.fn();
+  const send = vi.fn();
+  const data: EncryptedTextData = {
+    userId: crypto.randomUUID(),
+    channelId: crypto.randomUUID(),
+    name: 'Friends',
+    active: () => true,
+    session: { key: null, label: '' },
+    timer: 60,
+  };
+  const injector = Injector.create({
+    providers: [
+      { provide: MAT_DIALOG_DATA, useValue: data },
+      { provide: MatDialogRef, useValue: { close } },
+      { provide: ChatData, useValue: { send } },
+    ],
+  });
+  const dialog = runInInjectionContext(injector, () => new DialogHarness());
+  return { dialog, data, send, close };
+}
+
+describe('encrypted text dialog', () => {
+  it('only hands ciphertext to ChatData, preserves the timer and retries the same request', async () => {
+    const { dialog, data, send, close } = setup();
+    const code = await generateChatCode(data.channelId);
+    const text = 'private text for the group';
+    dialog.setInput(code, text);
+    send.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'saved' });
+    await dialog.send();
+    expect(close).not.toHaveBeenCalled();
+    await dialog.send();
+    expect(close).toHaveBeenCalledWith({ id: 'saved' });
+    expect(send.mock.calls).toHaveLength(2);
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+    const [channel_id, body, client_id, ...args] = send.mock.calls[0];
+    expect(args).toEqual([[], [], false, null, 60]);
+    expect(JSON.stringify(send.mock.calls)).not.toContain(text);
+    expect(JSON.stringify(send.mock.calls)).not.toContain(code);
+    const key = await importChatCode(channel_id, code);
+    expect(await decryptText(key, { channel_id, client_id, body, sender_id: data.userId })).toBe(
+      text,
+    );
+    expect(data.session.key).toBeNull();
+  });
+
+  it('does not send on invalid keys or when the account changes while encrypting', async () => {
+    const { dialog, data, send } = setup();
+    dialog.setInput('bad-code', 'sensitive');
+    await dialog.send();
+    expect(dialog.failure()).toBeTruthy();
+    dialog.setInput(await generateChatCode(data.channelId), 'sensitive');
+    const pending = dialog.send();
+    data.active = () => false;
+    await pending;
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not reveal a message that expires while opening or remember its old key for sends', async () => {
+    const { dialog, data } = setup();
+    const code = await generateChatCode(data.channelId);
+    const row = {
+      channel_id: data.channelId,
+      client_id: crypto.randomUUID(),
+      sender_id: crypto.randomUUID(),
+    };
+    const body = await encryptText(await importChatCode(data.channelId, code), row, 'hello');
+    data.message = { ...row, body } as Message;
+    dialog.setInput(code);
+    const pending = dialog.send();
+    data.active = () => false;
+    await pending;
+    expect(dialog.result()).toBe('');
+    data.active = () => true;
+    await dialog.send();
+    expect(dialog.result()).toBe('hello');
+    expect(data.session.key).toBeNull();
+  });
+});

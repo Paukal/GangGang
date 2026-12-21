@@ -7,6 +7,9 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+- In a chat, choose **+ → Encrypted text** to send a text with a key you share privately outside GangGang. The usual message box and attachments stay unencrypted.
+- Timed messages now hide their contents in the chat list. Switching accounts keeps drafts and queued messages separate. Older drafts without an account attached will no longer appear.
+
 ## 7.4.0 · 2026-12-21
 
 - Can't organize this week? Tap "Can't organize" on Home (or in Rotation). The next person in the rotation is asked to take over, and you take their next turn. If they can't, the next one is asked. If nobody can, there's no penalty.

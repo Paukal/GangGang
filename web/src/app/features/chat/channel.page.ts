@@ -81,6 +81,16 @@ import {
   type MessageActionsData,
 } from './message-actions.sheet';
 import { ChatService } from './chat.service';
+import {
+  readDraft,
+  writeDraft,
+  clearDraft,
+  outboxAdd,
+  outboxRemove,
+  outboxFor,
+} from './chat-storage';
+import { containsChatKey, isEncryptedText } from './encrypted-text';
+import type { EncryptedTextData, EncryptedTextDialog } from './encrypted-text.dialog';
 
 /** A message plus local send state (optimistic sends). */
 const HEART = '❤️';
@@ -577,7 +587,18 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                             />
                           }
                         }
-                        @if (m.emoji_size) {
+                        @if (isEncryptedText(m.body)) {
+                          <button
+                            type="button"
+                            class="chat-mention"
+                            (pointerdown)="$event.stopPropagation()"
+                            (click)="encryptedText(m)"
+                            (dblclick)="$event.stopPropagation()"
+                          >
+                            <mat-icon inline>lock</mat-icon>
+                            Open encrypted text
+                          </button>
+                        } @else if (m.emoji_size) {
                           <span class="chat-big" [attr.data-size]="m.emoji_size">
                             <app-emoji [value]="m.body" />
                           </span>
@@ -858,11 +879,15 @@ export function linkParts(text: string): { text: string; href?: string }[] {
               class="plus-btn"
               [matMenuTriggerFor]="plusMenu"
               [disabled]="!!editing() || sharingLocation()"
-              aria-label="More: polls and location"
+              aria-label="More: encrypted text, polls and location"
             >
               <mat-icon>add_circle</mat-icon>
             </button>
             <mat-menu #plusMenu="matMenu" yPosition="above">
+              <button mat-menu-item type="button" (click)="encryptedText()">
+                <mat-icon>lock</mat-icon>
+                <span>Encrypted text</span>
+              </button>
               @if (c.kind !== 'direct') {
                 <button mat-menu-item type="button" (click)="newPoll()">
                   <mat-icon>ballot</mat-icon>
@@ -944,8 +969,8 @@ export function linkParts(text: string): { text: string; href?: string }[] {
             formControlName="body"
             rows="1"
             maxlength="4000"
-            [attr.aria-label]="'Message ' + c.name"
-            placeholder="Message"
+            [attr.aria-label]="'Message ' + c.name + (hasEncryptedText() ? ' (unencrypted)' : '')"
+            [placeholder]="hasEncryptedText() ? 'Unencrypted message' : 'Message'"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
             (input)="
@@ -1502,6 +1527,74 @@ export class ChannelPage {
     return out;
   });
 
+  protected readonly isEncryptedText = isEncryptedText;
+  protected readonly hasEncryptedText = computed(() =>
+    this.messages().some((m) => isEncryptedText(m.body)),
+  );
+  // A new account or route invalidates pending work and the optional in-memory key.
+  private readonly chatSession = computed(() => ({
+    user: this.myId(),
+    channel: this.channel()?.id,
+    slug: this.slug(),
+    club: this.club.clubId(),
+    label: '',
+    key: null as CryptoKey | null,
+  }));
+
+  protected async encryptedText(message?: Message): Promise<void> {
+    const channel = this.channel();
+    const userId = this.myId();
+    if (!channel || !userId) return;
+    const session = this.chatSession();
+    const active = () =>
+      !this.destroyRef.destroyed &&
+      session === this.chatSession() &&
+      (!message ||
+        this.items().some(
+          ({ msg }) =>
+            msg &&
+            msg.id === message.id &&
+            !msg.deleted_at &&
+            msg.body === message.body &&
+            msg.sender_id === message.sender_id &&
+            msg.client_id === message.client_id &&
+            msg.channel_id === channel.id,
+        ));
+    const { EncryptedTextDialog } = await import('./encrypted-text.dialog');
+    if (!active()) return;
+    const ref = this.dialog.open<EncryptedTextDialog, EncryptedTextData, Message>(
+      EncryptedTextDialog,
+      {
+        width: '460px',
+        maxWidth: '95vw',
+        data: {
+          channelId: channel.id,
+          name: this.peer()?.name ?? channel.name,
+          userId,
+          message,
+          timer: this.timer(),
+          timerLabel: this.timerLabel() ?? undefined,
+          active,
+          session,
+        },
+      },
+    );
+    const guard = effect(
+      () => {
+        if (!active()) ref.close();
+      },
+      { injector: this.injector },
+    );
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    const saved = await firstValueFrom(ref.afterClosed());
+    guard.destroy();
+    unregister();
+    if (saved && active()) {
+      this.upsert(saved);
+      this.notify.success('Encrypted text sent. The regular message box is unencrypted.');
+    }
+  }
+
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
   protected readonly muted = computed(
     () => this.chat.channels()?.find((c) => c.id === this.channel()?.id)?.muted ?? false,
@@ -1894,7 +1987,11 @@ export class ChannelPage {
     effect((onCleanup) => {
       const slug = this.slug();
       const clubId = this.club.clubId();
-      if (!clubId) return;
+      const account = this.myId();
+      if (!clubId || !account) {
+        untracked(() => this.reset());
+        return;
+      }
       let sub: { unsubscribe(): void } | null = null;
       let pollSub: { unsubscribe(): void } | null = null;
       let reactSub: { unsubscribe(): void } | null = null;
@@ -1902,7 +1999,7 @@ export class ChannelPage {
       let alive = true;
       untracked(() => {
         this.reset();
-        void this.open(clubId, slug).then((channel) => {
+        void this.open(clubId, slug, () => alive).then((channel) => {
           if (!alive || !channel) return;
           this.chat.openChannelId.set(channel.id);
           sub = this.data
@@ -1994,6 +2091,11 @@ export class ChannelPage {
 
   private reset(): void {
     this.timer.set(null);
+    this.replyingTo.set(null);
+    this.pins.set([]);
+    this.loadingOlder.set(false);
+    this.voice.cancel();
+    this.clearPicked();
     this.channel.set(null);
     this.messages.set([]);
     this.polls.set([]);
@@ -2020,7 +2122,14 @@ export class ChannelPage {
     return Date.parse(m.created_at) > this.openedAt;
   }
 
-  private async open(clubId: string, slug: string): Promise<Channel | null> {
+  private async open(
+    clubId: string,
+    slug: string,
+    alive = () => !this.destroyRef.destroyed,
+  ): Promise<Channel | null> {
+    const account = this.myId();
+    const current = () =>
+      alive() && account === this.myId() && slug === this.slug() && clubId === this.club.clubId();
     this.openedAt = Date.now();
     try {
       const [channel, members] = await Promise.all([
@@ -2029,12 +2138,14 @@ export class ChannelPage {
           ? Promise.resolve([...this.members().values()])
           : this.membersData.list(clubId, ['active', 'paused', 'former', 'invited']),
       ]);
+      if (!current()) return null;
       this.members.set(new Map(members.map((m) => [m.user_id, m])));
       if (!channel) {
         this.notFound.set(true);
         return null;
       }
       const page = await this.data.messages(channel.id);
+      if (!current()) return null;
       this.channel.set(channel);
       this.restoreDraft();
       this.messages.set(page.reverse());
@@ -2047,6 +2158,7 @@ export class ChannelPage {
       this.readRequests.next();
       return channel;
     } catch (e) {
+      if (!current()) return null;
       console.error(e);
       this.loadError.set(true);
       return null;
@@ -2057,11 +2169,13 @@ export class ChannelPage {
     const oldest = this.messages().find((m) => !m.pending && !m.failed);
     const channel = this.channel();
     if (!oldest || !channel || this.loadingOlder()) return;
+    const session = this.chatSession();
     this.loadingOlder.set(true);
     const el = this.scroller()?.nativeElement;
     const fromBottom = el ? el.scrollHeight - el.scrollTop : 0;
     try {
       const page = await this.data.messages(channel.id, oldest);
+      if (session !== this.chatSession()) return;
       this.messages.update((list) => [...page.reverse(), ...list]);
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
@@ -2073,9 +2187,9 @@ export class ChannelPage {
         { injector: this.injector },
       );
     } catch (e) {
-      this.notify.error(e, 'Could not load older messages.');
+      if (session === this.chatSession()) this.notify.error(e, 'Could not load older messages.');
     } finally {
-      this.loadingOlder.set(false);
+      if (session === this.chatSession()) this.loadingOlder.set(false);
     }
   }
 
@@ -2326,7 +2440,11 @@ export class ChannelPage {
   async submit(): Promise<void> {
     const body = this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
-    if (!channel || !this.canSubmit()) return;
+    if (!channel || !this.myId() || !this.canSubmit()) return;
+    if (containsChatKey(body) || isEncryptedText(body)) {
+      this.notify.error(null, 'Use + → Encrypted text. Share chat keys outside GangGang.');
+      return;
+    }
     const editing = this.editing();
     this.form.reset();
     afterNextRender(() => this.autosize(), { injector: this.injector });
@@ -2404,7 +2522,7 @@ export class ChannelPage {
     this.messages.update((list) => [...list, draft]);
     this.scrollToBottom(true);
     // Text messages are kept on this phone until sent, so they survive closing the app.
-    if (!picked.length) outboxAdd(draft);
+    if (!picked.length) outboxAdd(this.myId()!, draft);
     await this.deliver(draft);
   }
 
@@ -2416,8 +2534,11 @@ export class ChannelPage {
   }
 
   private async deliver(draft: Row): Promise<void> {
+    const sender = draft.sender_id;
+    if (!sender || sender !== this.myId() || containsChatKey(draft.body)) return;
     try {
       const photos = await this.uploadPending(draft);
+      if (sender !== this.myId()) return;
       // Same client id on retry: the server returns the existing message, no duplicate.
       const saved = draft.emoji_size
         ? await this.data.sendBigEmoji(
@@ -2439,13 +2560,14 @@ export class ChannelPage {
               : null,
           );
       this.pendingPhotos.delete(draft.client_id!);
-      outboxRemove(draft.client_id!);
+      outboxRemove(sender, draft.client_id!);
       this.resendDelay = 2000;
       // Free the local previews once the stored photos have had time to show.
       const local = draft.localPhotos ?? [];
       if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
-      this.upsert(saved);
+      if (sender === this.myId()) this.upsert(saved);
     } catch (e) {
+      if (sender !== this.myId()) return;
       if (isOffline(e)) {
         // No connection: keep it, it goes out by itself when the connection is back.
         this.messages.update((list) =>
@@ -2455,7 +2577,7 @@ export class ChannelPage {
         return;
       }
       console.error(e);
-      outboxRemove(draft.client_id!);
+      outboxRemove(sender, draft.client_id!);
       this.messages.update((list) =>
         list.map((x) =>
           x.client_id === draft.client_id && x.pending
@@ -2491,7 +2613,9 @@ export class ChannelPage {
   /** Messages this phone couldn't send last time (e.g. the app was closed offline). */
   private restoreOutbox(channel: Channel): void {
     const have = new Set(this.messages().map((m) => m.client_id));
-    const left = outboxFor(channel.id).filter((o) => !have.has(o.client_id));
+    const me = this.myId();
+    if (!me) return;
+    const left = outboxFor(me, channel.id).filter((o) => !have.has(o.client_id));
     for (const o of left) {
       const row: Row = { ...o, pending: true };
       this.messages.update((list) => [...list, row]);
@@ -2654,14 +2778,16 @@ export class ChannelPage {
     if (m.pending || m.failed || m.deleted_at) return;
     const mine = m.sender_id === this.myId();
     const user = m.kind === 'user';
+    const locked = isEncryptedText(m.body);
     const byUser = this.reactions().get(m.id);
     const data: MessageActionsData = {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
-      canCopy: !!m.body,
-      canForward: user && !this.channel()?.is_archived && !m.expires_at,
-      canReply: user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
-      canEdit: user && mine && !m.location,
+      canCopy: !locked && !!m.body,
+      canForward: !locked && user && !this.channel()?.is_archived && !m.expires_at,
+      canReply:
+        !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
+      canEdit: !locked && user && mine && !m.location,
       canDelete: user && (mine || this.club.isAdmin()),
       pin:
         user && !this.channel()?.is_archived && !m.expires_at
@@ -2762,7 +2888,12 @@ export class ChannelPage {
 
   private canSwipeReply(m: Row): boolean {
     return (
-      m.kind === 'user' && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived
+      m.kind === 'user' &&
+      !isEncryptedText(m.body) &&
+      !m.deleted_at &&
+      !m.pending &&
+      !m.failed &&
+      !this.channel()?.is_archived
     );
   }
 
@@ -2879,6 +3010,7 @@ export class ChannelPage {
   /** Photos and videos into the message being written (gallery, or shared from another app). */
   private async addFiles(files: File[]): Promise<void> {
     if (!files.length) return;
+    const session = this.chatSession();
     const room = 2 - this.picked().length;
     if (files.length > room) this.notify.success('Up to 2 photos or videos per message.');
     this.preparing.set(true);
@@ -2891,10 +3023,12 @@ export class ChannelPage {
           }
           this.videoProgress.set(0);
           const { video, cut } = await shrinkVideo(file, (f) => this.videoProgress.set(f));
+          if (session !== this.chatSession()) return;
           this.picked.update((list) => [...list, { url: video.poster, video }]);
           if (cut) this.notify.success('Videos are cut to their first 5 seconds.');
         } else {
           const photo = await shrinkPhoto(file);
+          if (session !== this.chatSession()) return;
           this.picked.update((list) => [...list, { url: URL.createObjectURL(photo.blob), photo }]);
         }
       }
@@ -2945,6 +3079,7 @@ export class ChannelPage {
   protected async shareLocation(liveMinutes: 15 | 60 | null): Promise<void> {
     const channel = this.channel();
     if (!channel || this.sharingLocation()) return;
+    const session = this.chatSession();
     this.sharingLocation.set(true);
     try {
       let pos;
@@ -2954,6 +3089,7 @@ export class ChannelPage {
         this.notify.error(e, locationError(e));
         return;
       }
+      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
       const msg = await this.data.sendLocation(channel.id, pos, liveMinutes, crypto.randomUUID());
       this.upsert(msg);
       if (liveMinutes && msg.live_until) {
@@ -2987,9 +3123,11 @@ export class ChannelPage {
 
   /** The 🎤 button: starts recording (asks for the microphone the first time). */
   protected async startVoice(): Promise<void> {
+    const session = this.chatSession();
     this.voice.onLimit = () => void this.sendVoice();
     try {
       await this.voice.start();
+      if (this.destroyRef.destroyed || session !== this.chatSession()) this.voice.cancel();
     } catch (e) {
       const name = (e as DOMException).name;
       this.notify.error(
@@ -3008,7 +3146,9 @@ export class ChannelPage {
   /** Stops recording and sends it like a photo message (uploads, then posts). */
   protected async sendVoice(): Promise<void> {
     if (!this.voice.active()) return;
+    const session = this.chatSession();
     const clip = await this.voice.stop();
+    if (this.destroyRef.destroyed || session !== this.chatSession()) return;
     if (!clip) {
       this.notify.success('Too short. Hold on a little longer.');
       return;
@@ -3107,6 +3247,7 @@ export class ChannelPage {
   }
 
   protected startEdit(m: Row): void {
+    if (isEncryptedText(m.body)) return;
     this.editing.set(m);
     this.form.setValue({ body: m.body });
     afterNextRender(
@@ -3121,6 +3262,7 @@ export class ChannelPage {
   // ------------------------------------------------------------- replies
 
   protected startReply(m: Row): void {
+    if (isEncryptedText(m.body)) return;
     this.cancelEdit();
     this.replyingTo.set(m);
     afterNextRender(() => this.box()?.nativeElement.focus(), { injector: this.injector });
@@ -3139,6 +3281,7 @@ export class ChannelPage {
   /** One line for a quoted message: its text, or what it holds. */
   protected quoteText(m: Row): string {
     if (m.deleted_at) return 'Message deleted';
+    if (isEncryptedText(m.body)) return 'Encrypted text';
     const media = (m.photos ?? []) as { audio?: boolean; video?: boolean; poster?: string }[];
     const text = m.body.trim();
     if (text) return text.length > 140 ? text.slice(0, 140) + '…' : text;
@@ -3206,7 +3349,7 @@ export class ChannelPage {
   }
 
   protected pinText(m: Message): string {
-    const text = m.body.trim() || mediaPreview(m);
+    const text = isEncryptedText(m.body) ? 'Encrypted text' : m.body.trim() || mediaPreview(m);
     const who = m.sender_id === this.myId() ? 'You' : this.nameOf(m.sender_id ?? '');
     return `${who}: ${text}`;
   }
@@ -3283,33 +3426,24 @@ export class ChannelPage {
   // What you were typing stays in the box when you leave a chat and come back
   // (saved on this device until you send it).
 
-  private draftKey(): string | null {
-    const id = this.channel()?.id;
-    return id ? `gg-draft:${id}` : null;
-  }
-
   protected saveDraft(): void {
-    const key = this.draftKey();
-    if (!key || this.editing()) return;
+    const me = this.myId();
+    const id = this.channel()?.id;
     const text = this.form.controls.body.value;
-    try {
-      if (text.trim()) localStorage.setItem(key, text);
-      else localStorage.removeItem(key);
-    } catch {
-      // Storage full or blocked: drafts are a nicety.
-    }
+    if (me && id && !this.editing() && !containsChatKey(text)) writeDraft(me, id, text);
   }
 
   private restoreDraft(): void {
-    const key = this.draftKey();
-    const text = key ? localStorage.getItem(key) : null;
-    this.form.reset({ body: text ?? '' });
+    const me = this.myId();
+    const id = this.channel()?.id;
+    this.form.reset({ body: me && id ? readDraft(me, id) : '' });
     afterNextRender(() => this.autosize(), { injector: this.injector });
   }
 
   private clearDraft(): void {
-    const key = this.draftKey();
-    if (key) localStorage.removeItem(key);
+    const me = this.myId();
+    const id = this.channel()?.id;
+    if (me && id) clearDraft(me, id);
   }
 
   /** Deletes after a few seconds, with Undo; "Message deleted" shows straight away. */
@@ -3446,47 +3580,6 @@ export class ChannelPage {
     if (date === yesterday) return 'Yesterday';
     return formatDate(date, { weekday: 'long', day: 'numeric', month: 'long' });
   }
-}
-
-// Unsent text messages, kept on this phone (localStorage) until the server has them. The
-// client id makes resending safe: the server returns the existing message instead of a copy.
-const OUTBOX_KEY = 'gg-outbox';
-
-function outboxAll(): Row[] {
-  try {
-    return JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]') as Row[];
-  } catch {
-    return [];
-  }
-}
-
-function outboxSave(list: Row[]): void {
-  if (list.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
-  else localStorage.removeItem(OUTBOX_KEY);
-}
-
-function outboxAdd(m: Row): void {
-  const { pending, failed, waiting, localPhotos, ...row } = m;
-  void pending;
-  void failed;
-  void waiting;
-  void localPhotos;
-  outboxSave([...outboxAll().filter((x) => x.client_id !== m.client_id), row]);
-}
-
-function outboxRemove(clientId: string): void {
-  const list = outboxAll();
-  if (list.some((x) => x.client_id === clientId))
-    outboxSave(list.filter((x) => x.client_id !== clientId));
-}
-
-function outboxFor(channelId: string): Row[] {
-  // Anything older than 3 days is dropped rather than sent out of the blue.
-  const cutoff = Date.now() - 3 * 24 * 3600 * 1000;
-  const list = outboxAll();
-  const fresh = list.filter((x) => Date.parse(x.created_at) > cutoff);
-  if (fresh.length !== list.length) outboxSave(fresh);
-  return fresh.filter((x) => x.channel_id === channelId);
 }
 
 /** A failed send because there's no connection (not a refusal from the server). */

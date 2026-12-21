@@ -1,3 +1,4 @@
+import { containsChatKey, isEncryptedText } from './encrypted-text';
 import { Injectable, inject } from '@angular/core';
 import { resizeImage } from '../profile/resize-image';
 import { Observable, Subject } from 'rxjs';
@@ -186,13 +187,14 @@ export class ChatData {
 
   /** Messages containing `query` (at least 2 characters), newest first, max 50. */
   async search(clubId: string, query: string, channelId?: string | null): Promise<SearchHit[]> {
+    if (containsChatKey(query)) return [];
     const { data, error } = await this.supabase.rpc('search_messages', {
       p_club_id: clubId,
       p_query: query,
       ...(channelId ? { p_channel_id: channelId } : {}),
     });
     if (error) throw error;
-    return (data ?? []) as SearchHit[];
+    return ((data ?? []) as SearchHit[]).filter((hit) => !isEncryptedText(hit.body));
   }
 
   /** Messages created or changed after `since` (backfill after reconnecting). */
@@ -219,6 +221,7 @@ export class ChatData {
     /** Self-destructing: seconds until it's deleted for everyone (60, 300, 3600, 86400). */
     expiresIn: number | null = null,
   ): Promise<Message> {
+    if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
     const { data, error } = await this.supabase.rpc('send_message', {
       p_channel_id: channelId,
       p_body: body,
@@ -428,6 +431,7 @@ export class ChatData {
   }
 
   async edit(id: string, body: string): Promise<Message> {
+    if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
     const { data, error } = await this.supabase.rpc('edit_message', {
       p_message_id: id,
       p_body: body,
