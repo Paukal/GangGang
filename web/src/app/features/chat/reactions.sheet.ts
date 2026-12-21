@@ -116,8 +116,10 @@ export interface ReactionEntry {
       list-style: none;
       max-block-size: 55vh;
       overflow-y: auto;
+      overflow-x: hidden;
     }
     .row {
+      box-sizing: border-box;
       display: flex;
       align-items: center;
       gap: 12px;

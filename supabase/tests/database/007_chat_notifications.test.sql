@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(38);
+select plan(39);
 
 -- Club: A admin, B and C members, D paused. E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -92,6 +92,9 @@ select is((select (c ->> 'unread')::int from jsonb_array_elements(public.chat_ov
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
 select public.send_message(pg_temp.ch('general'), 'You there?');
 reset role;
+select is((select count(*)::int from public.notification_deliveries
+            where user_id = '00000000-0000-4000-8000-0000000007c1' and status = 'skipped'
+              and last_error = 'read in the app'), 2, 'reading the chat cancels its unsent pushes');
 select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2,
   'no push to someone who read the channel in the last 30 seconds');
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -171,7 +174,7 @@ select is((select count(*)::int from public.notification_deliveries d join publi
 select throws_ok($$ select public.claim_push_deliveries('wrong') $$, '42501', null, 'claim needs the Vault secret');
 create temp table claimed as
   select public.claim_push_deliveries((select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret')) as j;
-select is((select jsonb_array_length(j) from claimed), 4, 'claim returns due deliveries');
+select is((select jsonb_array_length(j) from claimed), 2, 'claim returns due deliveries');
 select is((select j -> 0 -> 'subscriptions' -> 0 ->> 'endpoint' from claimed), 'https://push.example/c1',
   'claimed deliveries carry the subscriptions');
 select public.complete_push_deliveries(

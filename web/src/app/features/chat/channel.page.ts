@@ -121,7 +121,7 @@ interface Chip {
 }
 
 interface Item {
-  type: 'day' | 'message';
+  type: 'day' | 'message' | 'unread';
   key: string;
   label?: string;
   msg?: Row;
@@ -450,6 +450,8 @@ import { RotationData } from '../rotation/rotation.data';
               <div class="day" role="separator">
                 <span>{{ it.label }}</span>
               </div>
+            } @else if (it.type === 'unread') {
+              <div class="chat-unread-line" role="separator"><span>New messages</span></div>
             } @else {
               @let m = it.msg!;
               @if (m.kind === 'system') {
@@ -596,6 +598,9 @@ import { RotationData } from '../rotation/rotation.data';
                               [localUrl]="v.localUrl"
                               [duration]="v.duration"
                               [peaks]="v.peaks"
+                              [unplayed]="voiceUnplayed(m)"
+                              [playedLabel]="voicePlayedLabel(m)"
+                              (played)="voicePlayed(m)"
                             />
                           } @else {
                             <app-chat-photos
@@ -625,7 +630,10 @@ import { RotationData } from '../rotation/rotation.data';
                           </span>
                         }
                         @if (m.edited_at && !m.deleted_at) {
-                          <span>edited ·</span>
+                          <button type="button" class="chat-edited" (click)="showEdits($event, m)">
+                            edited
+                          </button>
+                          ·
                         }
                         @if (m.waiting) {
                           <span class="chat-waiting">
@@ -664,9 +672,14 @@ import { RotationData } from '../rotation/rotation.data';
                 </div>
               }
               @if (seenBy().get(m.id); as seen) {
-                <div class="chat-seen">
+                <button
+                  type="button"
+                  class="chat-seen"
+                  aria-label="Who has seen this"
+                  (click)="showSeen(m)"
+                >
                   <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
-                </div>
+                </button>
               }
             }
           }
@@ -825,6 +838,12 @@ import { RotationData } from '../rotation/rotation.data';
               </button>
             </div>
           }
+          @if (scheduledCount(); as n) {
+            <button type="button" class="chat-scheduled" (click)="openScheduled(true)">
+              <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
+              {{ n }} scheduled {{ n === 1 ? 'message' : 'messages' }} · View
+            </button>
+          }
           @if (editing(); as e) {
             <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
@@ -885,7 +904,7 @@ import { RotationData } from '../rotation/rotation.data';
               class="plus-btn"
               [matMenuTriggerFor]="plusMenu"
               [disabled]="!!editing() || sharingLocation()"
-              aria-label="More: polls and location"
+              aria-label="More: polls, location, scheduling"
             >
               <mat-icon>add_circle</mat-icon>
             </button>
@@ -915,6 +934,10 @@ import { RotationData } from '../rotation/rotation.data';
               <button mat-menu-item type="button" [matMenuTriggerFor]="timerMenu">
                 <mat-icon>timer</mat-icon>
                 <span>Self-destructing message</span>
+              </button>
+              <button mat-menu-item type="button" (click)="openScheduled(false)">
+                <mat-icon>schedule_send</mat-icon>
+                <span>Schedule message</span>
               </button>
             </mat-menu>
             <mat-menu #timerMenu="matMenu">
@@ -1423,6 +1446,8 @@ export class ChannelPage {
   readonly slug = input.required<string>();
   /** ?m=<message id>: open the chat at that message (from search). */
   readonly m = input<string | undefined>();
+  /** From a notification's Reply button: reply to this message. */
+  readonly reply = input<string | undefined>();
 
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
@@ -1879,7 +1904,16 @@ export class ChannelPage {
         m.kind === 'user' &&
         prev.sender_id === m.sender_id &&
         Date.parse(m.created_at) - Date.parse(prev.created_at) < 5 * 60_000;
-      out.push({ type: 'message', key: m.client_id ?? m.id, msg: m, grouped });
+      if (m.id === this.unreadFrom()) {
+        out.push({ type: 'unread', key: 'unread' });
+        prev = null;
+      }
+      out.push({
+        type: 'message',
+        key: m.client_id ?? m.id,
+        msg: m,
+        grouped: grouped && m.id !== this.unreadFrom(),
+      });
       prev = m;
     }
     return out;
@@ -1969,6 +2003,14 @@ export class ChannelPage {
             void this.router.navigate([], { queryParams: { m: null }, replaceUrl: true });
             void this.jumpToMessage(target);
           }
+          const replyTo = untracked(() => this.reply());
+          if (replyTo) {
+            void this.router.navigate([], { queryParams: { reply: null }, replaceUrl: true });
+            void this.jumpToMessage(replyTo).then(() => {
+              const row = this.messages().find((x) => x.id === replyTo);
+              if (row && !row.deleted_at) this.startReply(row);
+            });
+          }
           pollSub = this.pollsData
             .changes(clubId, `chat:${channel.id}`)
             .pipe(debounceTime(250))
@@ -2035,6 +2077,8 @@ export class ChannelPage {
     this.form.reset();
     this.lastSeen = null;
     this.stickToBottom = true;
+    this.unreadFrom.set(null);
+    this.scheduledCount.set(0);
   }
 
   protected reload(): void {
@@ -2062,7 +2106,20 @@ export class ChannelPage {
         this.notFound.set(true);
         return null;
       }
-      const page = await this.data.messages(channel.id);
+      const me = this.myId();
+      const [page, readAt, plays] = await Promise.all([
+        this.data.messages(channel.id),
+        me ? this.data.myReadAt(channel.id, me) : Promise.resolve(null),
+        this.data.voicePlays(channel.id).catch(() => new Map<string, Set<string>>()),
+      ]);
+      this.voicePlays.set(plays);
+      // "New messages" line above the first message from others I haven't read.
+      const firstNew = readAt
+        ? [...page]
+            .reverse()
+            .find((x) => x.kind === 'user' && x.sender_id !== me && x.created_at > readAt)
+        : undefined;
+      this.unreadFrom.set(firstNew?.id ?? null);
       this.channel.set(channel);
       this.restoreDraft();
       this.messages.set(page.reverse());
@@ -2072,7 +2129,9 @@ export class ChannelPage {
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
+      if (firstNew) this.scrollToUnread();
       this.readRequests.next();
+      void this.loadScheduled(channel.id);
       return channel;
     } catch (e) {
       console.error(e);
@@ -2130,6 +2189,13 @@ export class ChannelPage {
   private upsert(m: Message): void {
     if (m.channel_id !== this.channel()?.id) return;
     this.syncPin(m);
+    // One of my scheduled messages went out: update "N scheduled".
+    if (
+      this.scheduledCount() &&
+      m.sender_id === this.myId() &&
+      !this.messages().some((x) => x.id === m.id)
+    )
+      void this.loadScheduled(m.channel_id);
     // A change to an old message that isn't loaded (e.g. someone pinned it): nothing to show.
     const oldest = this.messages().find((x) => !x.pending && !x.failed);
     if (
@@ -3150,6 +3216,111 @@ export class ChannelPage {
       },
       { injector: this.injector },
     );
+  }
+
+  // ------------------------------------------------------------- unread line, voice, edits, seen, scheduled
+
+  /** First message from others I hadn't read when the chat opened (the "New messages" line). */
+  protected readonly unreadFrom = signal<string | null>(null);
+
+  /** Opens at the "New messages" line when it's above the screen. */
+  private scrollToUnread(): void {
+    afterNextRender(
+      () => {
+        const line = this.host.nativeElement.querySelector<HTMLElement>('.chat-unread-line');
+        const box = this.scroller()?.nativeElement;
+        if (!line || !box) return;
+        if (line.getBoundingClientRect().top >= box.getBoundingClientRect().top) return;
+        this.stickToBottom = false;
+        line.scrollIntoView({ block: 'start' });
+      },
+      { injector: this.injector },
+    );
+  }
+
+  protected readonly voicePlays = signal(new Map<string, Set<string>>());
+
+  protected voiceUnplayed(m: Row): boolean {
+    const me = this.myId();
+    return !!me && m.sender_id !== me && !this.voicePlays().get(m.id)?.has(me);
+  }
+
+  protected voicePlayedLabel(m: Row): string | null {
+    if (m.sender_id !== this.myId()) return null;
+    const n = this.voicePlays().get(m.id)?.size ?? 0;
+    if (!n) return null;
+    return this.channel()?.kind === 'direct' ? 'Played' : `Played by ${n}`;
+  }
+
+  protected voicePlayed(m: Row): void {
+    const me = this.myId();
+    if (!me) return;
+    this.voicePlays.update((map) => {
+      const next = new Map(map);
+      next.set(m.id, new Set([...(map.get(m.id) ?? []), me]));
+      return next;
+    });
+    void this.data.markVoicePlayed(m.id).catch((e) => console.warn(e));
+  }
+
+  protected async showEdits(e: Event, m: Row): Promise<void> {
+    e.stopPropagation();
+    const { openEditHistory } = await import('./edit-history.dialog');
+    openEditHistory(this.dialog, {
+      messageId: m.id,
+      body: m.body,
+      editedAt: m.edited_at ?? m.created_at,
+    });
+  }
+
+  /** Everyone who has read up to this message or later, with when they read the chat. */
+  protected async showSeen(m: Row): Promise<void> {
+    const at = Date.parse(m.created_at);
+    const me = this.myId();
+    const people = [...this.readStates()]
+      .filter(([uid, t]) => uid !== me && uid !== m.sender_id && t >= at && this.inChannel(uid))
+      .map(([uid, t]) => {
+        const p = this.person(uid);
+        return p ? { ...p, at: t } : null;
+      })
+      .filter((p) => !!p);
+    const { openSeenBy } = await import('./seen-by.sheet');
+    openSeenBy(this.sheet, people);
+  }
+
+  protected readonly scheduledCount = signal(0);
+
+  private async loadScheduled(channelId: string): Promise<void> {
+    try {
+      const list = await this.data.scheduled(channelId);
+      if (this.channel()?.id === channelId) this.scheduledCount.set(list.length);
+    } catch {
+      this.scheduledCount.set(0);
+    }
+  }
+
+  /** ＋ → Schedule message (the text in the box), or the list of scheduled messages. */
+  protected async openScheduled(listOnly: boolean): Promise<void> {
+    const channel = this.channel();
+    if (!channel) return;
+    const body = listOnly ? '' : this.form.controls.body.value.trim();
+    if (!listOnly && !body) {
+      this.notify.success('Type your message first, then choose Schedule message.');
+      this.box()?.nativeElement.focus();
+      return;
+    }
+    const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
+    const { openSchedule } = await import('./schedule.dialog');
+    const done = await firstValueFrom(
+      openSchedule(this.dialog, { channelId: channel.id, body, mentions }).afterClosed(),
+    );
+    if (done) {
+      this.form.reset();
+      this.clearDraft();
+      this.mentionIds.clear();
+      afterNextRender(() => this.autosize(), { injector: this.injector });
+    }
+    void this.loadScheduled(channel.id);
   }
 
   // ------------------------------------------------------------- replies

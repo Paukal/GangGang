@@ -168,7 +168,56 @@ h3 {
 .chat-seen {
   display: flex;
   justify-content: flex-end;
-  margin: -2px 4px 6px;
+  margin: -2px 4px 6px auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+// "New messages" line above the first unread message.
+.chat-unread-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 4px;
+  color: var(--mat-sys-primary);
+  font: var(--mat-sys-label-medium);
+  &::before,
+  &::after {
+    content: '';
+    flex: 1;
+    border-block-start: 1px solid currentColor;
+    opacity: 0.6;
+  }
+}
+
+// "2 scheduled messages · View" above the message box.
+.chat-scheduled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mat-sys-surface-container);
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-label-medium);
+  text-align: start;
+  cursor: pointer;
+}
+
+// "edited" under a message: tap to see the earlier versions.
+.chat-edited {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
 }
 
 // Private chat header: the other person's picture, with the name and "Disappears…"

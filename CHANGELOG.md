@@ -7,6 +7,20 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.8.0 · 2026-12-21
+
+- Swiping a notification away on your phone (or tapping "Clear all") now marks it read in the app too. For a chat, that marks its mentions and reactions read, not the messages. Android only: iPhones don't tell the app.
+- Reply from the notification: chat notifications now have 👍 and Reply. Reply opens the chat ready to answer that message.
+- "New messages" line: a chat opens at the first message you haven't read, marked with a line.
+- Voice messages: tap 1× to play at 1.5× or 2×. A dot shows voice messages you haven't played yet, and yours show "Played" once someone listens.
+- Schedule a message: type it, then ＋ → Schedule message and pick a time (up to 30 days ahead). "N scheduled messages · View" above the message box lets you see or cancel them.
+- Edit history: tap "edited" under a message to see what it said before.
+- Seen by: tap the small pictures under a message to see who has seen it and when.
+- Fixed: the reactions list on a message no longer scrolls sideways.
+- Opening a chat now marks its notifications as read (mentions, replies, reactions, polls) and clears them from your phone.
+- Chat notifications come first: they're sent before other notifications, and new ones sit at the top of your notifications list, one row per chat.
+- Fewer phone notifications: everything from one chat shares one notification ("General · 12 new messages"), and when 3 or more chats are waiting they merge into one ("15 new messages in 3 chats"). On Android, tap the down arrow to see the latest messages.
+- Opening Notifications marks everything as read (the "Mark all read" button is gone). What's new stays highlighted until you leave the page.
 - Anyone can now volunteer to organize: tap "Volunteer to organize" on Home or in Rotation while the week has no meet yet. Members falling behind on points still get the Monday reminder as well.
 
 ## 7.7.0 · 2026-12-21

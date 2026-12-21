@@ -5,6 +5,7 @@ import {
   computed,
   inject,
   input,
+  output,
   signal,
 } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
@@ -12,6 +13,14 @@ import { ChatData } from './chat.data';
 
 /** The one voice message playing right now (starting another pauses it). */
 let playing: HTMLAudioElement | null = null;
+
+/** Playback speeds; the choice is remembered on this device. */
+const RATES = [1, 1.5, 2];
+const RATE_KEY = 'gg-voice-rate';
+function savedRate(): number {
+  const r = Number(localStorage.getItem(RATE_KEY));
+  return RATES.includes(r) ? r : 1;
+}
 
 function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -40,7 +49,26 @@ function clock(seconds: number): string {
         <span class="bar" [class.done]="$index / bars().length < progress()" [style.--h]="h"></span>
       }
     </span>
-    <span class="time">{{ time() }}</span>
+    <span class="side">
+      <span class="time">
+        @if (unplayed()) {
+          <span class="dot" aria-label="Not played yet"></span>
+        }
+        {{ time() }}
+      </span>
+      @if (isPlaying() || position()) {
+        <button
+          type="button"
+          class="rate"
+          (click)="nextRate()"
+          [attr.aria-label]="'Speed ' + rate() + '×'"
+        >
+          {{ rate() }}×
+        </button>
+      } @else if (playedLabel()) {
+        <span class="played">{{ playedLabel() }}</span>
+      }
+    </span>
   `,
   styles: `
     :host {
@@ -91,10 +119,38 @@ function clock(seconds: number): string {
     .bar.done {
       opacity: 1;
     }
-    .time {
+    .side {
       flex: none;
+      display: grid;
+      justify-items: end;
+      gap: 2px;
+    }
+    .time {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       font: var(--mat-sys-label-small);
       font-variant-numeric: tabular-nums;
+    }
+    .dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--mat-sys-primary);
+    }
+    .rate {
+      min-inline-size: 34px;
+      padding: 1px 6px;
+      border: 1px solid currentColor;
+      border-radius: 10px;
+      background: none;
+      color: inherit;
+      font: var(--mat-sys-label-small);
+      cursor: pointer;
+    }
+    .played {
+      font: var(--mat-sys-label-small);
+      opacity: 0.75;
     }
   `,
 })
@@ -107,6 +163,14 @@ export class VoiceNote implements OnDestroy {
   readonly localUrl = input<string | null>(null);
   readonly duration = input(0);
   readonly peaks = input('');
+  /** Someone else's message I haven't played: a dot. */
+  readonly unplayed = input(false);
+  /** My message: "Played" / "Played by 3". */
+  readonly playedLabel = input<string | null>(null);
+  /** First time it starts playing. */
+  readonly played = output<void>();
+
+  protected readonly rate = signal(savedRate());
 
   protected readonly isPlaying = signal(false);
   protected readonly loading = signal(false);
@@ -139,7 +203,16 @@ export class VoiceNote implements OnDestroy {
     if (!audio) return;
     if (playing && playing !== audio) playing.pause();
     playing = audio;
+    audio.playbackRate = this.rate();
+    if (this.unplayed()) this.played.emit();
     await audio.play().catch(() => this.isPlaying.set(false));
+  }
+
+  protected nextRate(): void {
+    const next = RATES[(RATES.indexOf(this.rate()) + 1) % RATES.length];
+    this.rate.set(next);
+    localStorage.setItem(RATE_KEY, String(next));
+    if (this.audio) this.audio.playbackRate = next;
   }
 
   protected async seek(e: MouseEvent): Promise<void> {

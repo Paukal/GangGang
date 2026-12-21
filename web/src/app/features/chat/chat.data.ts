@@ -7,6 +7,11 @@ import type { Json, Tables } from '../../data/database.types';
 export type Channel = Tables<'chat_channels'>;
 /** A chat message (without the server-only `message_preview` helper the types list). */
 export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
+export interface ScheduledMessage {
+  id: string;
+  body: string;
+  send_at: string;
+}
 /** A message found by search. */
 export interface SearchHit {
   id: string;
@@ -119,6 +124,7 @@ export interface TypingLink {
   close(): void;
 }
 
+import { dismissChatNotifications } from '../../shared/push/chat-notifications';
 @Injectable({ providedIn: 'root' })
 export class ChatData {
   private readonly supabase = inject(SUPABASE);
@@ -163,6 +169,76 @@ export class ChatData {
   }
 
   /** Pinned messages of a chat, newest pin first (at most 5). */
+  /** When I last read this chat (null = never opened it). */
+  async myReadAt(channelId: string, userId: string): Promise<string | null> {
+    const { data } = await this.supabase
+      .from('chat_read_states')
+      .select('last_read_at')
+      .eq('channel_id', channelId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    return data?.last_read_at ?? null;
+  }
+
+  /** Who has played the voice messages in this chat: message id → user ids. */
+  async voicePlays(channelId: string): Promise<Map<string, Set<string>>> {
+    const { data, error } = await this.supabase
+      .from('chat_voice_plays')
+      .select('message_id, user_id')
+      .eq('channel_id', channelId);
+    if (error) throw error;
+    const out = new Map<string, Set<string>>();
+    for (const r of data) {
+      const set = out.get(r.message_id) ?? new Set<string>();
+      set.add(r.user_id);
+      out.set(r.message_id, set);
+    }
+    return out;
+  }
+
+  async markVoicePlayed(messageId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('mark_voice_played', { p_message_id: messageId });
+    if (error) throw error;
+  }
+
+  /** Earlier versions of an edited message, oldest first. */
+  async editHistory(messageId: string): Promise<{ body: string; edited_at: string }[]> {
+    const { data, error } = await this.supabase
+      .from('chat_message_edits')
+      .select('body, edited_at')
+      .eq('message_id', messageId)
+      .order('edited_at');
+    if (error) throw error;
+    return data;
+  }
+
+  /** My messages waiting to be sent in this chat, soonest first. */
+  async scheduled(channelId: string): Promise<ScheduledMessage[]> {
+    const { data, error } = await this.supabase
+      .from('chat_scheduled_messages')
+      .select('id, body, send_at')
+      .eq('channel_id', channelId)
+      .eq('status', 'pending')
+      .order('send_at');
+    if (error) throw error;
+    return data;
+  }
+
+  async schedule(channelId: string, body: string, sendAt: Date, mentions: string[]): Promise<void> {
+    const { error } = await this.supabase.rpc('schedule_message', {
+      p_channel_id: channelId,
+      p_body: body,
+      p_send_at: sendAt.toISOString(),
+      p_mentions: mentions,
+    });
+    if (error) throw error;
+  }
+
+  async cancelScheduled(id: string): Promise<void> {
+    const { error } = await this.supabase.rpc('cancel_scheduled_message', { p_id: id });
+    if (error) throw error;
+  }
+
   async pinned(channelId: string): Promise<Message[]> {
     const { data, error } = await this.supabase
       .from('chat_messages')
@@ -542,6 +618,8 @@ export class ChatData {
       p_at: at,
     });
     if (error) throw error;
+    // Its notifications are read now: clear them from the phone too.
+    void dismissChatNotifications(channelId);
   }
 
   async setMuted(channelId: string, muted: boolean): Promise<void> {
