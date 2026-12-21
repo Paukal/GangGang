@@ -7,6 +7,16 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.3.0 · 2026-12-21
+
+- More room on screen: the top bar is gone. The logo and the notifications bell are now at the top of Home, and the Profile tab shows how many notifications you haven't read (Profile → Notifications).
+- Club emoji now show as pictures in the chat list previews, not as :name: text.
+- Call someone straight from their profile: tap Call next to Message, then choose voice or video.
+- Links in messages can be tapped and open in a new tab.
+- Points: everyone now has a score, shown as a ring chart on their profile. 10 points for each event you attend, 20 for each meet you organize, −20 when the organizer's week has no meet. Counting starts today.
+- "I'm here": tap it on Home or on the event (from 1 hour before it starts until 1 hour after it ends) to get your attendance points.
+- Organizers get a "Who came?" message the next morning to confirm the list. A meet counts as organized when at least 2 other people were there. If nobody confirms, the check-ins count after 48 hours.
+
 ## 7.2.0 · 2026-12-20
 
 - Meet reminder the day before: a "Tomorrow" notification at 18:00 (with Going / Can't buttons), and a Today / Tomorrow card at the top of Home.

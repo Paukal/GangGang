@@ -213,6 +213,12 @@ h3 {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+.chat-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
 .chat-mention-card {
   display: flex;
   align-items: center;

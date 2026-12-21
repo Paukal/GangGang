@@ -1,3 +1,64 @@
+// Home header: logo (tap: it burns), greeting, notifications bell. The app has no top bar.
+.home-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  .brand {
+    flex: none;
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    app-logo {
+      display: block;
+      inline-size: 44px;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--mat-sys-primary);
+      outline-offset: 2px;
+    }
+  }
+  .hello {
+    flex: 1;
+    min-inline-size: 0;
+
+    h1 {
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    p {
+      margin: 0;
+    }
+  }
+  .bell {
+    position: relative;
+    flex: none;
+  }
+  .bell-badge {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    min-inline-size: 16px;
+    block-size: 16px;
+    padding-inline: 4px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    font: var(--mat-sys-label-small);
+    line-height: 16px;
+    text-align: center;
+    background: var(--mat-sys-error);
+    color: var(--mat-sys-on-error);
+    pointer-events: none;
+  }
+}
+
 .soon {
   display: flex;
   align-items: center;

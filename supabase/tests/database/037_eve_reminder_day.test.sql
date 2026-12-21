@@ -94,7 +94,7 @@ select w.id, '00000000-0000-4000-8000-0000000037b1', 4 from public.weeks w
  where w.club_id = '00000000-0000-4000-8000-0000000037f1'
    and w.week_start = public.club_week_start('00000000-0000-4000-8000-0000000037f1', now());
 select pg_temp.login('00000000-0000-4000-8000-0000000037b1');
-select public.set_my_day('00000000-0000-4000-8000-0000000037f1', current_date, 'available');
+select public.set_my_day('00000000-0000-4000-8000-0000000037f1', (now() at time zone 'Europe/Vilnius')::date, 'available');
 reset role;
 select is((select score::int from public.weekly_moods where user_id = '00000000-0000-4000-8000-0000000037b1'), 4,
   'mood isn''t touched');

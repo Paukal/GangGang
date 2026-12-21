@@ -7,7 +7,7 @@ export type RsvpState = Enums<'rsvp_state'>;
 // generated types; members can't call them, so they're not part of an event.
 export type ClubEvent = Omit<
   Tables<'events'>,
-  'can_manage_event' | 'event_audience' | 'event_end' | 'format_event_when'
+  'attendance_lock_at' | 'can_manage_event' | 'event_audience' | 'event_end' | 'format_event_when'
 >;
 
 export type ProfileBits = Pick<
@@ -20,10 +20,16 @@ export interface Attendance {
   rsvp: RsvpState;
 }
 
-/** Event with organizer and RSVPs (list + detail). */
+export interface CheckIn {
+  user_id: string;
+  source: string;
+}
+
+/** Event with organizer, RSVPs and who checked in (list + detail). */
 export type EventView = ClubEvent & {
   organizer: ProfileBits | null;
   attendance: Attendance[];
+  checkins: CheckIn[];
 };
 
 /** Categories offered when creating events ('monthly_table' is retired). */
@@ -93,4 +99,31 @@ export function googleCalendarUrl(
 
 export function mapsUrl(location: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
+}
+
+/** The list of who came is final (confirmed by the organizer, or locked after 48 h). */
+export function attendanceFinal(
+  e: Pick<ClubEvent, 'attendance_confirmed_at' | 'attendance_settled_at'>,
+): boolean {
+  return !!(e.attendance_confirmed_at || e.attendance_settled_at);
+}
+
+/** "I'm here" works from 1 h before the start until 1 h after the end (same rule as the database). */
+export function checkInOpen(e: ClubEvent, now = Date.now()): boolean {
+  return (
+    e.status === 'scheduled' &&
+    !attendanceFinal(e) &&
+    now >= Date.parse(e.starts_at) - 3_600_000 &&
+    now <= eventEnd(e).getTime() + 3_600_000
+  );
+}
+
+/** The organizer can say who came once the event has started, until the list locks. */
+export function canConfirmAttendance(e: ClubEvent, now = Date.now()): boolean {
+  return (
+    e.status === 'scheduled' &&
+    !attendanceFinal(e) &&
+    now >= Date.parse(e.starts_at) &&
+    now < eventEnd(e).getTime() + 48 * 3_600_000
+  );
 }

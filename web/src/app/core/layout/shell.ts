@@ -1,4 +1,3 @@
-import { Logo } from '../../shared/ui/logo';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -14,15 +13,13 @@ import { CallScreen } from '../../features/calls/call-screen';
 import { IncomingCall } from '../../features/calls/incoming-call';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
-import { MatToolbarModule } from '@angular/material/toolbar';
 import { PresenceService } from '../presence.service';
 import { LiveLocationService } from '../../features/chat/live-location.service';
 import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
-import { ClubService, displayName, shortName } from '../club.service';
+import { ClubService, shortName } from '../club.service';
 import { MatDialog } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { ThemeService } from '../theme.service';
-import { Avatar } from '../../shared/ui/avatar';
 import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
@@ -48,21 +45,18 @@ interface NavItem {
   label: string;
   icon: string;
   exact?: boolean;
-  badge?: 'chat';
+  badge?: 'chat' | 'notifications';
 }
 
 @Component({
   selector: 'app-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    Logo,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
     MatIconModule,
     MatButtonModule,
-    MatToolbarModule,
-    Avatar,
     CallScreen,
     IncomingCall,
     PullToRefresh,
@@ -76,17 +70,22 @@ export class Shell {
   protected readonly chat = inject(ChatService);
   protected readonly notifications = inject(NotificationService);
 
-  protected readonly clubName = computed(() => this.clubService.club()?.name ?? 'GangGang');
   protected readonly profile = this.clubService.profile;
-  protected readonly userName = computed(() => displayName(this.profile()));
 
   protected readonly nav: NavItem[] = [
     { path: '/', label: 'Home', icon: 'home', exact: true },
     { path: '/availability', label: 'Availability', icon: 'event_available' },
     { path: '/events', label: 'Events', icon: 'celebration' },
     { path: '/chat', label: 'Chat', icon: 'chat_bubble', badge: 'chat' },
-    { path: '/profile', label: 'Profile', icon: 'person' },
+    { path: '/profile', label: 'Profile', icon: 'person', badge: 'notifications' },
   ];
+
+  /** Unread counter on a tab: chat messages on Chat, notifications on Profile. */
+  protected badgeCount(item: NavItem): number {
+    if (item.badge === 'chat') return this.chat.unreadTotal();
+    if (item.badge === 'notifications') return this.notifications.unread();
+    return 0;
+  }
 
   /** Bumped by pull-to-refresh to re-create the page. */
   protected readonly pageKey = signal(0);

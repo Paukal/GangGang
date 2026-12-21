@@ -631,6 +631,7 @@ export type Database = {
           club_id: string;
           created_at: string;
           schedule: NonNullable<Json>;
+          scores_since: string;
           updated_at: string;
         };
         ComputedFields: never;
@@ -638,12 +639,14 @@ export type Database = {
           club_id: string;
           created_at?: string;
           schedule?: NonNullable<Json>;
+          scores_since?: string;
           updated_at?: string;
         };
         Update: {
           club_id?: string;
           created_at?: string;
           schedule?: NonNullable<Json>;
+          scores_since?: string;
           updated_at?: string;
         };
         Relationships: [
@@ -721,8 +724,60 @@ export type Database = {
           },
         ];
       };
+      event_checkins: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          event_id: string;
+          source: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          event_id: string;
+          source?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          event_id?: string;
+          source?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_checkins_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_checkins_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_checkins_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       events: {
         Row: {
+          attendance_confirmed_at: string | null;
+          attendance_settled_at: string | null;
           cancel_reason: string | null;
           cancelled_at: string | null;
           category: Database['public']['Enums']['event_category'];
@@ -743,13 +798,21 @@ export type Database = {
           title: string;
           updated_at: string;
           week_start: string;
+          attendance_lock_at: string | null;
           can_manage_event: boolean | null;
           event_audience: string[] | null;
           event_end: string | null;
           format_event_when: string | null;
         };
-        ComputedFields: 'can_manage_event' | 'event_audience' | 'event_end' | 'format_event_when';
+        ComputedFields:
+          | 'attendance_lock_at'
+          | 'can_manage_event'
+          | 'event_audience'
+          | 'event_end'
+          | 'format_event_when';
         Insert: {
+          attendance_confirmed_at?: string | null;
+          attendance_settled_at?: string | null;
           cancel_reason?: string | null;
           cancelled_at?: string | null;
           category?: Database['public']['Enums']['event_category'];
@@ -772,6 +835,8 @@ export type Database = {
           week_start: string;
         };
         Update: {
+          attendance_confirmed_at?: string | null;
+          attendance_settled_at?: string | null;
           cancel_reason?: string | null;
           cancelled_at?: string | null;
           category?: Database['public']['Enums']['event_category'];
@@ -1349,6 +1414,88 @@ export type Database = {
             columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      points_ledger: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          delta: number;
+          event_id: string | null;
+          id: string;
+          kind: string;
+          reason: string;
+          source: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          delta: number;
+          event_id?: string | null;
+          id?: string;
+          kind: string;
+          reason?: string;
+          source: string;
+          updated_at?: string;
+          user_id: string;
+          week_id?: string | null;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          delta?: number;
+          event_id?: string | null;
+          id?: string;
+          kind?: string;
+          reason?: string;
+          source?: string;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'points_ledger_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'points_ledger_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'points_ledger_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'points_ledger_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'points_ledger_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
+            referencedRelation: 'weeks';
             referencedColumns: ['id'];
           },
         ];
@@ -2141,6 +2288,15 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      attendance_lock_at: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+        };
+        Returns: string;
+      };
       badge_count: { Args: { p_user_id: string }; Returns: number };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       call_heartbeat: { Args: { p_call_id: string }; Returns: boolean };
@@ -2174,6 +2330,8 @@ export type Database = {
       cancel_event: {
         Args: { p_event_id: string; p_reason?: string };
         Returns: {
+          attendance_confirmed_at: string | null;
+          attendance_settled_at: string | null;
           cancel_reason: string | null;
           cancelled_at: string | null;
           category: Database['public']['Enums']['event_category'];
@@ -2206,6 +2364,7 @@ export type Database = {
       channel_is_protected: { Args: { p_slug: string }; Returns: boolean };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
       check_dispatch_secret: { Args: { p_secret: string }; Returns: undefined };
+      check_in: { Args: { p_event_id: string; p_here?: boolean }; Returns: undefined };
       check_poll_writable: {
         Args: {
           p_poll: Omit<
@@ -2222,6 +2381,16 @@ export type Database = {
       claim_push_deliveries: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
       claim_storage_cleanup: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
       close_due_polls: { Args: { p_now?: string }; Returns: number };
+      club_scores: {
+        Args: { p_club_id: string };
+        Returns: {
+          attended: number;
+          failed: number;
+          organized: number;
+          points: number;
+          user_id: string;
+        }[];
+      };
       club_week_start: { Args: { p_at?: string; p_club_id: string }; Returns: string };
       complete_push_deliveries: { Args: { p_results: Json; p_secret: string }; Returns: undefined };
       complete_storage_cleanup: {
@@ -2229,6 +2398,10 @@ export type Database = {
         Returns: undefined;
       };
       compute_week_summary: { Args: { p_week_id: string }; Returns: Json };
+      confirm_attendance: {
+        Args: { p_event_id: string; p_user_ids: string[] };
+        Returns: undefined;
+      };
       count_label: { Args: { p_n: number }; Returns: string };
       create_channel: {
         Args: {
@@ -2277,6 +2450,8 @@ export type Database = {
           p_title: string;
         };
         Returns: {
+          attendance_confirmed_at: string | null;
+          attendance_settled_at: string | null;
           cancel_reason: string | null;
           cancelled_at: string | null;
           category: Database['public']['Enums']['event_category'];
@@ -2700,6 +2875,7 @@ export type Database = {
       run_push_action: { Args: { p_token: string }; Returns: Json };
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
+      run_score_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
       save_push_subscription: {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
         Returns: undefined;
@@ -2902,6 +3078,8 @@ export type Database = {
       set_event_pinned: {
         Args: { p_event_id: string; p_pinned: boolean };
         Returns: {
+          attendance_confirmed_at: string | null;
+          attendance_settled_at: string | null;
           cancel_reason: string | null;
           cancelled_at: string | null;
           category: Database['public']['Enums']['event_category'];
@@ -2929,6 +3107,17 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      set_member_score: {
+        Args: {
+          p_attended: number;
+          p_club_id: string;
+          p_failed: number;
+          p_organized: number;
+          p_reason: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
       };
       set_message_pin: { Args: { p_message_id: string; p_pinned: boolean }; Returns: undefined };
       set_mood_like: {
@@ -2989,6 +3178,7 @@ export type Database = {
         Returns: undefined;
       };
       settle_call: { Args: { p_call_id: string }; Returns: undefined };
+      settle_event_attendance: { Args: { p_event_id: string; p_now: string }; Returns: undefined };
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       start_call: {
@@ -3152,6 +3342,8 @@ export type Database = {
           p_title: string;
         };
         Returns: {
+          attendance_confirmed_at: string | null;
+          attendance_settled_at: string | null;
           cancel_reason: string | null;
           cancelled_at: string | null;
           category: Database['public']['Enums']['event_category'];

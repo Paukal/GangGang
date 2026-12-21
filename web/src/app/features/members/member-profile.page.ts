@@ -17,6 +17,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, realName } from '../../core/club.service';
+import { CallService } from '../calls/call.service';
+import { ScoreCard } from '../scores/score-card';
+import { ChatService } from '../chat/chat.service';
 import { NotifyService } from '../../core/notify.service';
 import { PresenceService, activeLabel } from '../../core/presence.service';
 import { formatDate } from '../../shared/time/club-time';
@@ -47,6 +50,7 @@ import { MatMenuModule } from '@angular/material/menu';
     MatInputModule,
     Avatar,
     PageState,
+    ScoreCard,
   ],
   template: `
     <a mat-button routerLink="/members" class="back">
@@ -125,10 +129,31 @@ import { MatMenuModule } from '@angular/material/menu';
               <mat-icon>chat</mat-icon>
               Message
             </button>
-            <span class="muted dm-hint">Disappears after 24 h</span>
+            <button
+              mat-stroked-button
+              type="button"
+              [matMenuTriggerFor]="callMenu"
+              [disabled]="opening() || !!calls.call()"
+            >
+              <mat-icon>call</mat-icon>
+              Call
+            </button>
+            <mat-menu #callMenu="matMenu">
+              <button mat-menu-item type="button" (click)="call(false)">
+                <mat-icon>call</mat-icon>
+                Voice call
+              </button>
+              <button mat-menu-item type="button" (click)="call(true)">
+                <mat-icon>videocam</mat-icon>
+                Video call
+              </button>
+            </mat-menu>
+            <span class="muted dm-hint">Messages disappear after 24 h</span>
           </mat-card-actions>
         }
       </mat-card>
+
+      <app-score-card [userId]="m.user_id" [name]="name()" />
 
       <mat-card appearance="outlined">
         <mat-card-header><mat-card-title>Details</mat-card-title></mat-card-header>
@@ -237,13 +262,17 @@ import { MatMenuModule } from '@angular/material/menu';
     }
     /* Compact, and lined up with the picture above (the card's 16 px inset). */
     .dm {
+      flex-wrap: wrap;
       padding: 12px 16px 16px;
-      gap: 12px;
+      gap: 8px 12px;
     }
     .dm button {
       --mat-button-filled-container-height: 32px;
       --mat-button-filled-horizontal-padding: 14px;
       --mat-button-filled-icon-spacing: 6px;
+      --mat-button-outlined-container-height: 32px;
+      --mat-button-outlined-horizontal-padding: 14px;
+      --mat-button-outlined-icon-spacing: 6px;
       font: var(--mat-sys-label-medium);
     }
     .dm button mat-icon {
@@ -375,6 +404,30 @@ export class MemberProfilePage {
   }
   private readonly chat = inject(ChatData);
   private readonly router = inject(Router);
+
+  protected readonly calls = inject(CallService);
+  private readonly chatService = inject(ChatService);
+
+  /** Call them in your private chat with them (it's created if it doesn't exist yet). */
+  async call(video: boolean): Promise<void> {
+    const clubId = this.club.clubId();
+    const m = this.member();
+    if (!clubId || !m) return;
+    this.opening.set(true);
+    try {
+      const channel = await this.chat.openDirect(clubId, m.user_id);
+      // A brand-new private chat isn't in the chat list yet; the call needs it to ring.
+      if (!this.chatService.channels()?.some((c) => c.id === channel.id)) {
+        await this.chatService.refresh();
+      }
+      await this.router.navigate(['/chat', channel.slug]);
+      void this.calls.start(channel.id, video, this.name());
+    } catch (e) {
+      this.notify.error(e, 'Could not start the call.');
+    } finally {
+      this.opening.set(false);
+    }
+  }
 
   async message(): Promise<void> {
     const clubId = this.club.clubId();

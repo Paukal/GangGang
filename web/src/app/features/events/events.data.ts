@@ -6,7 +6,7 @@ import type { ClubEvent, EventCategory, EventView, RsvpState } from './events.mo
 const PROFILE = 'first_name, last_name, nickname, email, avatar_path, avatar_url';
 const EVENT_SELECT =
   `*, organizer:profiles!events_organizer_id_fkey(${PROFILE}), ` +
-  `attendance:event_attendance(user_id, rsvp)`;
+  `attendance:event_attendance(user_id, rsvp), checkins:event_checkins(user_id, source)`;
 
 /** Events still "current" for this long after they start when they have no end time. */
 const ONGOING_MS = 4 * 3_600_000;
@@ -162,6 +162,21 @@ export class EventsData {
     if (error) throw error;
   }
 
+  /** "I'm here" (or undo it) during the event. */
+  async checkIn(id: string, here = true): Promise<void> {
+    const { error } = await this.supabase.rpc('check_in', { p_event_id: id, p_here: here });
+    if (error) throw error;
+  }
+
+  /** The organizer (or an admin) says who came; final, points are given right away. */
+  async confirmAttendance(id: string, userIds: string[]): Promise<void> {
+    const { error } = await this.supabase.rpc('confirm_attendance', {
+      p_event_id: id,
+      p_user_ids: userIds,
+    });
+    if (error) throw error;
+  }
+
   /** Admins only (enforced by the database). */
   async setPinned(id: string, pinned: boolean): Promise<void> {
     const { error } = await this.supabase.rpc('set_event_pinned', {
@@ -187,6 +202,11 @@ export class EventsData {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'event_attendance', filter: byEvent },
+          next,
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'event_checkins', filter: byEvent },
           next,
         )
         .subscribe((status) => {

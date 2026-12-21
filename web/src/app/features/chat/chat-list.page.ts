@@ -22,6 +22,7 @@ import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-setti
 import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
 import { OnlineNow } from './online-now';
+import { ClubEmojiService } from '../emoji/club-emoji.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -95,7 +96,9 @@ import { OnlineNow } from './online-now';
                   }
                 </span>
                 <span class="bottom">
-                  <span class="preview muted">{{ preview(c) }}</span>
+                  <span class="preview muted">
+                    <ng-container *ngTemplateOutlet="rich; context: { $implicit: preview(c) }" />
+                  </span>
                   <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
                 </span>
               </span>
@@ -139,7 +142,11 @@ import { OnlineNow } from './online-now';
                     }
                   </span>
                   <span class="bottom">
-                    <span class="preview muted">{{ directPreview(c) }}</span>
+                    <span class="preview muted">
+                      <ng-container
+                        *ngTemplateOutlet="rich; context: { $implicit: directPreview(c) }"
+                      />
+                    </span>
                     <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
                   </span>
                 </span>
@@ -189,6 +196,17 @@ import { OnlineNow } from './online-now';
             <span class="more">+{{ people.length - 3 }}</span>
           }
         </span>
+      }
+    </ng-template>
+
+    <!-- Preview text with club emoji (:name:) shown as their pictures. -->
+    <ng-template #rich let-text>
+      @for (p of clubEmoji.parts(text); track $index) {
+        @if (p.url) {
+          <img class="preview-emoji" [src]="p.url" [alt]="p.text" draggable="false" />
+        } @else {
+          {{ p.text }}
+        }
       }
     </ng-template>
   `,
@@ -286,6 +304,12 @@ import { OnlineNow } from './online-now';
       white-space: nowrap;
       font: var(--mat-sys-body-medium);
     }
+    .preview-emoji {
+      inline-size: 1.25em;
+      block-size: 1.25em;
+      object-fit: contain;
+      vertical-align: -0.25em;
+    }
     .muted-icon {
       font-size: 16px;
       inline-size: 16px;
@@ -337,6 +361,7 @@ import { OnlineNow } from './online-now';
 })
 export class ChatListPage {
   protected readonly chat = inject(ChatService);
+  protected readonly clubEmoji = inject(ClubEmojiService);
   protected readonly club = inject(ClubService);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);

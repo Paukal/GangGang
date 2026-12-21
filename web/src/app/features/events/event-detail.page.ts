@@ -28,10 +28,14 @@ import { openPollCreate } from '../polls/poll-create.dialog';
 import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
 import { EventAccess } from './event-access';
 import { EventsData } from './events.data';
+import { openConfirmAttendance } from './confirm-attendance.dialog';
 import {
   CATEGORY_META,
   RSVPS,
   RSVP_META,
+  attendanceFinal,
+  canConfirmAttendance,
+  checkInOpen,
   formatEventWhen,
   googleCalendarUrl,
   isOver,
@@ -190,6 +194,64 @@ interface Group {
         </mat-card-content>
       </mat-card>
 
+      @if (showCheckins()) {
+        <mat-card appearance="outlined">
+          <mat-card-header>
+            <mat-card-title>Who was there</mat-card-title>
+            <mat-card-subtitle>
+              @if (final()) {
+                Final{{ event()!.attendance_confirmed_at ? ': confirmed by the organizer' : '' }}
+              } @else {
+                Tap "I'm here" when you arrive: each event is worth 10 points.
+              }
+            </mat-card-subtitle>
+          </mat-card-header>
+          <mat-card-content>
+            @if (checkinOpen()) {
+              <div class="checkin-row">
+                @if (checkedIn()) {
+                  <span class="here">
+                    <mat-icon aria-hidden="true">where_to_vote</mat-icon>
+                    You're checked in
+                  </span>
+                  <button mat-button type="button" (click)="checkIn(false)" [disabled]="busy()">
+                    Undo
+                  </button>
+                } @else {
+                  <button mat-flat-button type="button" (click)="checkIn(true)" [disabled]="busy()">
+                    <mat-icon>where_to_vote</mat-icon>
+                    I'm here
+                  </button>
+                }
+              </div>
+            }
+            @if (checkinPeople().length) {
+              <div class="people">
+                @for (m of checkinPeople(); track m.user_id) {
+                  <a class="person" [routerLink]="['/members', m.user_id]">
+                    <app-avatar
+                      [path]="m.profile.avatar_path"
+                      [url]="m.profile.avatar_url"
+                      [name]="name(m.profile)"
+                      [size]="28"
+                    />
+                    {{ m.user_id === myId() ? 'You' : name(m.profile) }}
+                  </a>
+                }
+              </div>
+            } @else {
+              <p class="muted">Nobody has checked in yet.</p>
+            }
+            @if (canManage() && canConfirm()) {
+              <button mat-stroked-button type="button" class="confirm" (click)="confirmWhoCame()">
+                <mat-icon>fact_check</mat-icon>
+                Confirm who came
+              </button>
+            }
+          </mat-card-content>
+        </mat-card>
+      }
+
       @if (polls().length || (canManage() && !cancelled())) {
         <mat-card appearance="outlined">
           <mat-card-header class="polls-header">
@@ -322,6 +384,22 @@ interface Group {
     .person:hover {
       background: var(--mat-sys-surface-container-high);
     }
+    .checkin-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-block: 8px 12px;
+    }
+    .here {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--mat-sys-primary);
+      font: var(--mat-sys-label-large);
+    }
+    .confirm {
+      margin-block-start: 16px;
+    }
   `,
 })
 export class EventDetailPage {
@@ -383,6 +461,79 @@ export class EventDetailPage {
     const e = this.event()!;
     return googleCalendarUrl(e, `${location.origin}/events/${e.id}`);
   });
+  // -- Who was there (check-ins) -------------------------------------------------------------
+  protected readonly final = computed(() => {
+    const e = this.event();
+    return !!e && attendanceFinal(e);
+  });
+  protected readonly checkinOpen = computed(() => {
+    const e = this.event();
+    return !!e && checkInOpen(e, this.now());
+  });
+  protected readonly canConfirm = computed(() => {
+    const e = this.event();
+    return !!e && canConfirmAttendance(e, this.now());
+  });
+  /** From 1 h before the start (scheduled events only). */
+  protected readonly showCheckins = computed(() => {
+    const e = this.event();
+    return !!e && !this.cancelled() && this.now() >= Date.parse(e.starts_at) - 3_600_000;
+  });
+  protected readonly checkedIn = computed(
+    () => !!this.event()?.checkins.some((c) => c.user_id === this.myId()),
+  );
+  protected readonly checkinPeople = computed(() => {
+    const ids = new Set((this.event()?.checkins ?? []).map((c) => c.user_id));
+    return this.members().filter((m) => ids.has(m.user_id));
+  });
+
+  async checkIn(here: boolean): Promise<void> {
+    const e = this.event();
+    const me = this.myId();
+    if (!e || !me) return;
+    this.busy.set(true);
+    const previous = e.checkins;
+    this.event.set({
+      ...e,
+      checkins: here
+        ? [...previous.filter((c) => c.user_id !== me), { user_id: me, source: 'self' }]
+        : previous.filter((c) => c.user_id !== me),
+    });
+    try {
+      await this.data.checkIn(e.id, here);
+    } catch (err) {
+      this.event.set({ ...e, checkins: previous });
+      this.notify.error(err, 'Could not check you in.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async confirmWhoCame(): Promise<void> {
+    const e = this.event();
+    if (!e) return;
+    const preselected = new Set([
+      ...e.checkins.map((c) => c.user_id),
+      ...e.attendance.filter((a) => a.rsvp === 'attending').map((a) => a.user_id),
+    ]);
+    const ids = await openConfirmAttendance(this.dialog, {
+      title: e.title,
+      members: this.members(),
+      preselected: [...preselected],
+    });
+    if (!ids) return;
+    this.busy.set(true);
+    try {
+      await this.data.confirmAttendance(e.id, ids);
+      this.notify.success('Thanks! Points are given.');
+      await this.load();
+    } catch (err) {
+      this.notify.error(err, 'Could not save who came.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   /** Active members grouped by RSVP, plus who hasn't answered. */
   protected readonly groups = computed<Group[]>(() => {
     const byUser = new Map((this.event()?.attendance ?? []).map((a) => [a.user_id, a.rsvp]));

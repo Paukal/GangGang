@@ -1,34 +1,5 @@
 <a class="skip-link" href="#main">Skip to content</a>
 
-<mat-toolbar class="top-bar">
-  <a routerLink="/" class="brand" [attr.aria-label]="clubName() + ', home'" (click)="logo.burn()">
-    <app-logo #logo />
-  </a>
-  <span class="spacer"></span>
-  <a
-    mat-icon-button
-    routerLink="/notifications"
-    [attr.aria-label]="
-      notifications.unread()
-        ? 'Notifications, ' + notifications.unread() + ' unread'
-        : 'Notifications'
-    "
-  >
-    <mat-icon>notifications</mat-icon>
-    @if (notifications.unread(); as n) {
-      <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
-    }
-  </a>
-  <a mat-icon-button class="me" routerLink="/profile" [attr.aria-label]="'Profile: ' + userName()">
-    <app-avatar
-      [path]="profile()?.avatar_path ?? null"
-      [url]="profile()?.avatar_url ?? null"
-      [name]="userName()"
-      [size]="32"
-    />
-  </a>
-</mat-toolbar>
-
 <nav class="nav" aria-label="Main">
   @for (item of nav; track item.path) {
     <a
@@ -41,16 +12,14 @@
     >
       <span class="indicator">
         <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
-        @if (item.badge === 'chat' && chat.unreadTotal()) {
-          <span class="badge" aria-hidden="true">
-            {{ chat.unreadTotal() > 99 ? '99+' : chat.unreadTotal() }}
-          </span>
+        @if (badgeCount(item); as n) {
+          <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
         }
       </span>
       <span class="label">
         {{ item.label }}
-        @if (item.badge === 'chat' && chat.unreadTotal()) {
-          <span class="visually-hidden">, {{ chat.unreadTotal() }} unread</span>
+        @if (badgeCount(item); as n) {
+          <span class="visually-hidden">, {{ n }} unread</span>
         }
       </span>
     </a>

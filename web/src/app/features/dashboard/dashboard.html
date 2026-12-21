@@ -1,6 +1,26 @@
-<header class="page-header">
-  <h1>Hi, {{ firstName() }}</h1>
-  <p class="muted">{{ weekLabel }}</p>
+<header class="page-header home-head">
+  <button type="button" class="brand" aria-label="GangGang logo" (click)="logo.burn()">
+    <app-logo #logo />
+  </button>
+  <div class="hello">
+    <h1>Hi, {{ firstName() }}</h1>
+    <p class="muted">{{ weekLabel }}</p>
+  </div>
+  <a
+    mat-icon-button
+    class="bell"
+    routerLink="/notifications"
+    [attr.aria-label]="
+      notifications.unread()
+        ? 'Notifications, ' + notifications.unread() + ' unread'
+        : 'Notifications'
+    "
+  >
+    <mat-icon>notifications</mat-icon>
+    @if (notifications.unread(); as n) {
+      <span class="bell-badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
+    }
+  </a>
 </header>
 
 @if (club.membership()?.status === 'paused') {
@@ -27,41 +47,57 @@
           }
         </span>
       </a>
-      @switch (s.mine) {
-        @case ('attending') {
+      @if (s.checkin) {
+        @if (s.here) {
           <span class="answer">
-            <mat-icon inline aria-hidden="true">check_circle</mat-icon>
-            You're going
+            <mat-icon inline aria-hidden="true">where_to_vote</mat-icon>
+            You're checked in
           </span>
-        }
-        @case ('maybe') {
-          <span class="answer">
-            <mat-icon inline aria-hidden="true">help</mat-icon>
-            Maybe
-          </span>
-        }
-        @case ('not_attending') {
-          <span class="answer">Not going</span>
-        }
-        @default {
+        } @else {
           <span class="acts">
-            <button
-              mat-flat-button
-              type="button"
-              [disabled]="busy()"
-              (click)="rsvp(s.event.id, 'attending')"
-            >
-              Going
-            </button>
-            <button
-              mat-stroked-button
-              type="button"
-              [disabled]="busy()"
-              (click)="rsvp(s.event.id, 'not_attending')"
-            >
-              Can't
+            <button mat-flat-button type="button" [disabled]="busy()" (click)="checkIn(s.event.id)">
+              <mat-icon>where_to_vote</mat-icon>
+              I'm here
             </button>
           </span>
+        }
+      } @else {
+        @switch (s.mine) {
+          @case ('attending') {
+            <span class="answer">
+              <mat-icon inline aria-hidden="true">check_circle</mat-icon>
+              You're going
+            </span>
+          }
+          @case ('maybe') {
+            <span class="answer">
+              <mat-icon inline aria-hidden="true">help</mat-icon>
+              Maybe
+            </span>
+          }
+          @case ('not_attending') {
+            <span class="answer">Not going</span>
+          }
+          @default {
+            <span class="acts">
+              <button
+                mat-flat-button
+                type="button"
+                [disabled]="busy()"
+                (click)="rsvp(s.event.id, 'attending')"
+              >
+                Going
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="busy()"
+                (click)="rsvp(s.event.id, 'not_attending')"
+              >
+                Can't
+              </button>
+            </span>
+          }
         }
       }
     </section>

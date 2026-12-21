@@ -55,6 +55,10 @@
   </mat-card-content>
 </mat-card>
 
+@if (club.profile()?.id; as myId) {
+  <app-score-card [userId]="myId" [name]="name()" />
+}
+
 <mat-card appearance="outlined">
   <mat-card-header><mat-card-title>Details</mat-card-title></mat-card-header>
   <mat-card-content>
@@ -152,8 +156,15 @@
 
 <mat-card appearance="outlined">
   <mat-nav-list>
-    <a mat-list-item routerLink="/settings">
+    <a mat-list-item routerLink="/notifications">
       <mat-icon matListItemIcon>notifications</mat-icon>
+      <span matListItemTitle>Notifications</span>
+      @if (notifications.unread(); as n) {
+        <span matListItemMeta class="count-badge">{{ n > 99 ? '99+' : n }} new</span>
+      }
+    </a>
+    <a mat-list-item routerLink="/settings">
+      <mat-icon matListItemIcon>tune</mat-icon>
       <span matListItemTitle>Notification settings</span>
     </a>
     <a mat-list-item routerLink="/members">

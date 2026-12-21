@@ -129,6 +129,34 @@ interface Item {
   grouped?: boolean;
 }
 
+interface BodyPart {
+  text: string;
+  mention: boolean;
+  /** Club emoji picture. */
+  url: string | null;
+  /** Web link. */
+  href?: string;
+  userId?: string;
+}
+
+/** Web addresses (http(s)://… or www.…), without trailing punctuation like "." or ")". */
+const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]*[^\s<>".,:;!?'")\]}]/gi;
+
+/** Splits text into plain text and links (a "www." link gets https:// added). */
+export function linkParts(text: string): { text: string; href?: string }[] {
+  if (!text.includes('http') && !text.includes('www.')) return [{ text }];
+  const out: { text: string; href?: string }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK)) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    const href = /^https?:\/\//i.test(m[0]) ? m[0] : `https://${m[0]}`;
+    out.push({ text: m[0], href });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out.length ? out : [{ text }];
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -555,7 +583,7 @@ interface Item {
                           </span>
                         } @else if (m.body) {
                           <!-- prettier-ignore -->
-                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
+                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
                         }
                       }
                       <span class="meta">
@@ -1626,16 +1654,18 @@ export class ChannelPage {
     return (m && shortName(m.profile)) || 'Member';
   }
 
-  /** Message text split so "@Name" of mentioned people can be highlighted. */
-  /** Message text split into plain text, @mentions and club emoji pictures. */
-  protected bodyParts(
-    m: Row,
-  ): { text: string; mention: boolean; url: string | null; userId?: string }[] {
-    return this.mentionParts(m).flatMap(
-      (p): { text: string; mention: boolean; url: string | null; userId?: string }[] =>
-        p.mention
-          ? [{ ...p, url: null }]
-          : this.clubEmoji.parts(p.text).map((e) => ({ text: e.text, mention: false, url: e.url })),
+  /** Message text split into plain text, @mentions, links and club emoji pictures. */
+  protected bodyParts(m: Row): BodyPart[] {
+    return this.mentionParts(m).flatMap((p): BodyPart[] =>
+      p.mention
+        ? [{ ...p, url: null }]
+        : linkParts(p.text).flatMap((l): BodyPart[] =>
+            l.href
+              ? [{ text: l.text, mention: false, url: null, href: l.href }]
+              : this.clubEmoji
+                  .parts(l.text)
+                  .map((e) => ({ text: e.text, mention: false, url: e.url })),
+          ),
     );
   }
 

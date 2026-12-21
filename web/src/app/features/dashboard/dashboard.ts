@@ -27,6 +27,8 @@ import {
   weekStart,
 } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
+import { Logo } from '../../shared/ui/logo';
+import { NotificationService } from '../notifications/notification.service';
 import { PageState } from '../../shared/ui/page-state';
 import { AvailabilityData, type HomeWeek } from '../availability/availability.data';
 import {
@@ -42,7 +44,7 @@ import { TopComments } from '../availability/top-comments';
 import { ActivityFeed } from './activity-feed';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
-import type { EventView, RsvpState } from '../events/events.model';
+import { checkInOpen, type EventView, type RsvpState } from '../events/events.model';
 import { OutService } from '../out/out.service';
 import { OnlineNow } from '../chat/online-now';
 import { StoryTap } from '../out/story-tap';
@@ -51,6 +53,7 @@ import { openOutViewer } from '../out/out-viewer.dialog';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    Logo,
     RouterLink,
     MatButtonModule,
     MatCardModule,
@@ -73,6 +76,7 @@ export class Dashboard {
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
 
+  protected readonly notifications = inject(NotificationService);
   protected readonly firstName = computed(() => shortName(this.club.profile()) || 'there');
   private readonly monday = weekStart();
   protected readonly weekLabel = `Week ${isoWeekNumber(this.monday)} · ${formatWeekRange(this.monday)}`;
@@ -103,6 +107,8 @@ export class Dashboard {
       event: e,
       label: `${date === today ? 'Today' : 'Tomorrow'} · ${time}`,
       mine: e.attendance.find((a) => a.user_id === this.myId())?.rsvp ?? null,
+      checkin: checkInOpen(e, now),
+      here: e.checkins.some((c) => c.user_id === this.myId()),
     };
   });
   /** Pinned events that aren't already shown as this week's. */
@@ -247,6 +253,25 @@ export class Dashboard {
       void this.load(true);
     } catch (e) {
       this.notify.error(e, 'Could not copy last week.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async checkIn(id: string): Promise<void> {
+    const me = this.myId();
+    if (!me) return;
+    this.busy.set(true);
+    try {
+      await this.events.checkIn(id, true);
+      this.nearEvents.update((list) =>
+        list.map((e) =>
+          e.id === id ? { ...e, checkins: [...e.checkins, { user_id: me, source: 'self' }] } : e,
+        ),
+      );
+      this.notify.success("You're checked in: +10 points once the list is final");
+    } catch (e) {
+      this.notify.error(e, 'Could not check you in.');
     } finally {
       this.busy.set(false);
     }

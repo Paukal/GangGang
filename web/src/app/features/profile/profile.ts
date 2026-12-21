@@ -29,6 +29,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { NotificationService } from '../notifications/notification.service';
 import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
+import { ScoreCard } from '../scores/score-card';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -44,6 +45,7 @@ import { resizeImage } from './resize-image';
     MatInputModule,
     MatListModule,
     Avatar,
+    ScoreCard,
   ],
   templateUrl: './profile.html',
   styleUrl: './profile.scss',
@@ -57,7 +59,7 @@ export class ProfilePage {
         year: 'numeric',
       })
     : '';
-  private readonly notifications = inject(NotificationService);
+  protected readonly notifications = inject(NotificationService);
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
