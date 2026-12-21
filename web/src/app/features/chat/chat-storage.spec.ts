@@ -121,4 +121,13 @@ describe('chat storage', () => {
     expect(() => outboxRemove('alice', 'client-id')).not.toThrow();
     expect(outboxFor('alice', 'chat')).toEqual([]);
   });
+
+  it('drops timed sends after their deadline, including legacy queue entries', () => {
+    const elapsed = message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() });
+    localStorage.setItem('gg-outbox', JSON.stringify([elapsed]));
+    outboxAdd('alice', elapsed);
+    expect(outboxFor('alice', 'chat')).toEqual([]);
+    expect(localStorage.getItem('gg-outbox')).toBeNull();
+    expect(localStorage.getItem('gg-outbox:alice')).toBeNull();
+  });
 });

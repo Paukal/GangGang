@@ -62,7 +62,8 @@ describe('encrypted text dialog', () => {
     expect(close).toHaveBeenCalledWith({ id: 'saved' });
     expect(send.mock.calls).toHaveLength(2);
     expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
-    const [channel_id, body, client_id, ...args] = send.mock.calls[0];
+    const [sender, channel_id, body, client_id, ...args] = send.mock.calls[0];
+    expect(sender).toBe(data.userId);
     expect(args).toEqual([[], [], false, null, 60]);
     expect(JSON.stringify(send.mock.calls)).not.toContain(text);
     expect(JSON.stringify(send.mock.calls)).not.toContain(code);
@@ -104,5 +105,31 @@ describe('encrypted text dialog', () => {
     await dialog.send();
     expect(dialog.result()).toBe('hello');
     expect(data.session.key).toBeNull();
+  });
+
+  it('blocks oversized pastes instead of sending a partial message', async () => {
+    const { dialog, data, send } = setup();
+    const code = await generateChatCode(data.channelId);
+    for (const text of ['a'.repeat(2701), '€'.repeat(901)]) {
+      dialog.setInput(code, text);
+      await dialog.send();
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not republish a timed message after the retry window', async () => {
+    const { dialog, data, send } = setup();
+    dialog.setInput(await generateChatCode(data.channelId), 'temporary');
+    send.mockRejectedValueOnce(new Error('delivery unknown'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await dialog.send();
+      clock.mockReturnValue(61000);
+      await dialog.send();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(dialog.failure()).toContain('Retry expired');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

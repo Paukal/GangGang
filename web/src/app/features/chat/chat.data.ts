@@ -5,6 +5,13 @@ import { Observable, Subject } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
 import type { Json, Tables } from '../../data/database.types';
 
+/** A suspended tab may still show the previous account after another tab signs in. */
+export class ChatSessionChanged extends Error {
+  constructor() {
+    super('Your account changed. Reopen this chat to send.');
+  }
+}
+
 export type Channel = Tables<'chat_channels'>;
 /** A chat message (without the server-only `message_preview` helper the types list). */
 export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
@@ -210,7 +217,21 @@ export class ChatData {
     return data;
   }
 
+  // Check the persisted session, then pin this request to that same token. A subsequent
+  // cross-tab sign-in cannot change the sender between the check and the SDK's fetch.
+  private async senderAuthorization(senderId: string): Promise<string> {
+    const {
+      data: { session },
+      error,
+    } = await this.supabase.auth.getSession();
+    if (error || !session?.access_token || session.user.id !== senderId) {
+      throw new ChatSessionChanged();
+    }
+    return `Bearer ${session.access_token}`;
+  }
+
   async send(
+    senderId: string,
     channelId: string,
     body: string,
     clientId: string,
@@ -222,16 +243,19 @@ export class ChatData {
     expiresIn: number | null = null,
   ): Promise<Message> {
     if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
-    const { data, error } = await this.supabase.rpc('send_message', {
-      p_channel_id: channelId,
-      p_body: body,
-      p_client_id: clientId,
-      p_photos: photos as unknown as Json,
-      p_mentions: mentions,
-      p_forwarded: forwarded,
-      p_reply_to: replyTo ?? undefined,
-      ...(expiresIn ? { p_expires_in: expiresIn } : {}),
-    });
+    const authorization = await this.senderAuthorization(senderId);
+    const { data, error } = await this.supabase
+      .rpc('send_message', {
+        p_channel_id: channelId,
+        p_body: body,
+        p_client_id: clientId,
+        p_photos: photos as unknown as Json,
+        p_mentions: mentions,
+        p_forwarded: forwarded,
+        p_reply_to: replyTo ?? undefined,
+        ...(expiresIn ? { p_expires_in: expiresIn } : {}),
+      })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data as Message;
   }
@@ -250,21 +274,25 @@ export class ChatData {
 
   /** A location: liveMinutes null = this spot only; 15 or 60 = live (the app moves the pin). */
   async sendLocation(
+    senderId: string,
     channelId: string,
     pos: { lat: number; lng: number; acc: number },
     liveMinutes: 15 | 60 | null,
     clientId: string,
     forwarded = false,
   ): Promise<Message> {
-    const { data, error } = await this.supabase.rpc('send_location', {
-      p_channel_id: channelId,
-      p_lat: pos.lat,
-      p_lng: pos.lng,
-      p_accuracy: pos.acc,
-      p_live_minutes: liveMinutes ?? undefined,
-      p_client_id: clientId,
-      p_forwarded: forwarded,
-    });
+    const authorization = await this.senderAuthorization(senderId);
+    const { data, error } = await this.supabase
+      .rpc('send_location', {
+        p_channel_id: channelId,
+        p_lat: pos.lat,
+        p_lng: pos.lng,
+        p_accuracy: pos.acc,
+        p_live_minutes: liveMinutes ?? undefined,
+        p_client_id: clientId,
+        p_forwarded: forwarded,
+      })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data as Message;
   }
@@ -301,17 +329,21 @@ export class ChatData {
 
   /** One emoji at size 1–3 (held quick-emoji button). */
   async sendBigEmoji(
+    senderId: string,
     channelId: string,
     emoji: string,
     size: number,
     clientId: string,
   ): Promise<Message> {
-    const { data, error } = await this.supabase.rpc('send_big_emoji', {
-      p_channel_id: channelId,
-      p_emoji: emoji,
-      p_size: size,
-      p_client_id: clientId,
-    });
+    const authorization = await this.senderAuthorization(senderId);
+    const { data, error } = await this.supabase
+      .rpc('send_big_emoji', {
+        p_channel_id: channelId,
+        p_emoji: emoji,
+        p_size: size,
+        p_client_id: clientId,
+      })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data as Message;
   }
@@ -430,12 +462,15 @@ export class ChatData {
     };
   }
 
-  async edit(id: string, body: string): Promise<Message> {
+  async edit(senderId: string, id: string, body: string): Promise<Message> {
     if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
-    const { data, error } = await this.supabase.rpc('edit_message', {
-      p_message_id: id,
-      p_body: body,
-    });
+    const authorization = await this.senderAuthorization(senderId);
+    const { data, error } = await this.supabase
+      .rpc('edit_message', {
+        p_message_id: id,
+        p_body: body,
+      })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data as Message;
   }

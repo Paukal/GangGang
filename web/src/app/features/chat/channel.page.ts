@@ -40,6 +40,7 @@ import { openPollView } from '../polls/poll-view.dialog';
 import { PollsData, isPollOpen, type Poll } from '../polls/polls.data';
 import {
   ChatData,
+  ChatSessionChanged,
   PAGE_SIZE,
   expiryLabel,
   isProtectedChannel,
@@ -1532,9 +1533,10 @@ export class ChannelPage {
     this.messages().some((m) => isEncryptedText(m.body)),
   );
   // A new account or route invalidates pending work and the optional in-memory key.
+  private readonly channelId = computed(() => this.channel()?.id);
   private readonly chatSession = computed(() => ({
     user: this.myId(),
-    channel: this.channel()?.id,
+    channel: this.channelId(),
     slug: this.slug(),
     club: this.club.clubId(),
     label: '',
@@ -2093,6 +2095,8 @@ export class ChannelPage {
     this.timer.set(null);
     this.replyingTo.set(null);
     this.pins.set([]);
+    this.extraQuoted.set(new Map());
+    this.fetchingQuoted.clear();
     this.loadingOlder.set(false);
     this.voice.cancel();
     this.clearPicked();
@@ -2440,7 +2444,8 @@ export class ChannelPage {
   async submit(): Promise<void> {
     const body = this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
-    if (!channel || !this.myId() || !this.canSubmit()) return;
+    const me = this.myId();
+    if (!channel || !me || !this.canSubmit()) return;
     if (containsChatKey(body) || isEncryptedText(body)) {
       this.notify.error(null, 'Use + → Encrypted text. Share chat keys outside GangGang.');
       return;
@@ -2453,7 +2458,7 @@ export class ChannelPage {
       this.editing.set(null);
       this.restoreDraft();
       try {
-        this.upsert(await this.data.edit(editing.id, body));
+        this.upsert(await this.data.edit(me, editing.id, body));
       } catch (e) {
         this.notify.error(e, 'Could not edit the message.');
       }
@@ -2477,7 +2482,7 @@ export class ChannelPage {
       client_id: clientId,
       channel_id: channel.id,
       club_id: channel.club_id,
-      sender_id: this.myId(),
+      sender_id: me,
       kind: 'user',
       body,
       payload: {},
@@ -2522,7 +2527,7 @@ export class ChannelPage {
     this.messages.update((list) => [...list, draft]);
     this.scrollToBottom(true);
     // Text messages are kept on this phone until sent, so they survive closing the app.
-    if (!picked.length) outboxAdd(this.myId()!, draft);
+    if (!picked.length) outboxAdd(me, draft);
     await this.deliver(draft);
   }
 
@@ -2536,18 +2541,27 @@ export class ChannelPage {
   private async deliver(draft: Row): Promise<void> {
     const sender = draft.sender_id;
     if (!sender || sender !== this.myId() || containsChatKey(draft.body)) return;
+    if (draft.expires_at && Date.parse(draft.expires_at) <= Date.now()) {
+      outboxRemove(sender, draft.client_id!);
+      this.messages.update((list) =>
+        list.filter((m) => !m.pending || m.client_id !== draft.client_id),
+      );
+      return;
+    }
     try {
       const photos = await this.uploadPending(draft);
       if (sender !== this.myId()) return;
       // Same client id on retry: the server returns the existing message, no duplicate.
       const saved = draft.emoji_size
         ? await this.data.sendBigEmoji(
+            sender,
             draft.channel_id,
             draft.body,
             draft.emoji_size,
             draft.client_id!,
           )
         : await this.data.send(
+            sender,
             draft.channel_id,
             draft.body,
             draft.client_id!,
@@ -2568,7 +2582,7 @@ export class ChannelPage {
       if (sender === this.myId()) this.upsert(saved);
     } catch (e) {
       if (sender !== this.myId()) return;
-      if (isOffline(e)) {
+      if (e instanceof ChatSessionChanged || isOffline(e)) {
         // No connection: keep it, it goes out by itself when the connection is back.
         this.messages.update((list) =>
           list.map((x) => (x.client_id === draft.client_id ? { ...x, waiting: true } : x)),
@@ -2851,7 +2865,7 @@ export class ChannelPage {
       // A location goes as a plain spot (live sharing stays with the person sharing it).
       const loc = this.locationOf(m);
       if (loc) {
-        await this.data.sendLocation(to, loc, null, crypto.randomUUID(), true);
+        await this.data.sendLocation(me, to, loc, null, crypto.randomUUID(), true);
         this.notify.success(`Forwarded to ${target.name}`);
         return;
       }
@@ -2865,7 +2879,7 @@ export class ChannelPage {
         const path = await this.data.uploadPhoto(clubId, to, me, blob, ext);
         photos.push({ ...p, path });
       }
-      await this.data.send(to, m.body, crypto.randomUUID(), photos, [], true);
+      await this.data.send(me, to, m.body, crypto.randomUUID(), photos, [], true);
       this.notify.success(`Forwarded to ${target.name}`);
     } catch (e) {
       this.notify.error(e, 'Could not forward the message.');
@@ -3078,7 +3092,8 @@ export class ChannelPage {
   /** ＋ → location: liveMinutes null = this spot; 15 / 60 = live while the app is open. */
   protected async shareLocation(liveMinutes: 15 | 60 | null): Promise<void> {
     const channel = this.channel();
-    if (!channel || this.sharingLocation()) return;
+    const me = this.myId();
+    if (!me || !channel || this.sharingLocation()) return;
     const session = this.chatSession();
     this.sharingLocation.set(true);
     try {
@@ -3090,7 +3105,13 @@ export class ChannelPage {
         return;
       }
       if (this.destroyRef.destroyed || session !== this.chatSession()) return;
-      const msg = await this.data.sendLocation(channel.id, pos, liveMinutes, crypto.randomUUID());
+      const msg = await this.data.sendLocation(
+        me,
+        channel.id,
+        pos,
+        liveMinutes,
+        crypto.randomUUID(),
+      );
       this.upsert(msg);
       if (liveMinutes && msg.live_until) {
         this.live.start(msg.id, Date.parse(msg.live_until), pos);
@@ -3184,9 +3205,11 @@ export class ChannelPage {
 
   /** The camera button: tap for a photo, hold for a video (code loads only when opened). */
   protected async openCameraPicker(): Promise<void> {
+    const session = this.chatSession();
     const { openCamera } = await import('./camera.dialog');
+    if (this.destroyRef.destroyed || session !== this.chatSession()) return;
     const result = await openCamera(this.dialog);
-    if (!result) return;
+    if (!result || this.destroyRef.destroyed || session !== this.chatSession()) return;
     if ('video' in result) {
       if (this.picked().some((p) => p.video)) {
         this.notify.success('One video per message.');
@@ -3403,9 +3426,11 @@ export class ChannelPage {
 
   /** Loads replied-to messages that are older than what's on screen. */
   private async fetchQuoted(channelId: string, ids: string[]): Promise<void> {
+    const session = this.chatSession();
     ids.forEach((id) => this.fetchingQuoted.add(id));
     try {
       const rows = await this.data.byIds(channelId, ids);
+      if (session !== this.chatSession()) return;
       this.extraQuoted.update((map) => {
         const next = new Map(map);
         rows.forEach((r) => next.set(r.id, r));

@@ -108,6 +108,7 @@ export function outboxFor(userId: string, channelId: string): Message[] {
     const kept = rows.filter((row) => {
       if (!belongsTo(row, userId)) return true;
       if (!(Date.parse(row.created_at) > cutoff)) return false;
+      if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) return false;
       if (row.channel_id === channelId) messages.set(row.client_id, row);
       return true;
     });
