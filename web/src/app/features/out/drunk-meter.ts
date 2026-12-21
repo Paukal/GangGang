@@ -12,13 +12,30 @@ const LEVELS: { from: number; label: string; emoji: string }[] = [
   { from: 90, label: 'Send help', emoji: '🫠' },
 ];
 
+/** Hype meter levels. */
+const HYPE_LEVELS: { from: number; label: string; emoji: string }[] = [
+  { from: 0, label: 'Meh', emoji: '😐' },
+  { from: 10, label: 'Warming up', emoji: '🙂' },
+  { from: 30, label: 'Getting into it', emoji: '😄' },
+  { from: 50, label: 'Hyped', emoji: '🤩' },
+  { from: 70, label: "Let's gooo", emoji: '🔥' },
+  { from: 90, label: 'Absolutely unhinged', emoji: '🚀' },
+];
+
+export type MeterKind = 'drunk' | 'hype';
+
+function level(kind: MeterKind, value: number) {
+  return [...(kind === 'hype' ? HYPE_LEVELS : LEVELS)].reverse().find((l) => value >= l.from)!;
+}
+
 export function drunkLabel(value: number): string {
-  return [...LEVELS].reverse().find((l) => value >= l.from)!.label;
+  return level('drunk', value).label;
 }
 
 /**
- * The drunk-o-meter: a 0–100% bar with a funny label and a club emoji as the indicator, picked
- * at random once when the status is posted (a surprise). While posting it shows 🎁.
+ * The drunk-o-meter (or hype meter): a 0–100% bar with a funny label and a club emoji as the
+ * indicator, picked at random once when the status is posted (a surprise). While posting it
+ * shows 🎁.
  */
 @Component({
   selector: 'app-drunk-meter',
@@ -31,14 +48,14 @@ export function drunkLabel(value: number): string {
         <span class="emoji gg-pop" aria-hidden="true">{{ emoji().name }}</span>
       }
       <span class="text">
-        <span class="title">Drunk-o-meter</span>
+        <span class="title">{{ title() }}</span>
         <strong>{{ value() }}% · {{ label() }}</strong>
       </span>
     </div>
     <div
       class="bar"
       role="meter"
-      aria-label="Drunk-o-meter"
+      [attr.aria-label]="title()"
       aria-valuemin="0"
       aria-valuemax="100"
       [attr.aria-valuenow]="value()"
@@ -101,19 +118,22 @@ export function drunkLabel(value: number): string {
 export class DrunkMeter {
   private readonly emojis = inject(ClubEmojiService);
   readonly value = input.required<number>();
+  readonly kind = input<MeterKind>('drunk');
+  protected readonly title = computed(() =>
+    this.kind() === 'hype' ? 'Hype meter' : 'Drunk-o-meter',
+  );
   /** The club emoji picked when posting (":name:"); null = a plain emoji for the level. */
   readonly emojiCode = input<string | null>(null);
   /** Posting preview: the emoji is still a surprise. */
   readonly surprise = input(false);
 
-  protected readonly label = computed(() => drunkLabel(this.value()));
+  protected readonly label = computed(() => level(this.kind(), this.value()).label);
   protected readonly emoji = computed((): { name: string; url: string | null } => {
     if (this.surprise()) return { name: '🎁', url: null };
     const code = this.emojiCode();
     const url = code ? this.emojis.urlOf(code) : null;
     if (code && url) return { name: code, url };
-    const level = [...LEVELS].reverse().find((l) => this.value() >= l.from)!;
-    return { name: level.emoji, url: null };
+    return { name: level(this.kind(), this.value()).emoji, url: null };
   });
 
   constructor() {

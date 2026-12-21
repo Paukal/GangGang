@@ -777,6 +777,65 @@ export type Database = {
           },
         ];
       };
+      event_photos: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          event_id: string;
+          h: number | null;
+          id: string;
+          path: string;
+          updated_at: string;
+          user_id: string;
+          w: number | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          event_id: string;
+          h?: number | null;
+          id?: string;
+          path: string;
+          updated_at?: string;
+          user_id: string;
+          w?: number | null;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          event_id?: string;
+          h?: number | null;
+          id?: string;
+          path?: string;
+          updated_at?: string;
+          user_id?: string;
+          w?: number | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_photos_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_photos_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_photos_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       events: {
         Row: {
           attendance_confirmed_at: string | null;
@@ -1379,6 +1438,83 @@ export type Database = {
           },
         ];
       };
+      organizer_volunteers: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          id: string;
+          message_id: string | null;
+          organizer_id: string | null;
+          responded_at: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+          volunteer_message_status: undefined | null;
+        };
+        ComputedFields: 'volunteer_message_status';
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          id?: string;
+          message_id?: string | null;
+          organizer_id?: string | null;
+          responded_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          id?: string;
+          message_id?: string | null;
+          organizer_id?: string | null;
+          responded_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'organizer_volunteers_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_volunteers_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_volunteers_organizer_id_fkey';
+            columns: ['organizer_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_volunteers_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'organizer_volunteers_week_id_fkey';
+            columns: ['week_id'];
+            isOneToOne: false;
+            referencedRelation: 'weeks';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       out_responses: {
         Row: {
           answer: string;
@@ -1425,6 +1561,8 @@ export type Database = {
           club_id: string;
           created_at: string;
           ended_at: string | null;
+          hype: number | null;
+          hype_emoji: string | null;
           id: string;
           mode: string;
           note: string;
@@ -1442,6 +1580,8 @@ export type Database = {
           club_id: string;
           created_at?: string;
           ended_at?: string | null;
+          hype?: number | null;
+          hype_emoji?: string | null;
           id?: string;
           mode: string;
           note?: string;
@@ -1458,6 +1598,8 @@ export type Database = {
           club_id?: string;
           created_at?: string;
           ended_at?: string | null;
+          hype?: number | null;
+          hype_emoji?: string | null;
           id?: string;
           mode?: string;
           note?: string;
@@ -2379,6 +2521,7 @@ export type Database = {
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       call_heartbeat: { Args: { p_call_id: string }; Returns: boolean };
       can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
+      can_access_event_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
       can_create_event: {
         Args: {
@@ -2405,6 +2548,7 @@ export type Database = {
       can_use_club_emoji_folder: { Args: { p_name: string }; Returns: boolean };
       can_use_presence_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_typing_topic: { Args: { p_topic: string }; Returns: boolean };
+      can_volunteer: { Args: { p_user_id: string; p_week_id: string }; Returns: boolean };
       cancel_event: {
         Args: { p_event_id: string; p_reason?: string };
         Returns: {
@@ -2807,6 +2951,7 @@ export type Database = {
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
+      member_falling_behind: { Args: { p_club_id: string; p_user_id: string }; Returns: boolean };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
       member_rank_text: { Args: { p_club_id: string; p_user_id: string }; Returns: string };
       member_short_name: { Args: { p_user_id: string }; Returns: string };
@@ -2975,6 +3120,10 @@ export type Database = {
         Returns: undefined;
       };
       respond_out: { Args: { p_answer: string; p_status_id: string }; Returns: undefined };
+      respond_volunteer_request: {
+        Args: { p_approve: boolean; p_request_id: string };
+        Returns: undefined;
+      };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
@@ -2988,6 +3137,7 @@ export type Database = {
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
       run_score_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
+      run_volunteer_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
       save_push_subscription: {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
         Returns: undefined;
@@ -3275,6 +3425,7 @@ export type Database = {
         Args: { p_category: string; p_in_app: boolean; p_push: boolean };
         Returns: undefined;
       };
+      set_out_hype: { Args: { p_hype: number; p_status_id: string }; Returns: undefined };
       set_out_tipsy: { Args: { p_status_id: string; p_tipsy: number }; Returns: undefined };
       set_photo_comment_like: { Args: { p_comment_id: string; p_liked: boolean }; Returns: number };
       set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
@@ -3316,6 +3467,7 @@ export type Database = {
       start_out: {
         Args: {
           p_club_id: string;
+          p_hype?: number;
           p_minutes: number;
           p_mode: string;
           p_note: string;
@@ -3327,6 +3479,8 @@ export type Database = {
           club_id: string;
           created_at: string;
           ended_at: string | null;
+          hype: number | null;
+          hype_emoji: string | null;
           id: string;
           mode: string;
           note: string;
@@ -3523,6 +3677,17 @@ export type Database = {
       valid_schedule: { Args: { p: Json }; Returns: boolean };
       valid_schedule_slot: { Args: { p: Json }; Returns: boolean };
       validate_event_host: { Args: { p_club_id: string; p_host_id: string }; Returns: undefined };
+      volunteer_message_status: {
+        Args: {
+          p_request: Omit<
+            Database['public']['Tables']['organizer_volunteers']['Row'],
+            Database['public']['Tables']['organizer_volunteers']['ComputedFields']
+          >;
+        };
+        Returns: undefined;
+      };
+      volunteer_state: { Args: { p_week_id: string }; Returns: Json };
+      volunteer_to_organize: { Args: { p_week_id: string }; Returns: string };
       wants_push: { Args: { p_category: string; p_user_id: string }; Returns: boolean };
       week_summary: { Args: { p_week_id: string }; Returns: Json };
     };
@@ -3530,7 +3695,7 @@ export type Database = {
       assignment_source: 'rotation' | 'override' | 'swap';
       assignment_status: 'assigned' | 'replacement_requested';
       availability_state: 'available' | 'maybe' | 'unavailable';
-      event_category: 'weekly' | 'monthly_table' | 'trip' | 'other';
+      event_category: 'weekly' | 'monthly_table' | 'trip' | 'other' | 'tournament';
       event_status: 'scheduled' | 'cancelled';
       member_role: 'admin' | 'member';
       member_status: 'invited' | 'active' | 'paused' | 'former';
@@ -3649,7 +3814,7 @@ export const Constants = {
       assignment_source: ['rotation', 'override', 'swap'],
       assignment_status: ['assigned', 'replacement_requested'],
       availability_state: ['available', 'maybe', 'unavailable'],
-      event_category: ['weekly', 'monthly_table', 'trip', 'other'],
+      event_category: ['weekly', 'monthly_table', 'trip', 'other', 'tournament'],
       event_status: ['scheduled', 'cancelled'],
       member_role: ['admin', 'member'],
       member_status: ['invited', 'active', 'paused', 'former'],

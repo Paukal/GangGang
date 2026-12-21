@@ -7,6 +7,18 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+- Anyone can now volunteer to organize: tap "Volunteer to organize" on Home or in Rotation while the week has no meet yet. Members falling behind on points still get the Monday reminder as well.
+
+## 7.7.0 · 2026-12-21
+
+- Event photos: add photos to any event once it has started, from your gallery or the camera. Everyone sees them on the event, and event cards show how many there are (📷).
+- New event type: tournament or competition.
+- Hype meter: add one to your "I'm out" / "I'm free" story, just like the drunk-o-meter.
+- Falling behind on points? You get a nudge on Monday, and Home shows "Volunteer to organize". The organizer gets your offer in a private chat and can approve or decline it there.
+- Points card is more compact: the numbers sit next to the ring.
+- On phones, the keyboard's Enter key now starts a new line in chat. Send with the send button.
+- Availability: the comment is now "Comment / activity idea".
+
 ## 7.4.0 · 2026-12-21
 
 - Can't organize this week? Tap "Can't organize" on Home (or in Rotation). The next person in the rotation is asked to take over, and you take their next turn. If they can't, the next one is asked. If nobody can, there's no penalty.

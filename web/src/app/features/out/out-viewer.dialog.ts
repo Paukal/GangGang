@@ -95,6 +95,26 @@ export interface OutViewerData {
               />
             }
           }
+          @if (s.hype !== null) {
+            <app-drunk-meter
+              class="meter"
+              kind="hype"
+              [value]="s.hype"
+              [emojiCode]="s.hype_emoji"
+            />
+            @if (s.user_id === me()) {
+              <input
+                class="meter-slider"
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                aria-label="Change how hyped you are, in percent"
+                [value]="s.hype"
+                (change)="setHype(s, +$any($event.target).value)"
+              />
+            }
+          }
         </div>
 
         <div class="bottom">
@@ -367,6 +387,14 @@ export class OutViewerDialog {
       await this.outs.setTipsy(s.id, value);
     } catch (e) {
       this.notify.error(e, 'Could not update the drunk-o-meter.');
+    }
+  }
+
+  protected async setHype(s: OutStatus, value: number): Promise<void> {
+    try {
+      await this.outs.setHype(s.id, value);
+    } catch (e) {
+      this.notify.error(e, 'Could not update the hype meter.');
     }
   }
 

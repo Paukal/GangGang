@@ -942,3 +942,14 @@ html[data-app-wall='paint']::after {
 .chat-message-body:not(.chat-swiping) {
   transition: transform 200ms ease;
 }
+
+// "Volunteer to organize" request card in a private chat.
+.chat-volunteer-acts {
+  display: flex;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+.chat-volunteer-status {
+  display: block;
+  margin-block-start: 4px;
+}

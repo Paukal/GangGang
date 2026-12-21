@@ -157,6 +157,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
   return out.length ? out : [{ text }];
 }
 
+import { RotationData } from '../rotation/rotation.data';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -471,6 +472,32 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                       <button type="button" class="link" (click)="viewPoll(pollId)">
                         View poll
                       </button>
+                    }
+                    @if (volunteerOf(m); as v) {
+                      @if (v.status === 'pending' && m.sender_id !== myId()) {
+                        <span class="chat-volunteer-acts">
+                          <button
+                            mat-stroked-button
+                            type="button"
+                            [disabled]="answering()"
+                            (click)="answerVolunteer(v.id, false)"
+                          >
+                            Decline
+                          </button>
+                          <button
+                            mat-flat-button
+                            type="button"
+                            [disabled]="answering()"
+                            (click)="answerVolunteer(v.id, true)"
+                          >
+                            Approve
+                          </button>
+                        </span>
+                      } @else {
+                        <strong class="chat-volunteer-status">
+                          {{ volunteerLabel(v.status) }}
+                        </strong>
+                      }
                     }
                   </span>
                   <time class="muted">{{ time(m.created_at) }}</time>
@@ -946,6 +973,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
             maxlength="4000"
             [attr.aria-label]="'Message ' + c.name"
             placeholder="Message"
+            [attr.enterkeyhint]="touchKeyboard ? 'enter' : 'send'"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
             (input)="
@@ -2199,15 +2227,21 @@ export class ChannelPage {
 
   // ------------------------------------------------------------- composing
 
+  /** Phones and tablets: the keyboard's Enter adds a new line; the send button sends. */
+  protected readonly touchKeyboard =
+    typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+
   protected onEnter(e: Event): void {
     const ke = e as KeyboardEvent;
     if (ke.shiftKey || ke.isComposing) return;
-    e.preventDefault();
     const first = this.mentionOptions()[0];
     if (first) {
+      e.preventDefault();
       this.pickMention(first);
       return;
     }
+    if (this.touchKeyboard) return;
+    e.preventDefault();
     void this.submit();
   }
 
@@ -3428,6 +3462,36 @@ export class ChannelPage {
 
   protected viewPoll(pollId: string): void {
     openPollView(this.dialog, { pollId, members: this.members() });
+  }
+
+  /** "Volunteer to organize" request card (private chat with the organizer). */
+  protected volunteerOf(m: Row): { id: string; status: string } | null {
+    const p = m.payload as { volunteer_request?: unknown; status?: unknown } | null;
+    return typeof p?.volunteer_request === 'string'
+      ? { id: p.volunteer_request, status: typeof p.status === 'string' ? p.status : 'pending' }
+      : null;
+  }
+
+  protected volunteerLabel(status: string): string {
+    return (
+      { pending: 'Waiting for an answer', approved: '✅ Approved', declined: 'Declined' }[status] ??
+      'Expired'
+    );
+  }
+
+  protected readonly answering = signal(false);
+  private readonly rotationData = inject(RotationData);
+
+  protected async answerVolunteer(id: string, approve: boolean): Promise<void> {
+    this.answering.set(true);
+    try {
+      await this.rotationData.respondVolunteer(id, approve);
+      this.notify.success(approve ? 'Approved: they organize this week' : 'Declined');
+    } catch (e) {
+      this.notify.error(e, 'Could not save your answer.');
+    } finally {
+      this.answering.set(false);
+    }
   }
 
   protected linkOf(m: Row): string | null {

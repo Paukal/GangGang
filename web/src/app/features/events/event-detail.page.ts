@@ -50,9 +50,11 @@ interface Group {
   members: MemberRow[];
 }
 
+import { EventPhotos } from './event-photos';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    EventPhotos,
     RouterLink,
     MatButtonModule,
     MatButtonToggleModule,
@@ -250,6 +252,10 @@ interface Group {
             }
           </mat-card-content>
         </mat-card>
+      }
+
+      @if (showCheckins()) {
+        <app-event-photos [eventId]="e.id" />
       }
 
       @if (polls().length || (canManage() && !cancelled())) {

@@ -77,6 +77,18 @@
                 Can't organize this week
               </button>
             </div>
+          } @else if (volunteer()?.can_volunteer) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="volunteerToOrganize()"
+              [disabled]="busy()"
+            >
+              <mat-icon>front_hand</mat-icon>
+              Volunteer to organize
+            </button>
+          } @else if (volunteer()?.request === 'pending') {
+            <p class="muted">You offered to organize. Waiting for an answer.</p>
           }
         } @else {
           <p class="muted">No organizer yet. Everyone is paused or skipped.</p>

@@ -48,6 +48,9 @@ import {
             ·
             <span class="mine">you: {{ rsvpLabel[r].short }}</span>
           }
+          @if (e.photos?.[0]?.count; as n) {
+            · 📷 {{ n }}
+          }
         </span>
       </span>
       <mat-icon class="chev" aria-hidden="true">chevron_right</mat-icon>

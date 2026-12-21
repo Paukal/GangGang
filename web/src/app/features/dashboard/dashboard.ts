@@ -38,7 +38,12 @@ import {
   type Week,
   type WeekSummary,
 } from '../availability/availability.model';
-import { RotationData, type Assignment, type OrganizerOffer } from '../rotation/rotation.data';
+import {
+  RotationData,
+  type Assignment,
+  type OrganizerOffer,
+  type VolunteerState,
+} from '../rotation/rotation.data';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { EventCard } from '../events/event-card';
 import { TopComments } from '../availability/top-comments';
@@ -132,6 +137,13 @@ export class Dashboard {
   protected readonly busy = signal(false);
   /** "Can you organize this week?" questions for me. */
   protected readonly offers = signal<OrganizerOffer[]>([]);
+  protected readonly volunteerState = signal<VolunteerState | null>(null);
+  /** Anyone but the organizer, while this week has no meet yet. */
+  protected readonly mayVolunteer = computed(() => !!this.volunteerState()?.can_volunteer);
+  /** Falling behind on points: also a highlighted "Your turn" card (and a Monday nudge). */
+  protected readonly canVolunteer = computed(
+    () => this.mayVolunteer() && !!this.volunteerState()?.behind,
+  );
   /** Counts loads, so child cards refresh with Home. */
   protected readonly loadCount = signal(0);
 
@@ -172,6 +184,7 @@ export class Dashboard {
     () =>
       (this.needsAvailability() ? 1 : 0) +
       (this.needsReplacement() ? 1 : 0) +
+      (this.canVolunteer() ? 1 : 0) +
       this.offers().length +
       (this.needsEvent() ? 1 : 0) +
       this.rsvpList().length +
@@ -280,6 +293,28 @@ export class Dashboard {
     } catch (e) {
       this.notify.error(e, 'Could not save your answer.');
       void this.load(true);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async volunteer(): Promise<void> {
+    const week = this.week();
+    const org = this.organizer();
+    if (!week || !org) return;
+    const ok = await confirmAction(this.dialog, {
+      title: 'Volunteer to organize?',
+      message: `${this.name(org.profile)} gets your offer in a private chat and can say yes or no. If they say yes, you organize this week's meet: +20 when at least 2 others come.`,
+      confirmLabel: 'Send offer',
+    });
+    if (!ok) return;
+    this.busy.set(true);
+    try {
+      await this.rotation.volunteer(week.id);
+      this.volunteerState.update((v) => v && { ...v, can_volunteer: false, request: 'pending' });
+      this.notify.success("Offer sent. You'll get a notification with the answer.");
+    } catch (e) {
+      this.notify.error(e, 'Could not send the offer.');
     } finally {
       this.busy.set(false);
     }
@@ -394,6 +429,10 @@ export class Dashboard {
         me ? this.rotation.myOffers(me) : Promise.resolve([]),
       ]);
       this.offers.set(offers);
+      void this.rotation
+        .volunteerState(home.week.id)
+        .then((v) => this.volunteerState.set(v))
+        .catch(() => this.volunteerState.set(null));
       this.loadCount.update((n) => n + 1);
       this.weekEvents.set(weekEvents);
       this.nearEvents.set(near);

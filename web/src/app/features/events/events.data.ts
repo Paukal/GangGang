@@ -6,7 +6,8 @@ import type { ClubEvent, EventCategory, EventView, RsvpState } from './events.mo
 const PROFILE = 'first_name, last_name, nickname, email, avatar_path, avatar_url';
 const EVENT_SELECT =
   `*, organizer:profiles!events_organizer_id_fkey(${PROFILE}), ` +
-  `attendance:event_attendance(user_id, rsvp), checkins:event_checkins(user_id, source)`;
+  `attendance:event_attendance(user_id, rsvp), checkins:event_checkins(user_id, source), ` +
+  `photos:event_photos(count)`;
 
 /** Events still "current" for this long after they start when they have no end time. */
 const ONGOING_MS = 4 * 3_600_000;
