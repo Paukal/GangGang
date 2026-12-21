@@ -10,7 +10,7 @@ as $$
   select case
     -- Self-destructing: the text doesn't stay in notifications or chat previews.
     when p_msg.expires_at is not null then '⏱ Self-destructing message'
-    when starts_with(p_msg.body, 'ggenc1.') then 'Encrypted text'
+    when (p_msg.body ~ '^ggenc1\.[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$') then 'Encrypted text'
     when p_msg.location is not null and p_msg.live_until is not null then '📍 Live location'
     when p_msg.location is not null then '📍 Location'
     when p_msg.photos @> '[{"kind":"audio"}]' then '🎤 Voice message'
@@ -50,7 +50,7 @@ AS $function$
                          and m.created_at > coalesce(rs.last_read_at, me.created_at))
                     then 1 else 0 end as unread,
            (select jsonb_build_object('body', case
-                                        when m.expires_at is not null or starts_with(m.body, 'ggenc1.')
+                                        when m.expires_at is not null or (m.body ~ '^ggenc1\.[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$')
                                           then public.message_preview(m)
                                         else left(m.body, 140) end,
                                       'kind', m.kind, 'created_at', m.created_at,
@@ -110,7 +110,7 @@ as $$
      and m.club_id = p_club_id
      and (p_channel_id is null or m.channel_id = p_channel_id)
      and m.kind = 'user' and m.deleted_at is null
-     and not starts_with(m.body, 'ggenc1.')
+     and not (m.body ~ '^ggenc1\.[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$')
      and m.body ilike '%' || replace(replace(replace(btrim(p_query), '\', '\\'), '%', '\%'), '_', '\_') || '%'
    order by m.created_at desc
    limit 50;

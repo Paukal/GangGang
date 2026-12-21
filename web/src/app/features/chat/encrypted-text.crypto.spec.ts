@@ -29,6 +29,12 @@ describe('encrypted text', () => {
     expect(await decryptText(reader, { ...row, body })).toBe(secret);
   });
 
+  it('keeps literal prefix references readable and blocks a key even without a checksum', () => {
+    expect(isEncryptedText('ggenc1. is ordinary text')).toBe(false);
+    expect(containsChatKey('ggkey1. is ordinary text')).toBe(false);
+    expect(containsChatKey('ggkey1.' + 'a'.repeat(43))).toBe(true);
+  });
+
   it('rejects passwords, paste errors, and codes for a different chat', async () => {
     const code = await generateChatCode(row.channel_id);
     await expect(importChatCode(row.channel_id, 'password')).rejects.toThrow();

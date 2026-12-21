@@ -3,10 +3,14 @@ export const ENCRYPTED_PREFIX = 'ggenc1.';
 export const KEY_PREFIX = 'ggkey1.';
 
 export function isEncryptedText(body: string): boolean {
-  return body.startsWith(ENCRYPTED_PREFIX);
+  // Match the compact JWE shape used by the preview and search migration.
+  return /^ggenc1\.[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/.test(
+    body,
+  );
 }
 
 /** Keep pasted transfer codes out of ordinary chat, drafts and remote search. */
 export function containsChatKey(text: string): boolean {
-  return text.includes(KEY_PREFIX);
+  // Protect the secret portion even if the checksum was omitted.
+  return /ggkey1\.[\w-]{43}/.test(text);
 }

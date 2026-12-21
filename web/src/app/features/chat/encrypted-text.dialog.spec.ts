@@ -58,13 +58,15 @@ describe('encrypted text dialog', () => {
     send.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'saved' });
     await dialog.send();
     expect(close).not.toHaveBeenCalled();
+    dialog.setInput('', text);
+    dialog.setInput(code, text);
     await dialog.send();
     expect(close).toHaveBeenCalledWith({ id: 'saved' });
     expect(send.mock.calls).toHaveLength(2);
     expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
     const [sender, channel_id, body, client_id, ...args] = send.mock.calls[0];
     expect(sender).toBe(data.userId);
-    expect(args).toEqual([[], [], false, null, 60]);
+    expect(args).toEqual([[], [], false, null, 60, expect.any(Number)]);
     expect(JSON.stringify(send.mock.calls)).not.toContain(text);
     expect(JSON.stringify(send.mock.calls)).not.toContain(code);
     const key = await importChatCode(channel_id, code);
@@ -119,12 +121,15 @@ describe('encrypted text dialog', () => {
 
   it('does not republish a timed message after the retry window', async () => {
     const { dialog, data, send } = setup();
-    dialog.setInput(await generateChatCode(data.channelId), 'temporary');
+    const code = await generateChatCode(data.channelId);
+    dialog.setInput(code, 'temporary');
     send.mockRejectedValueOnce(new Error('delivery unknown'));
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
     try {
       await dialog.send();
       clock.mockReturnValue(61000);
+      dialog.setInput('', 'temporary');
+      dialog.setInput(code, 'temporary');
       await dialog.send();
       expect(send).toHaveBeenCalledTimes(1);
       expect(dialog.failure()).toContain('Retry expired');

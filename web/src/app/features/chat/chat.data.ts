@@ -1,4 +1,4 @@
-import { containsChatKey, isEncryptedText } from './encrypted-text';
+import { containsChatKey, isEncryptedText, KEY_PREFIX } from './encrypted-text';
 import { Injectable, inject } from '@angular/core';
 import { resizeImage } from '../profile/resize-image';
 import { Observable, Subject } from 'rxjs';
@@ -9,6 +9,12 @@ import type { Json, Tables } from '../../data/database.types';
 export class ChatSessionChanged extends Error {
   constructor() {
     super('Your account changed. Reopen this chat to send.');
+  }
+}
+
+export class ChatRetryExpired extends Error {
+  constructor() {
+    super('Retry expired. Start a new message to send again.');
   }
 }
 
@@ -194,7 +200,8 @@ export class ChatData {
 
   /** Messages containing `query` (at least 2 characters), newest first, max 50. */
   async search(clubId: string, query: string, channelId?: string | null): Promise<SearchHit[]> {
-    if (containsChatKey(query)) return [];
+    // Search runs as the user types, before a transfer code is complete.
+    if (query.includes(KEY_PREFIX)) return [];
     const { data, error } = await this.supabase.rpc('search_messages', {
       p_club_id: clubId,
       p_query: query,
@@ -241,21 +248,35 @@ export class ChatData {
     replyTo: string | null = null,
     /** Self-destructing: seconds until it's deleted for everyone (60, 300, 3600, 86400). */
     expiresIn: number | null = null,
+    deadline?: number,
   ): Promise<Message> {
     if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
     const authorization = await this.senderAuthorization(senderId);
-    const { data, error } = await this.supabase
-      .rpc('send_message', {
-        p_channel_id: channelId,
-        p_body: body,
-        p_client_id: clientId,
-        p_photos: photos as unknown as Json,
-        p_mentions: mentions,
-        p_forwarded: forwarded,
-        p_reply_to: replyTo ?? undefined,
-        ...(expiresIn ? { p_expires_in: expiresIn } : {}),
-      })
-      .setHeader('Authorization', authorization);
+    const args = {
+      p_channel_id: channelId,
+      p_body: body,
+      p_client_id: clientId,
+      p_photos: photos as unknown as Json,
+      p_mentions: mentions,
+      p_forwarded: forwarded,
+      p_reply_to: replyTo ?? undefined,
+      ...(expiresIn ? { p_expires_in: expiresIn } : {}),
+    };
+    // Never fall back to the legacy RPC for an envelope or timed request. The
+    // deadline-aware RPC is installed after the generic notification previews.
+    if (deadline === undefined && (expiresIn || isEncryptedText(body))) {
+      throw new Error('Missing send deadline.');
+    }
+    if (deadline !== undefined && !(deadline > Date.now())) throw new ChatRetryExpired();
+    const request =
+      deadline === undefined
+        ? this.supabase.rpc('send_message', args)
+        : this.supabase.rpc('send_message_before', {
+            ...args,
+            p_deadline: new Date(deadline).toISOString(),
+          });
+    const { data, error } = await request.setHeader('Authorization', authorization);
+    if (error?.code === 'P7501') throw new ChatRetryExpired();
     if (error) throw error;
     return data as Message;
   }

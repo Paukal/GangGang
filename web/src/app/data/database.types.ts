@@ -3120,6 +3120,49 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_message_before: {
+        Args: {
+          p_body: string;
+          p_channel_id: string;
+          p_client_id?: string;
+          p_deadline: string;
+          p_expires_in?: number;
+          p_forwarded?: boolean;
+          p_mentions?: string[];
+          p_photos?: Json;
+          p_reply_to?: string;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       send_test_push: { Args: Record<PropertyKey, never>; Returns: undefined };
       set_channel_access: {
         Args: { p_channel_id: string; p_member_ids: string[] };

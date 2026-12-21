@@ -11,7 +11,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { ChatData, ChatSessionChanged, type Message } from './chat.data';
+import { ChatData, ChatRetryExpired, ChatSessionChanged, type Message } from './chat.data';
 import { containsChatKey } from './encrypted-text';
 import {
   decryptText,
@@ -59,7 +59,7 @@ export interface EncryptedTextData {
             <b>{{ data.session.label }}</b>
             for this chat. Create a new key when membership changes.
           </p>
-          <button mat-button type="button" [disabled]="busy()" (click)="forget()">
+          <button mat-button type="button" [disabled]="busy() || !!pending" (click)="forget()">
             Forget key
           </button>
         } @else {
@@ -93,6 +93,7 @@ export interface EncryptedTextData {
                 spellcheck="false"
                 autocapitalize="off"
                 [disabled]="busy()"
+                [readonly]="!!pending"
                 [value]="code()"
                 (input)="changeCode($any($event.target).value)"
               />
@@ -123,6 +124,7 @@ export interface EncryptedTextData {
               spellcheck="false"
               autocorrect="off"
               [disabled]="busy()"
+              [readonly]="!!pending"
               [value]="draft()"
               (input)="draft.set($any($event.target).value)"
             ></textarea>
@@ -146,7 +148,7 @@ export interface EncryptedTextData {
       </button>
       @if (!opened()) {
         <button mat-flat-button type="button" (click)="submit()" [disabled]="!ready()">
-          {{ data.message ? 'Decrypt' : 'Send encrypted' }}
+          {{ data.message ? 'Decrypt' : pending ? 'Retry' : 'Send encrypted' }}
         </button>
       }
     </mat-dialog-actions>
@@ -210,25 +212,24 @@ export class EncryptedTextDialog {
   );
 
   // An ambiguous network failure can be retried with the identical request.
-  private pending?: {
+  protected pending?: {
     clientId: string;
     body: string;
-    text: string;
     key: CryptoKey;
     retryUntil: number;
   };
 
   protected changeCode(code: string): void {
-    this.pending = undefined;
+    if (this.pending || this.busy()) return;
     this.code.set(code);
     this.error.set('');
   }
 
   protected forget(): void {
+    if (this.pending || this.busy()) return;
     this.data.session.key = null;
     this.data.session.label = '';
     this.saved.set(false);
-    this.pending = undefined;
     this.error.set('');
   }
 
@@ -263,7 +264,7 @@ export class EncryptedTextDialog {
     let sending = false;
     try {
       const key =
-        session.key ?? this.pending?.key ?? (await importChatCode(channelId, this.code()));
+        this.pending?.key ?? session.key ?? (await importChatCode(channelId, this.code()));
       if (message) {
         const text = await decryptText(key, message);
         if (!this.data.active() || this.destroy.destroyed) return;
@@ -275,7 +276,7 @@ export class EncryptedTextDialog {
           this.error.set('Share keys outside GangGang.');
           return;
         }
-        if (!this.pending || this.pending.text !== text || this.pending.key !== key) {
+        if (!this.pending) {
           const clientId = crypto.randomUUID();
           const body = await encryptText(
             key,
@@ -285,7 +286,7 @@ export class EncryptedTextDialog {
           // After a timed row is deleted the server can no longer deduplicate a retry.
           // Bound retries by the timer or the 24-hour private chat lifetime.
           const retryUntil = Date.now() + (timer ?? 86400) * 1000;
-          this.pending = { clientId, body, text, key, retryUntil };
+          this.pending = { clientId, body, key, retryUntil };
         } else if (Date.now() >= this.pending.retryUntil) {
           this.error.set('Retry expired. Close this dialog and start a new message to send again.');
           return;
@@ -302,6 +303,7 @@ export class EncryptedTextDialog {
           false,
           null,
           timer,
+          this.pending.retryUntil,
         );
         if (!this.data.active() || this.destroy.destroyed) return;
         if (this.remember()) {
@@ -312,10 +314,10 @@ export class EncryptedTextDialog {
       }
     } catch (error) {
       this.error.set(
-        error instanceof ChatSessionChanged
+        error instanceof ChatSessionChanged || error instanceof ChatRetryExpired
           ? error.message
           : sending
-            ? 'Delivery unconfirmed. Check your connection and retry.'
+            ? 'Delivery unconfirmed. Retry this message or cancel to start a new one.'
             : message
               ? 'Cannot verify this text. Check the key and try again.'
               : 'Cannot encrypt. Check the chat key and your browser connection.',

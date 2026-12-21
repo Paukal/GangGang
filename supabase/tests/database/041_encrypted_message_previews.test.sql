@@ -35,19 +35,19 @@ $$;
 select pg_temp.login('00000000-0000-4000-8000-0000000041b1');
 select public.save_push_subscription('https://push.example/b41', 'BPkey', 'authkey', 'Test UA');
 select pg_temp.login('00000000-0000-4000-8000-0000000041a1');
-select public.send_message(pg_temp.channel_id('general'), 'ggenc1.test-envelope');
-select public.send_message(pg_temp.channel_id('weekly'), 'ggenc1x is ordinary text');
+select public.send_message(pg_temp.channel_id('general'), 'ggenc1.test-header..abcdefghijklmnop.test-body.abcdefghijklmnopqrstuv');
+select public.send_message(pg_temp.channel_id('weekly'), 'ggenc1. is ordinary text');
 select public.send_message(pg_temp.channel_id('trips'), 'timed text', p_expires_in => 60);
 
 select pg_temp.login('00000000-0000-4000-8000-0000000041b1');
 select is((select body from public.chat_messages where channel_id = pg_temp.channel_id('general')),
-  'ggenc1.test-envelope', 'the recipient can retrieve the original envelope');
+  'ggenc1.test-header..abcdefghijklmnop.test-body.abcdefghijklmnopqrstuv', 'the recipient can retrieve the original envelope');
 select is(pg_temp.overview_body('general'), 'Encrypted text', 'the chat overview hides the envelope');
-select is(pg_temp.overview_body('weekly'), 'ggenc1x is ordinary text', 'the chat overview keeps ordinary text');
+select is(pg_temp.overview_body('weekly'), 'ggenc1. is ordinary text', 'the chat overview keeps ordinary text');
 select is(pg_temp.overview_body('trips'), '⏱ Self-destructing message', 'the chat overview hides timed text');
 
 select is((select array_agg(body) from public.search_messages('00000000-0000-4000-8000-0000000041f1', 'ggenc1')),
-  array['ggenc1x is ordinary text'], 'search excludes encrypted text and keeps ordinary hits');
+  array['ggenc1. is ordinary text'], 'search excludes encrypted text and keeps ordinary hits');
 
 reset role;
 select is((select body from public.notification_deliveries
@@ -55,7 +55,7 @@ select is((select body from public.notification_deliveries
   'Encrypted text', 'the push hides the envelope');
 select is((select body from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000041b1' and url = '/chat/weekly'),
-  'ggenc1x is ordinary text', 'the push keeps ordinary text');
+  'ggenc1. is ordinary text', 'the push keeps ordinary text');
 select is((select body from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000041b1' and url = '/chat/trips'),
   '⏱ Self-destructing message', 'the push still hides timed text');

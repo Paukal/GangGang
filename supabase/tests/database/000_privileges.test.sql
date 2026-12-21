@@ -47,7 +47,8 @@ select is(
       and has_function_privilege('authenticated', p.oid, 'execute')
     order by 1
   ),
-  array[
+  -- Keep comparison independent of how the database locale sorts '(' and '_'.
+  array(select unnest(array[
     'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text,uuid)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)',
     'can_access_week(uuid)','can_manage_channel(uuid)',
     'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
@@ -74,7 +75,7 @@ select is(
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)','search_messages(uuid,text,uuid)',
     
-    'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_test_push()',
+    'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_message_before(timestamp with time zone,uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_test_push()',
     'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_member_score(uuid,uuid,integer,integer,integer,text)','set_message_pin(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_my_day(uuid,date,availability_state)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
@@ -86,7 +87,7 @@ select is(
     'update_channel(uuid,text,text,boolean)',
     'update_event(uuid,event_category,text,text,timestamp with time zone,timestamp with time zone,text,text,uuid)','update_live_location(uuid,double precision,double precision,double precision)',
     'week_summary(uuid)'
-  ],
+  ]) order by 1),
   'only allow-listed functions are executable by authenticated'
 );
 

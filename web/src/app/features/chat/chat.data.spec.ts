@@ -3,15 +3,17 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { vi } from 'vitest';
 import { SUPABASE } from '../../core/supabase';
-import { ChatData, ChatSessionChanged } from './chat.data';
+import { ChatData, ChatRetryExpired, ChatSessionChanged } from './chat.data';
 
 // Use the installed SDK including its asynchronous auth lookup, with a local fetch stand-in.
 function setup() {
   const requests: Headers[] = [];
+  const calls: { url: string; args: Record<string, unknown> }[] = [];
   const client = createClient('https://example.supabase.co', 'placeholder', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: {
       fetch: async (_url, init) => {
+        calls.push({ url: String(_url), args: JSON.parse(String(init?.body)) });
         requests.push(new Headers(init?.headers));
         return Response.json({ id: 'saved' });
       },
@@ -24,7 +26,7 @@ function setup() {
   const getSession = vi.spyOn(client.auth, 'getSession').mockResolvedValue(session('bob'));
   const injector = Injector.create({ providers: [{ provide: SUPABASE, useValue: client }] });
   const chat = runInInjectionContext(injector, () => new ChatData());
-  return { chat, requests, session, getSession };
+  return { chat, requests, session, getSession, calls };
 }
 
 describe('chat send identity', () => {
@@ -53,10 +55,42 @@ describe('chat send identity', () => {
     expect(requests[1].get('Authorization')).toBe('Bearer bob-test-token');
   });
 
+  it('does not send if the deadline passes during authorization', async () => {
+    const { chat, getSession, session, requests } = setup();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      getSession.mockImplementationOnce(async () => {
+        clock.mockReturnValue(61000);
+        return session('bob');
+      });
+      await expect(
+        chat.send('bob', 'room', 'temporary', 'id', [], [], false, null, 60, 61000),
+      ).rejects.toBeInstanceOf(ChatRetryExpired);
+      expect(requests).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('sends a fixed deadline to the new RPC while ordinary text uses the old one', async () => {
+    const { chat, calls } = setup();
+    const deadline = Date.now() + 60000;
+    await chat.send('bob', 'room', 'temporary', 'id', [], [], false, null, 60, deadline);
+    await chat.send('bob', 'room', 'ordinary', 'id-2');
+    expect(calls[0].url).toMatch(/rpc\/send_message_before$/);
+    expect(calls[0].args).toMatchObject({
+      p_deadline: new Date(deadline).toISOString(),
+      p_expires_in: 60,
+    });
+    expect(calls[1].url).toMatch(/rpc\/send_message$/);
+    expect(calls[1].args).not.toHaveProperty('p_deadline');
+  });
+
   it('keeps pasted chat keys out of search, edits and ordinary messages', async () => {
     const { chat, requests } = setup();
-    const key = 'here is my ggkey1.test';
+    const key = 'here is my ggkey1.' + 'a'.repeat(43);
     await expect(chat.search('club', key)).resolves.toEqual([]);
+    await expect(chat.search('club', key.slice(0, -2))).resolves.toEqual([]);
     await expect(chat.send('bob', 'room', key, 'id')).rejects.toThrow('Share keys outside');
     await expect(chat.edit('bob', 'id', key)).rejects.toThrow('Share keys outside');
     expect(requests).toHaveLength(0);

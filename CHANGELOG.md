@@ -7,8 +7,11 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
-- In a chat, choose **+ → Encrypted text** to send a text with a key you share privately outside GangGang. The usual message box and attachments stay unencrypted.
-- Timed messages now hide their contents in the chat list, and expired texts in the offline queue stay unsent. Switching accounts keeps drafts and queued messages separate. Older drafts without an account attached will no longer appear.
+## 7.5.0 · 2026-12-21
+
+- In a chat, tap + → Encrypted text before typing. Share the key privately outside GangGang. The regular message box and attachments stay unencrypted.
+- Timed messages now have a generic preview in the chat list. If a text expires while you're offline, it won't be sent when you reconnect.
+- Drafts and queued messages now stay with your account. Older drafts with no recorded author won't appear after the update.
 
 ## 7.4.0 · 2026-12-21
 
