@@ -228,17 +228,19 @@ export class ChatData {
   }
 
   /** Earlier versions of an edited message, oldest first. */
-  async editHistory(messageId: string): Promise<{ body: string; edited_at: string }[]> {
+  async editHistory(
+    messageId: string,
+  ): Promise<{ body: string; edited_at: string; sealed_envelope: string | null }[]> {
     const { data, error } = await this.supabase
       .from('chat_message_edits')
-      .select('body, edited_at')
+      .select('body, edited_at, sealed_envelope')
       .eq('message_id', messageId)
       .order('edited_at');
     if (error) throw error;
     return data;
   }
 
-  /** Only the original sender may review and remove legacy plaintext drafts. */
+  /** Count both encrypted and earlier schedules for the signed-in author. */
   async scheduled(channelId: string, senderId: string): Promise<ScheduledMessage[]> {
     const authorization = await this.senderAuthorization(senderId);
     const { data, error } = await this.supabase
@@ -457,15 +459,19 @@ export class ChatData {
   }
 
   /** My live shares that are still running (normally at most one). */
-  async myLiveShares(userId: string): Promise<{ id: string; live_until: string }[]> {
+  async myLiveShares(userId: string): Promise<Message[]> {
+    const authorization = await this.senderAuthorization(userId);
+    const now = new Date(chatNow()).toISOString();
     const { data, error } = await this.supabase
       .from('chat_messages')
-      .select('id, live_until')
+      .select('*')
       .eq('sender_id', userId)
-      .gt('live_until', new Date().toISOString())
-      .is('deleted_at', null);
+      .or('live_until.gt.' + now + ',sealed_live_until.gt.' + now)
+      .is('deleted_at', null)
+      .order('live_until', { ascending: false })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
-    return (data ?? []).filter((r): r is { id: string; live_until: string } => !!r.live_until);
+    return data ?? [];
   }
 
   /** One emoji at size 1–3 (held quick-emoji button). */

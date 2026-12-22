@@ -18,6 +18,7 @@ import { adminClient } from '../_shared/supabase.ts';
 interface Subscription {
   endpoint: string;
   p256dh: string;
+  preview?: { user: string; message: string; token: string } | null;
   auth: string;
 }
 interface Action {
@@ -89,7 +90,7 @@ function isCheckin(d: Delivery): boolean {
 }
 
 /** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
-function payload(d: Delivery): string {
+function payload(d: Delivery, preview?: Subscription['preview']): string {
   if (isCheckin(d)) {
     return JSON.stringify({
       checkin: { reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null },
@@ -106,7 +107,10 @@ function payload(d: Delivery): string {
       ? { operation: 'sendRequest', url: `${functionsBase}/push-action?t=${a.token}` }
       : { operation: 'navigateLastFocusedOrOpen', url: a.url ?? url };
   }
-  return JSON.stringify({
+  const body = JSON.stringify({
+    // Keep the capability outside notification.data so it is never attached
+    // to the displayed notification or reused in a grouped summary.
+    preview: preview ?? undefined,
     notification: {
       title: plainEmoji(d.title),
       body: plainEmoji(d.body),
@@ -139,6 +143,8 @@ function payload(d: Delivery): string {
       },
     },
   });
+  // Web Push payloads are size-limited. Never lose a notification to a preview.
+  return preview && new TextEncoder().encode(body).length > 3800 ? payload(d) : body;
 }
 
 async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result> {
@@ -149,7 +155,7 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
       try {
         await as
           .subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
-          .pushTextMessage(payload(d), {
+          .pushTextMessage(payload(d, s.preview), {
             // Check-ins: low priority (a sleeping phone takes it when it wakes anyway) and dropped
             // after 20 minutes, before the next one.
             urgency: isCheckin(d) ? webpush.Urgency.Low : webpush.Urgency.High,

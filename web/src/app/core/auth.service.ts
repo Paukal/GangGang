@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
+import { closeOtherPreviews, rememberPreviewSession } from './preview-settings';
 import { SUPABASE } from './supabase';
 
 @Injectable({ providedIn: 'root' })
@@ -18,6 +19,12 @@ export class AuthService {
     this.supabase.auth.onAuthStateChange((event, session) => {
       this.lastEvent.set(event);
       this.session.set(session);
+      // The service worker needs an account and deadline even on public routes.
+      // No bearer or refresh token is copied into its storage.
+      const user = session?.user.id;
+      const expires = (session?.expires_at ?? 0) * 1000;
+      void rememberPreviewSession(user && expires ? { user, expires } : null).catch(() => {});
+      void closeOtherPreviews(user);
     });
     this.ready = this.supabase.auth.getSession().then(({ data }) => {
       this.session.set(data.session);
@@ -47,6 +54,8 @@ export class AuthService {
   }
 
   async signOut(): Promise<void> {
+    void rememberPreviewSession(null).catch(() => {});
+    void closeOtherPreviews();
     await this.supabase.auth.signOut();
   }
 }

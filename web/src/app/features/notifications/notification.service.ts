@@ -1,4 +1,4 @@
-import { Injectable, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
@@ -8,6 +8,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationsData } from './notifications.data';
+import { closeOtherPreviews, previewPreference } from '../../core/preview-settings';
 import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
 export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
@@ -26,12 +27,35 @@ export class NotificationService {
   /** Bumped on every server-side change, so open lists can reload. */
   readonly version = signal(0);
   readonly pushState = signal<PushState>('off');
+  readonly previews = signal<boolean | null>(null);
 
   private sub: Subscription | null = null;
   /** The pop-up shows at most once per app open. */
   private prompted = false;
 
   constructor() {
+    effect((onCleanup) => {
+      const user = this.auth.user()?.id;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      this.previews.set(null);
+      if (user)
+        void previewPreference(user)
+          .then((enabled) => {
+            if (active) this.previews.set(enabled);
+          })
+          .catch(() => {});
+    });
+    // Forget and rotation invalidate previews that are already displayed.
+    if (typeof BroadcastChannel !== 'undefined') {
+      const changes = new BroadcastChannel('gg-chat-keys');
+      changes.onmessage = ({ data }) => {
+        if (data === 'changed') void closeOtherPreviews();
+      };
+      inject(DestroyRef).onDestroy(() => changes.close());
+    }
     effect((onCleanup) => {
       const userId = this.club.hasAccess() ? (this.auth.user()?.id ?? null) : null;
       this.sub?.unsubscribe();
@@ -158,7 +182,19 @@ export class NotificationService {
     await this.refreshPushState();
   }
 
+  async setPreviews(value: boolean): Promise<void> {
+    const user = this.auth.user()?.id;
+    if (!user || this.previews() === null) return;
+    const enabled = await previewPreference(user, value);
+    if (user !== this.auth.user()?.id) return;
+    this.previews.set(enabled);
+    if (!enabled) await closeOtherPreviews();
+  }
+
   async disablePush(): Promise<void> {
+    // A storage error must not prevent unsubscribing.
+    if (this.previews() !== null) await this.setPreviews(false).catch(() => closeOtherPreviews());
+    else await closeOtherPreviews();
     const sub = await firstValueFrom(this.swPush.subscription);
     if (sub) {
       await this.data.deleteSubscription(sub.endpoint).catch(() => {});

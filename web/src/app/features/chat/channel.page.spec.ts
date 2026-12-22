@@ -40,6 +40,7 @@ async function setup(shared = false) {
   const saveDraft = vi.fn();
   const clearDraft = vi.fn();
   const secure = {
+    open: vi.fn().mockResolvedValue({ text: 'original', files: [] }),
     revision: signal(0),
     verificationRevision: signal(0),
     hasLocalKeys: vi.fn().mockResolvedValue(true),
@@ -127,6 +128,39 @@ async function setup(shared = false) {
 
 describe('encrypted chat composer', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('reads detached pins and quotes, drops stale previews on edits, deletion and key changes', async () => {
+    const { fixture, page, secure } = await setup();
+    const row = {
+      id: 'pin',
+      kind: 'user',
+      body: 'Encrypted message',
+      sender_id: 'alice',
+      client_id: 'client',
+      channel_id: 'room',
+      created_at: '2026-01-01',
+      updated_at: '2026-01-01',
+      pinned_at: '2026-01-01',
+      payload: { sealed: 'old' },
+    } as unknown as Message;
+    page['pins'].set([row]);
+    page['extraQuoted'].set(new Map([[row.id, structuredClone(row)]]));
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['pinText'](structuredClone(row))).toContain('original'));
+    expect(page['quoteText'](page['extraQuoted']().get(row.id)!)).toBe('original');
+    secure.open.mockResolvedValue({ text: 'changed', files: [] });
+    const edited = { ...row, updated_at: '2026-01-02', payload: { sealed: 'edited', version: 1 } };
+    page['upsert'](edited);
+    expect(page['quoteText'](edited)).toBe('Encrypted message');
+    fixture.detectChanges();
+    await vi.waitFor(() =>
+      expect(page['quoteText'](page['extraQuoted']().get(row.id)!)).toBe('changed'),
+    );
+    secure.revision.update((v) => v + 1);
+    expect(page['quoteText'](edited)).toBe('Encrypted message');
+    page['upsert']({ ...edited, deleted_at: '2026-01-03', updated_at: '2026-01-03' });
+    expect(page['quoteText'](page['extraQuoted']().get(row.id)!)).toBe('Message deleted');
+  });
 
   it('offers the earlier draft only in an empty composer and restores it on request', async () => {
     const { page, secure } = await setup();

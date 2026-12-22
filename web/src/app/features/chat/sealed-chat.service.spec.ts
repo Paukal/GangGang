@@ -5,7 +5,7 @@ import { AuthService } from '../../core/auth.service';
 import { SUPABASE } from '../../core/supabase';
 import { ChatData, type Message } from './chat.data';
 import { readDraft as readLegacyDraft, writeDraft as writeLegacyDraft } from './chat-storage';
-import { ChatKeyStore, SealedChatService } from './sealed-chat.service';
+import { ChatKeyStore, SealedChatService, type SealedPayload } from './sealed-chat.service';
 import {
   createIdentity,
   fingerprint,
@@ -20,6 +20,17 @@ const room = 'room',
 const binding = { sender_id: alice, channel_id: room, client_id: 'client', reply_to: null };
 
 afterAll(() => vi.unstubAllGlobals());
+
+function sentRow(payload: SealedPayload, sealedLiveUntil: string | null = null): Message {
+  return {
+    ...binding,
+    id: 'sent-message',
+    kind: 'user',
+    created_at: new Date().toISOString(),
+    sealed_live_until: sealedLiveUntil,
+    payload,
+  } as unknown as Message;
+}
 
 async function setup() {
   vi.stubGlobal('document', new EventTarget());
@@ -64,15 +75,25 @@ async function setup() {
     },
   };
   const directory: Record<string, PublicKeys | null> = { alice: null, bob: null };
-  const upload = vi.fn().mockResolvedValue({ error: null });
+  const uploaded = new Map<string, Blob>();
+  const upload = vi.fn(async (path: string, blob: Blob) => {
+    uploaded.set(path, blob);
+    return { error: null };
+  });
+  const download = vi.fn(async (path: string) => ({ data: uploaded.get(path), error: null }));
+  const write = vi.fn();
   const db = {
-    rpc: (op: string) => ({
-      setHeader: async () => ({
-        data: op === 'chat_key_roster' ? { ...directory } : null,
-        error: null,
-      }),
-    }),
-    storage: { from: () => ({ upload }) },
+    rpc: (op: string, args?: unknown) => {
+      const request = {
+        abortSignal: () => request,
+        setHeader: async () =>
+          op === 'chat_key_roster'
+            ? { data: { ...directory }, error: null }
+            : { data: write(op, args), error: null },
+      };
+      return request;
+    },
+    storage: { from: () => ({ upload, download }) },
   };
   TestBed.configureTestingModule({
     providers: [
@@ -92,7 +113,7 @@ async function setup() {
     await service.inspect(alice, room);
     await service.verify(alice, bob, await fingerprint(bob, keys), room);
   };
-  return { service, a, b, verify, directory, upload, local };
+  return { service, a, b, verify, directory, upload, download, write, local };
 }
 
 it('sends to enrolled members and preserves the full roster for the server check', async () => {
@@ -115,6 +136,149 @@ it('sends to enrolled members and preserves the full roster for the server check
   await expect(openMessage(later, 'paused', a.keys, binding, sent.sealed)).rejects.toThrow(
     'recipient',
   );
+});
+
+it('revises only for original recipients who are still in the room', async () => {
+  const { service, a, b, directory, write } = await setup();
+  const departed = (await createIdentity('departed')).identity;
+  const newcomer = (await createIdentity('newcomer')).identity;
+  directory[bob] = b.keys;
+  directory['departed'] = departed.keys;
+  const initial = await service.encrypt(
+    binding,
+    'Before revision',
+    [],
+    null,
+    null,
+    await service.inspect(alice, room),
+  );
+  const row = sentRow(initial);
+  delete directory['departed'];
+  directory['newcomer'] = newcomer.keys;
+
+  await service.revise(alice, row, 'Private revised words');
+
+  expect(write).toHaveBeenCalledExactlyOnceWith('revise_sealed_message', {
+    p_message_id: row.id,
+    p_version: 0,
+    p_roster: directory,
+    p_live: false,
+    p_envelope: expect.any(String),
+  });
+  const request = write.mock.calls[0][1] as { p_envelope: string };
+  expect(JSON.stringify(request)).not.toContain('Private revised words');
+  await expect(openMessage(b, bob, a.keys, binding, request.p_envelope)).resolves.toMatchObject({
+    text: 'Private revised words',
+    version: 1,
+  });
+  await expect(
+    openMessage(departed, 'departed', a.keys, binding, initial.sealed),
+  ).resolves.toMatchObject({
+    text: 'Before revision',
+  });
+  await expect(
+    openMessage(departed, 'departed', a.keys, binding, request.p_envelope),
+  ).rejects.toThrow('recipient');
+  await expect(
+    openMessage(newcomer, 'newcomer', a.keys, binding, request.p_envelope),
+  ).rejects.toThrow('recipient');
+  await expect(
+    service.open(alice, {
+      ...row,
+      payload: { sealed: request.p_envelope, version: 0 },
+    }),
+  ).rejects.toThrow('Wrong message version');
+});
+
+it('sends a live location update as ciphertext and never passes coordinates to the RPC', async () => {
+  const { service, a, b, directory, write } = await setup();
+  directory[bob] = b.keys;
+  const at = new Date();
+  const location = { lat: 54.123456, lng: 25.123456, acc: 4, at: at.toISOString() };
+  const payload = await service.encrypt(
+    binding,
+    '',
+    [],
+    null,
+    null,
+    await service.inspect(alice, room),
+    { location },
+  );
+  const row = sentRow(payload, new Date(at.valueOf() + 60_000).toISOString());
+  const update = { ...location, lat: 55.987654, lng: 26.987654, acc: 7 };
+  await service.revise(alice, row, update);
+
+  expect(write).toHaveBeenCalledExactlyOnceWith('revise_sealed_message', {
+    p_message_id: row.id,
+    p_version: 0,
+    p_roster: directory,
+    p_live: true,
+    p_envelope: expect.any(String),
+  });
+  const request = write.mock.calls[0][1] as { p_envelope: string };
+  expect(JSON.stringify(request)).not.toContain(String(update.lat));
+  expect(JSON.stringify(request)).not.toContain(String(update.lng));
+  await expect(openMessage(b, bob, a.keys, binding, request.p_envelope)).resolves.toMatchObject({
+    text: '',
+    location: update,
+    version: 1,
+  });
+});
+
+it('uploads a fresh encrypted copy of a forwarded photo for the new room only', async () => {
+  const { service, a, b, directory, upload, download, local } = await setup();
+  const recipient = (await createIdentity('recipient')).identity;
+  directory[bob] = b.keys;
+  const photoBytes = 'demo photo bytes';
+  const original = await service.encrypt(
+    binding,
+    'Photo caption',
+    [
+      {
+        photo: {
+          blob: new Blob([photoBytes], { type: 'image/jpeg' }),
+          width: 2,
+          height: 2,
+          ext: 'jpg',
+        },
+      },
+    ],
+    null,
+    null,
+    await service.inspect(alice, room),
+  );
+  local.delete('upload/alice/' + original.paths[0]);
+  const originalContent = await service.open(alice, sentRow(original));
+  const copy = await service.copyMedia(alice, originalContent);
+  expect(download).toHaveBeenCalledExactlyOnceWith(original.paths[0]);
+  delete directory[bob];
+  directory['recipient'] = recipient.keys;
+  const target = { ...binding, channel_id: 'other', client_id: 'forward' };
+  const forwarded = await service.encrypt(
+    target,
+    copy.text,
+    copy.media,
+    null,
+    null,
+    await service.inspect(alice, target.channel_id),
+    { forwarded: true },
+  );
+
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(forwarded.paths[0]).not.toBe(original.paths[0]);
+  expect(await upload.mock.calls[1][1].text()).not.toContain(photoBytes);
+  const forwardedRow = { ...sentRow(forwarded), ...target };
+  const forwardedContent = await service.open(alice, forwardedRow);
+  expect(forwardedContent.files[0].key).not.toBe(originalContent.files[0].key);
+  expect(await (await service.download(alice, forwardedContent.files[0])).text()).toBe(photoBytes);
+  await expect(
+    openMessage(recipient, 'recipient', a.keys, target, forwarded.sealed),
+  ).resolves.toMatchObject({
+    text: 'Photo caption',
+    forwarded: true,
+    files: [{ path: forwarded.paths[0] }],
+  });
+  await expect(openMessage(b, bob, a.keys, target, forwarded.sealed)).rejects.toThrow('recipient');
 });
 
 it('migrates only on request and clears plaintext after persisting ciphertext', async () => {

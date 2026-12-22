@@ -2,6 +2,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
+  linkedSignal,
+  untracked,
   inject,
   signal,
   type OnDestroy,
@@ -11,7 +14,13 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { formatClubInstant } from '../../shared/time/club-time';
-import { ChatData, type SearchHit } from './chat.data';
+import { AuthService } from '../../core/auth.service';
+import { ClubService } from '../../core/club.service';
+import { chatNow } from './chat-clock';
+import type { Message, SearchHit } from './chat.data';
+import { ChatService } from './chat.service';
+import { LocalChatReader, type LocalSearchHit } from './local-chat-reader.service';
+import { SealedChatService } from './sealed-chat.service';
 
 export interface SearchData {
   clubId: string;
@@ -43,6 +52,8 @@ export interface SearchPick {
         aria-label="Search messages"
         enterkeyhint="search"
         autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
         [value]="query()"
         (input)="typed($event)"
       />
@@ -51,12 +62,12 @@ export interface SearchPick {
       </button>
     </div>
     <mat-dialog-content>
-      @if (loading()) {
-        <div class="center"><mat-spinner diameter="28" /></div>
-      } @else if (query().trim().length < 2) {
+      @if (query().trim().length < 2) {
         <p class="muted center">Type at least 2 letters.</p>
-      } @else if (!hits().length) {
-        <p class="muted center">No messages found.</p>
+      } @else if (!hits().length && !loading() && !failed()) {
+        <p class="muted center">
+          {{ next() ? 'No matches in the messages checked so far.' : 'No messages found.' }}
+        </p>
       } @else {
         <ul>
           @for (h of hits(); track h.id) {
@@ -82,9 +93,19 @@ export interface SearchPick {
             </li>
           }
         </ul>
-        @if (hits().length === 50) {
-          <p class="muted center">Showing the 50 newest. Type more to narrow it down.</p>
-        }
+      }
+      @if (loading()) {
+        <div class="center" role="status" aria-label="Checking messages">
+          <mat-spinner diameter="28" />
+        </div>
+      } @else if (failed()) {
+        <div class="center">
+          <button mat-button type="button" (click)="loadPage()">Try search again</button>
+        </div>
+      } @else if (next()) {
+        <div class="center">
+          <button mat-button type="button" (click)="loadPage()">Search older messages</button>
+        </div>
       }
     </mat-dialog-content>
   `,
@@ -175,40 +196,197 @@ export interface SearchPick {
 export class SearchDialog implements OnDestroy {
   protected readonly data = inject<SearchData>(MAT_DIALOG_DATA);
   private readonly ref = inject<MatDialogRef<SearchDialog, SearchPick>>(MatDialogRef);
-  private readonly chat = inject(ChatData);
+  private readonly chat = inject(ChatService);
+  private readonly reader = inject(LocalChatReader);
+  private readonly secure = inject(SealedChatService);
+  private readonly auth = inject(AuthService);
+  private readonly club = inject(ClubService);
 
   protected readonly query = signal('');
-  protected readonly hits = signal<SearchHit[]>([]);
   protected readonly loading = signal(false);
+  protected readonly failed = signal(false);
+  protected readonly next = signal<Pick<Message, 'created_at' | 'id'> | undefined>(undefined);
+  private readonly owner = computed(() => {
+    const user = this.auth.user()?.id;
+    const membership = this.club.membership();
+    return user &&
+      user === this.data.myId &&
+      membership?.user_id === user &&
+      membership.club_id === this.data.clubId &&
+      this.club.hasAccess()
+      ? { user, keys: this.secure.revision(), checks: this.secure.verificationRevision() }
+      : null;
+  });
   private readonly chats = computed(() => new Map(this.data.chats.map((c) => [c.id, c])));
+  private readonly results = linkedSignal({
+    source: this.owner,
+    computation: (): LocalSearchHit[] => [],
+  });
+  private readonly clock = signal(chatNow());
+  protected readonly hits = computed(() => {
+    if (!this.owner()) return [];
+    const channels = this.chat.channels();
+    const available = channels && new Map(channels.map((c) => [c.id, c]));
+    const now = this.clock();
+    return this.results().filter((hit) => {
+      const current = available?.get(hit.channel_id);
+      return (
+        (!available || !!current) &&
+        (!current?.expires_at || Date.parse(current.expires_at) > now) &&
+        (!hit.expires_at || Date.parse(hit.expires_at) > now)
+      );
+    });
+  });
   private timer?: ReturnType<typeof setTimeout>;
+  private expiry?: ReturnType<typeof setTimeout>;
   private seq = 0;
+  private refreshSeq = 0;
+  private destroyed = false;
 
-  protected typed(e: Event): void {
-    const q = (e.target as HTMLInputElement).value;
-    this.query.set(q);
-    clearTimeout(this.timer);
-    if (q.trim().length < 2) {
-      this.hits.set([]);
-      this.loading.set(false);
-      return;
-    }
-    this.loading.set(true);
-    this.timer = setTimeout(() => void this.run(q.trim()), 250);
+  constructor() {
+    effect(() => {
+      const owner = this.owner();
+      untracked(() => {
+        if (!owner) {
+          this.ref.close();
+          return;
+        }
+        if (this.query().trim().length >= 2) this.start(this.query());
+      });
+    });
+    // The global chat state is refreshed after message updates, deletes, or
+    // reconnects. Also check periodically for bulk deletes while the dialog is open.
+    effect(() => {
+      this.chat.channels();
+      untracked(() => void this.recheck());
+    });
+    document.addEventListener('visibilitychange', this.visible);
   }
 
-  private async run(q: string): Promise<void> {
+  private readonly visible = () => {
+    if (document.visibilityState === 'visible') void this.recheck();
+  };
+  private readonly heartbeat = setInterval(this.visible, 20_000);
+
+  private scope(user: string) {
+    return {
+      user,
+      club: this.data.clubId,
+      channels: new Set(this.chats().keys()),
+      channel: this.data.channelId,
+    };
+  }
+
+  protected typed(e: Event): void {
+    this.start((e.target as HTMLInputElement).value);
+  }
+
+  private start(q: string): void {
+    clearTimeout(this.timer);
+    ++this.seq;
+    ++this.refreshSeq;
+    this.query.set(q);
+    this.results.set([]);
+    this.next.set(undefined);
+    this.failed.set(false);
+    this.loading.set(q.trim().length >= 2);
+    if (this.loading()) this.timer = setTimeout(() => void this.loadPage(), 250);
+  }
+
+  protected async loadPage(): Promise<void> {
+    const owner = this.owner();
+    const q = this.query().trim();
+    if (!owner || q.length < 2) return;
     const seq = ++this.seq;
+    this.loading.set(true);
+    this.failed.set(false);
+    const current = () => !this.destroyed && seq === this.seq && owner === this.owner();
     try {
-      const hits = await this.chat.search(this.data.clubId, q, this.data.channelId);
-      if (seq !== this.seq) return;
-      // Only chats this list knows about (e.g. not archived ones it doesn't show).
-      this.hits.set(hits.filter((h) => this.chats().has(h.channel_id)));
-    } catch (e) {
-      console.warn('Search failed', e);
-      if (seq === this.seq) this.hits.set([]);
+      let next = this.next();
+      const channels = this.chat.channels();
+      let hits: LocalSearchHit[] = [];
+      // Check a few pages when there are no matches before asking to go further.
+      for (let page = 0; page < 3; page++) {
+        const batch = await this.reader.searchPage(this.scope(owner.user), q, next);
+        if (!current()) return;
+        hits.push(...batch.hits);
+        next = batch.next;
+        if (hits.length || !next) break;
+      }
+      // The visible channel list might have changed while a page was in flight.
+      // Re-read the new matches before revealing them if there was intervening activity.
+      const currentChannels = this.chat.channels();
+      if (hits.length && channels !== currentChannels) {
+        hits = await this.reader.refreshHits(this.scope(owner.user), hits, q);
+        if (!current()) return;
+        if (currentChannels !== this.chat.channels()) {
+          this.failed.set(true);
+          return;
+        }
+      }
+      ++this.refreshSeq;
+      this.next.set(next);
+      this.results.update((previous) => [...previous, ...hits]);
+      this.scheduleExpiry();
+    } catch {
+      if (current()) this.failed.set(true);
     } finally {
-      if (seq === this.seq) this.loading.set(false);
+      if (current()) this.loading.set(false);
+    }
+  }
+
+  private scheduleExpiry(): void {
+    clearTimeout(this.expiry);
+    const now = chatNow();
+    this.clock.set(now);
+    this.results.update((rows) =>
+      rows.filter((hit) => !hit.expires_at || Date.parse(hit.expires_at) > now),
+    );
+    const soonest = Math.min(
+      ...this.results().map((h) => (h.expires_at ? Date.parse(h.expires_at) : Infinity)),
+      ...(this.chat.channels() ?? []).map((c) =>
+        c.expires_at && Date.parse(c.expires_at) > now ? Date.parse(c.expires_at) : Infinity,
+      ),
+    );
+    if (Number.isFinite(soonest))
+      this.expiry = setTimeout(
+        () => this.scheduleExpiry(),
+        Math.max(100, Math.min(soonest - now, 2_147_483_647)),
+      );
+  }
+
+  private async recheck(): Promise<void> {
+    this.scheduleExpiry();
+    const owner = this.owner();
+    const previous = this.hits();
+    const seq = ++this.refreshSeq;
+    // Drop results that are no longer in scope, even if the same channel is
+    // added back to the list later.
+    if (previous.length !== this.results().length) this.results.set(previous);
+    if (!owner || !previous.length) return;
+    const q = this.query().trim();
+    const current = () => !this.destroyed && seq === this.refreshSeq && owner === this.owner();
+    try {
+      const refreshed: LocalSearchHit[] = [];
+      // Limit URL lengths for large result sets.
+      for (let offset = 0; offset < previous.length; offset += 40) {
+        const batch = await this.reader.refreshHits(
+          this.scope(owner.user),
+          previous.slice(offset, offset + 40),
+          q,
+        );
+        if (!current()) return;
+        refreshed.push(...batch);
+      }
+      this.results.set(refreshed);
+      this.scheduleExpiry();
+    } catch {
+      // If the device cannot recheck access, hide the cached results.
+      if (current()) {
+        this.results.set([]);
+        this.next.set(undefined);
+        this.failed.set(true);
+      }
     }
   }
 
@@ -248,13 +426,34 @@ export class SearchDialog implements OnDestroy {
     return out;
   }
 
-  protected pick(h: SearchHit): void {
+  protected async pick(h: LocalSearchHit): Promise<void> {
+    const owner = this.owner();
     const chat = this.chats().get(h.channel_id);
-    if (chat) this.ref.close({ slug: chat.slug, messageId: h.id });
+    if (!owner || !chat || !this.hits().includes(h)) return;
+    const seq = this.seq;
+    try {
+      const matches = await this.reader.refreshHits(
+        this.scope(owner.user),
+        [h],
+        this.query().trim(),
+      );
+      if (this.destroyed || seq !== this.seq || owner !== this.owner()) return;
+      if (matches.length) this.ref.close({ slug: chat.slug, messageId: h.id });
+      else this.results.update((rows) => rows.filter((hit) => hit.id !== h.id));
+    } catch {
+      if (!this.destroyed && seq === this.seq && owner === this.owner()) {
+        this.results.update((rows) => rows.filter((hit) => hit.id !== h.id));
+        this.failed.set(true);
+      }
+    }
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.expiry);
+    clearInterval(this.heartbeat);
+    document.removeEventListener('visibilitychange', this.visible);
   }
 }
 

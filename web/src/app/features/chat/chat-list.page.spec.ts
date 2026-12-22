@@ -13,6 +13,7 @@ import { ChatListPage } from './chat-list.page';
 import { ChatData, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
 import { SealedChatService } from './sealed-chat.service';
+import { LocalChatReader } from './local-chat-reader.service';
 
 const dm = {
   id: 'private-chat',
@@ -35,6 +36,9 @@ function setup(read: SealedChatService['readDraft'], list = [dm]) {
   const revision = signal(0);
   const channels = signal(list);
   const readDraft = vi.fn(read);
+  const preview = vi.fn(
+    async (_user: string, _channel: ChannelOverview): Promise<string | null> => null,
+  );
 
   TestBed.configureTestingModule({
     providers: [
@@ -43,7 +47,11 @@ function setup(read: SealedChatService['readDraft'], list = [dm]) {
         provide: ClubService,
         useValue: { membership, clubId: () => membership().club_id, hasAccess: () => true },
       },
-      { provide: SealedChatService, useValue: { revision, readDraft } },
+      {
+        provide: SealedChatService,
+        useValue: { revision, readDraft, verificationRevision: signal(0) },
+      },
+      { provide: LocalChatReader, useValue: { preview } },
       { provide: ChatService, useValue: { channels, refresh: async () => {} } },
       { provide: MembersData, useValue: { list: async () => [] } },
       ...[ClubEmojiService, NotifyService, Router, MatDialog, MatBottomSheet, ChatData].map(
@@ -54,7 +62,7 @@ function setup(read: SealedChatService['readDraft'], list = [dm]) {
   const fixture = TestBed.createComponent(ChatListPage);
   const page = fixture.componentInstance;
   fixture.detectChanges();
-  return { fixture, page, readDraft, channels, user, membership, revision };
+  return { fixture, page, readDraft, channels, user, membership, revision, preview };
 }
 
 it('shows a private chat with an encrypted draft and ignores legacy drafts', async () => {
@@ -138,3 +146,40 @@ it.each(['account', 'key'] as const)(
     expect(page['draftOf'](dm.id)).toBeNull();
   },
 );
+
+it('shows decrypted previews only for the current channel, row and keys', async () => {
+  const { fixture, page, channels, revision, preview } = setup(async () => '', []);
+  const current = {
+    ...dm,
+    last_message: {
+      body: 'Encrypted message',
+      kind: 'user',
+      created_at: '2026-12-22T13:00:00Z',
+      deleted: false,
+      sender_id: 'bob',
+      sender_first_name: 'Bob',
+    },
+  } satisfies ChannelOverview;
+  preview.mockResolvedValueOnce('First sealed message');
+  channels.set([current]);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(page['preview'](current)).toBe('Bob: First sealed message'));
+  expect(page['preview']({ ...current, is_member: false })).toBe('Bob: Encrypted message');
+  expect(
+    page['preview']({
+      ...current,
+      last_message: { ...current.last_message, created_at: '2026-12-22T13:01:00Z' },
+    }),
+  ).toBe('Bob: Encrypted message');
+
+  let finish!: (text: string) => void;
+  preview.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  channels.set([current]);
+  fixture.detectChanges();
+  revision.update((n) => n + 1);
+  expect(page['preview'](current)).toBe('Bob: Encrypted message');
+  finish('Late sealed message');
+  fixture.detectChanges();
+  await fixture.whenStable();
+  expect(page['preview'](current)).toBe('Bob: Encrypted message');
+});

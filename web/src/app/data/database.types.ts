@@ -248,6 +248,7 @@ export type Database = {
       };
       chat_message_edits: {
         Row: {
+          sealed_envelope: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -259,6 +260,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          sealed_envelope?: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -269,6 +271,7 @@ export type Database = {
           updated_at?: string;
         };
         Update: {
+          sealed_envelope?: string | null;
           body?: string;
           channel_id?: string;
           club_id?: string;
@@ -317,6 +320,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -343,6 +347,7 @@ export type Database = {
           id?: string;
           kind?: string;
           live_until?: string | null;
+          sealed_live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
@@ -367,6 +372,7 @@ export type Database = {
           id?: string;
           kind?: string;
           live_until?: string | null;
+          sealed_live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
@@ -513,6 +519,9 @@ export type Database = {
       };
       chat_scheduled_messages: {
         Row: {
+          sealed_envelope: string | null;
+          sealed_client_id: string | null;
+          sealed_roster_hash: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -528,6 +537,9 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          sealed_envelope?: string | null;
+          sealed_client_id?: string | null;
+          sealed_roster_hash?: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -542,6 +554,9 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          sealed_envelope?: string | null;
+          sealed_client_id?: string | null;
+          sealed_roster_hash?: string | null;
           body?: string;
           channel_id?: string;
           club_id?: string;
@@ -3270,6 +3285,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3751,6 +3767,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3792,6 +3809,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3834,6 +3852,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3877,6 +3896,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3895,6 +3915,59 @@ export type Database = {
         };
       };
       send_scheduled_messages: { Args: { p_now?: string }; Returns: number };
+      claim_chat_preview: { Args: { p_token: string }; Returns: Json };
+      schedule_sealed_message: {
+        Args: {
+          p_channel_id: string;
+          p_client_id: string;
+          p_envelope: string;
+          p_roster: Json;
+          p_send_at: string;
+          p_replace_id?: string;
+          p_mentions?: string[];
+        };
+        Returns: string;
+      };
+      revise_sealed_message: {
+        Args: {
+          p_message_id: string;
+          p_version: number;
+          p_envelope: string;
+          p_roster: Json;
+          p_live?: boolean;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          sealed_live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       send_sealed_message: {
         Args: {
           p_channel_id: string;
@@ -3902,6 +3975,8 @@ export type Database = {
           p_deadline: string;
           p_envelope: string;
           p_expires_in?: number;
+          p_live_minutes?: number;
+          p_mentions?: string[];
           p_paths?: string[];
           p_reply_to?: string;
           p_roster: Json;
@@ -3920,6 +3995,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4202,6 +4278,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4356,6 +4433,7 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
+          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;

@@ -8,8 +8,16 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { shrinkPhoto, type ShrunkPhoto } from '../chat/shrink-image';
+import { ChatData, type Channel } from '../chat/chat.data';
+import { SealedChatService } from '../chat/sealed-chat.service';
 import { DrunkMeter } from './drunk-meter';
-import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.service';
+import {
+  OUT_DURATIONS,
+  outUntilLabel,
+  OutService,
+  type OutMode,
+  type OutStatus,
+} from './out.service';
 
 /** Post "I'm out" / "I'm free": where or what, how long, and an optional photo. */
 @Component({
@@ -155,6 +163,17 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
       The whole club can see your note and photo. Statuses aren't end-to-end encrypted. Your note
       may appear in notifications.
     </p>
+    @if (destination(); as target) {
+      <label>
+        <input type="checkbox" [(ngModel)]="alsoSend" [disabled]="posting()" />
+        Also send an encrypted copy to {{ target.name }}
+      </label>
+      @if (alsoSend) {
+        <p class="hint">
+          Only members with chat keys can read the copy. It stays in chat after your status ends.
+        </p>
+      }
+    }
     <div class="actions">
       <button mat-button type="button" (click)="ref.dismiss()">Cancel</button>
       <button mat-flat-button type="button" [disabled]="posting()" (click)="post()">
@@ -319,7 +338,72 @@ export class OutStartSheet {
   protected readonly ref = inject<MatBottomSheetRef<OutStartSheet, OutStatus>>(MatBottomSheetRef);
   private readonly outs = inject(OutService);
   private readonly club = inject(ClubService);
-  private readonly poster = inject(AuthService).user()?.id;
+  private readonly auth = inject(AuthService);
+  private readonly poster = this.auth.user()?.id;
+  private readonly chat = inject(ChatData);
+  private readonly secure = inject(SealedChatService);
+  protected readonly destination = signal<Channel | null>(null);
+  protected alsoSend = false;
+
+  constructor() {
+    const club = this.club.clubId();
+    if (club)
+      void this.findChat(club).catch(() => {
+        /* Status posting works without chat. */
+      });
+  }
+
+  private async findChat(club: string) {
+    for (const slug of ['weekly', 'general']) {
+      const target = await this.chat.channelBySlug(club, slug);
+      if (target && !target.is_archived && target.club_id === club) {
+        this.destination.set(target);
+        return;
+      }
+    }
+  }
+
+  private async sendCopy(
+    me: string,
+    target: Channel,
+    status: OutStatus,
+    photo: ShrunkPhoto | null,
+    revision: number,
+  ) {
+    const current = () =>
+      this.auth.user()?.id === me &&
+      this.club.clubId() === target.club_id &&
+      this.secure.revision() === revision;
+    if (!current() || target.club_id !== status.club_id || status.user_id !== me) return false;
+    const keys = await this.secure.inspect(me, target.id);
+    if (
+      !current() ||
+      !keys.unlocked ||
+      !keys.peers.some((p) => p.fingerprint) ||
+      keys.peers.some((p) => p.changed)
+    )
+      return false;
+    const out = status.mode === 'out';
+    const body =
+      (out ? "🍻 I'm out" : "🙋 I'm free") +
+      (status.note ? ' · ' + status.note : '') +
+      ' · ' +
+      outUntilLabel(status) +
+      (out ? '. Join me!' : ". Who's in?") +
+      (status.tipsy != null ? ' (Drunk-o-meter ' + status.tipsy + '%)' : '') +
+      (status.hype != null ? ' (Hype meter ' + status.hype + '%)' : '');
+    await this.secure.post(
+      me,
+      target.id,
+      keys,
+      body,
+      photo ? [{ photo }] : [],
+      {},
+      undefined,
+      current,
+    );
+    return true;
+  }
   private readonly notify = inject(NotifyService);
 
   protected readonly durations = OUT_DURATIONS;
@@ -362,6 +446,9 @@ export class OutStartSheet {
     const clubId = this.club.clubId();
     const me = this.poster;
     if (!clubId || !me || this.posting()) return;
+    const target = this.alsoSend ? this.destination() : null;
+    const photo = this.photo;
+    const revision = this.secure.revision();
     this.posting.set(true);
     try {
       const status = await this.outs.start(
@@ -370,15 +457,30 @@ export class OutStartSheet {
         this.mode(),
         this.note,
         this.minutes(),
-        this.photo,
+        photo,
         this.tipsy(),
         this.hype(),
       );
-      this.notify.success(
-        status.pushed
-          ? 'Posted. Everyone has been told.'
-          : 'Posted. (No new notification: you sent one less than 2 hours ago.)',
-      );
+      // Status and optional chat copy have separate delivery guarantees. Never
+      // repeat the club post or downgrade to plaintext if the second step fails.
+      if (target) {
+        const sent = await this.sendCopy(me, target, status, photo, revision).catch(() => false);
+        if (this.auth.user()?.id === me) {
+          if (sent) this.notify.success('Posted and sent to ' + target.name + '.');
+          else
+            this.notify.error(
+              null,
+              'Status posted. Could not confirm the chat copy. Check ' +
+                target.name +
+                ' and your chat keys.',
+            );
+        }
+      } else
+        this.notify.success(
+          status.pushed
+            ? 'Posted. Everyone has been told.'
+            : 'Posted. (No new notification: you sent one less than 2 hours ago.)',
+        );
       this.clearPreview();
       this.ref.dismiss(status);
     } catch (e) {

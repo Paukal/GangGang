@@ -1,3 +1,4 @@
+import { closeOtherPreviews } from '../../core/preview-settings';
 import { chatNow } from './chat-clock';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
@@ -45,7 +46,20 @@ interface KeyVersion<T> {
   retired?: number;
 }
 
-export interface Opened {
+export interface Spot {
+  lat: number;
+  lng: number;
+  acc: number;
+  at: string;
+}
+interface MessageOptions {
+  location?: Spot;
+  forwarded?: boolean;
+  mentions?: string[];
+}
+export interface Opened extends MessageOptions {
+  version?: number;
+  audience?: Record<string, string>;
   earlierKey?: boolean;
   historicalSender?: boolean;
   unverified?: boolean;
@@ -58,6 +72,7 @@ export interface SealedPayload {
   paths: string[];
   roster: Directory;
   deadline: number;
+  liveMinutes?: 15 | 60;
 }
 export function isSealed(row: Message): boolean {
   return (
@@ -361,7 +376,13 @@ export class SealedChatService {
     this.check(user);
     await this.store.forgetIdentity(user);
     purgeAccountLegacyDrafts(user);
+    try {
+      sessionStorage.removeItem('gg-live:' + user);
+    } catch {
+      /* Optional storage. */
+    }
     this.changed();
+    await closeOtherPreviews();
   }
 
   async hasLocalKeys(user: string): Promise<boolean> {
@@ -372,10 +393,15 @@ export class SealedChatService {
 
   async inspect(user: string, channel: string): Promise<KeyStatus> {
     const token = await this.authorization(user);
-    const { data, error } = await this.db
+    const {
+      data,
+      error,
+      status: responseStatus,
+    } = await this.db
       .rpc('chat_key_roster', { p_channel_id: channel })
+      .abortSignal(AbortSignal.timeout(30_000))
       .setHeader('Authorization', token);
-    if (error) throw error;
+    if (error) throw Object.assign(error, { status: responseStatus });
     const directory = data as unknown as Directory;
     if (!directory || !Object.hasOwn(directory, user)) throw new Error('Missing chat membership');
     const { fingerprint } = await import('./sealed.crypto');
@@ -478,8 +504,13 @@ export class SealedChatService {
     size: number | null,
     timer: number | null,
     status: KeyStatus,
+    options: MessageOptions = {},
   ): Promise<SealedPayload> {
-    if (containsChatKey(text) || (!text.trim() && !media.length) || media.length > 2)
+    if (
+      containsChatKey(text) ||
+      (!text.trim() && !media.length && !options.location) ||
+      media.length > 2
+    )
       throw new Error('Invalid message');
     const user = binding.sender_id;
     const { identity, roster, directory } = await this.recipients(user, binding.channel_id, status);
@@ -525,8 +556,17 @@ export class SealedChatService {
       });
     }
     this.check(user);
-    validateContent({ text, files, size }, binding);
-    const sealed = await sealMessage(identity, roster, binding, { text, files, size });
+    const { fingerprint } = await import('./sealed.crypto');
+    const audience = Object.fromEntries(
+      await Promise.all(
+        Object.entries(roster).map(
+          async ([id, keys]) => [id, await fingerprint(id, keys)] as const,
+        ),
+      ),
+    );
+    const content = { ...options, text, files, size, audience };
+    validateContent(content, binding);
+    const sealed = await sealMessage(identity, roster, binding, content);
     this.check(user);
     const expires = Date.now() + (timer ?? 3 * 86400) * 1000;
     await Promise.all(
@@ -556,7 +596,10 @@ export class SealedChatService {
 
   async recover(user: string, row: Message): Promise<{ text: string; media: MediaInput[] }> {
     if (user !== row.sender_id) throw new ChatSessionChanged();
-    const item = await this.open(user, row);
+    return this.copyMedia(user, await this.open(user, row));
+  }
+
+  async copyMedia(user: string, item: Opened): Promise<{ text: string; media: MediaInput[] }> {
     const media = await Promise.all(
       item.files.map(async (file): Promise<MediaInput> => {
         const blob = await this.download(user, file);
@@ -735,6 +778,8 @@ export class SealedChatService {
         p_roster: roster as unknown as Json,
         p_deadline: new Date(deadline).toISOString(),
         p_paths: paths,
+        p_mentions: row.mentions?.length ? row.mentions : undefined,
+        p_live_minutes: (row.payload as unknown as SealedPayload).liveMinutes,
         p_reply_to: row.reply_to ?? undefined,
         p_expires_in: row.expires_at
           ? Math.round((Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000)
@@ -804,9 +849,121 @@ export class SealedChatService {
       }
     }
     if (!content) throw new Error('Cannot open this message');
+    if ((content.version ?? 0) !== ((row.payload as { version?: number }).version ?? 0))
+      throw new Error('Wrong message version');
     validateContent(content, binding);
     this.check(user);
     return content;
+  }
+
+  // Location shares and forwards are separate actions and never consume
+  // the current editor, its draft or a pending reply.
+  async post(
+    user: string,
+    channel: string,
+    status: KeyStatus,
+    text: string,
+    media: MediaInput[],
+    options: MessageOptions,
+    liveMinutes?: 15 | 60,
+    active = () => true,
+  ): Promise<Message> {
+    const binding = {
+      sender_id: user,
+      channel_id: channel,
+      reply_to: null,
+      client_id: crypto.randomUUID(),
+    };
+    const revision = this.revision();
+    const payload = await this.encrypt(binding, text, media, null, null, status, options);
+    if (liveMinutes) payload.liveMinutes = liveMinutes;
+    const row = { ...binding, kind: 'user', payload } as unknown as Message;
+    try {
+      if (!active() || revision !== this.revision()) throw new ChatSessionChanged();
+      const saved = await this.deliver(row, () => active() && revision === this.revision());
+      if (!saved) throw new ChatSessionChanged();
+      return saved;
+    } finally {
+      this.releaseUploads(row);
+    }
+  }
+
+  // Keep the original encrypted audience inside the signed message. Revisions
+  // can lose recipients but never disclose old text/files to a newcomer.
+  async revise(
+    user: string,
+    row: Message,
+    change: string | Spot,
+    active = () => true,
+  ): Promise<Message> {
+    if (user !== row.sender_id || !row.client_id || !isSealed(row)) throw new ChatSessionChanged();
+    const revision = this.revision();
+    const prior = await this.open(user, row);
+    const live = typeof change !== 'string';
+    if (
+      !prior.audience ||
+      prior.earlierKey ||
+      !!prior.location !== live ||
+      !!row.sealed_live_until !== live
+    )
+      throw new Error('This message cannot be updated.');
+    if (
+      typeof change === 'string' &&
+      (containsChatKey(change) || (!change.trim() && !prior.files.length))
+    )
+      throw new Error('Invalid message');
+    const status = await this.inspect(user, row.channel_id);
+    const { identity, roster, directory } = await this.recipients(user, row.channel_id, status);
+    const { fingerprint, sealMessage } = await import('./sealed.crypto');
+    const audience: Record<string, string> = Object.create(null);
+    for (const [id, keys] of Object.entries(roster)) {
+      if (!Object.hasOwn(prior.audience, id)) {
+        delete roster[id];
+        continue;
+      }
+      const print = await fingerprint(id, keys);
+      if (print !== prior.audience[id])
+        throw new Error('A recipient changed keys. Send a new message.');
+      audience[id] = print;
+    }
+    if (!roster[user]) throw new Error('Check your chat key.');
+    const version = prior.version ?? 0;
+    const binding = {
+      sender_id: user,
+      channel_id: row.channel_id,
+      client_id: row.client_id,
+      reply_to: (row.payload as { reply_to?: string | null }).reply_to ?? row.reply_to,
+    };
+    const content: Opened = {
+      text: live ? '' : change.trim(),
+      files: prior.files,
+      size: null,
+      forwarded: prior.forwarded,
+      mentions: prior.mentions,
+      audience,
+      version: version + 1,
+      location: live ? change : undefined,
+    };
+    validateContent(content, binding);
+    const sealed = await sealMessage(identity, roster, binding, content);
+    const token = await this.authorization(user);
+    if (!active() || revision !== this.revision()) throw new ChatSessionChanged();
+    const {
+      data,
+      error,
+      status: responseStatus,
+    } = await this.db
+      .rpc('revise_sealed_message', {
+        p_message_id: row.id,
+        p_version: version,
+        p_envelope: sealed,
+        p_roster: directory as unknown as Json,
+        p_live: live,
+      })
+      .abortSignal(AbortSignal.timeout(30_000))
+      .setHeader('Authorization', token);
+    if (error) throw Object.assign(error, { status: responseStatus });
+    return data as Message;
   }
 
   async download(user: string, file: FileInfo) {
@@ -841,6 +998,35 @@ function validateContent(content: Opened, binding: Binding) {
     ![null, 1, 2, 3].includes(content.size)
   )
     throw new Error('Invalid message');
+  const spot = content.location;
+  if (
+    spot !== undefined &&
+    (!spot ||
+      content.files.length ||
+      content.text ||
+      !Number.isFinite(spot.lat) ||
+      Math.abs(spot.lat) > 90 ||
+      !Number.isFinite(spot.lng) ||
+      Math.abs(spot.lng) > 180 ||
+      !Number.isFinite(spot.acc) ||
+      spot.acc < 0 ||
+      spot.acc > 100000 ||
+      typeof spot.at !== 'string' ||
+      !Number.isFinite(Date.parse(spot.at)))
+  )
+    throw new Error('Invalid location');
+  if (
+    content.mentions !== undefined &&
+    (!Array.isArray(content.mentions) ||
+      content.mentions.length > 20 ||
+      content.mentions.some((id) => typeof id !== 'string'))
+  )
+    throw new Error('Invalid mentions');
+  if (
+    content.version !== undefined &&
+    (!Number.isSafeInteger(content.version) || content.version < 0)
+  )
+    throw new Error('Invalid version');
   let videos = 0;
   for (const [index, file] of content.files.entries()) {
     if (

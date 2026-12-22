@@ -77,12 +77,20 @@ import { LocationCard } from './location-card';
 import { Emoji } from '../emoji/emoji';
 import { ClubEmojiService, EMOJI_CODE } from '../emoji/club-emoji.service';
 import type { ClubEmojiSheet, ClubEmojiSheetData } from '../emoji/club-emoji.sheet';
-import { LiveLocationService } from './live-location.service';
+import type { ForwardData, ForwardDialog, ForwardTarget } from './forward.dialog';
+import type { EditData, EditMessageDialog } from './edit-message.dialog';
+import { currentPosition, locationError, LiveLocationService } from './live-location.service';
 import { RotationData } from '../rotation/rotation.data';
 import { linkParts } from './chat-text';
 export { linkParts } from './chat-text';
 import { SealedMessage } from './sealed-message';
-import { SealedChatService, isSealed, type KeyStatus } from './sealed-chat.service';
+import {
+  SealedChatService,
+  isSealed,
+  type KeyStatus,
+  type Opened,
+  type MediaInput,
+} from './sealed-chat.service';
 import type { ChatKeysData } from './chat-keys.dialog';
 import type { LocalMedia } from './chat-photos';
 import {
@@ -624,7 +632,19 @@ interface BodyPart {
                           </button>
                         }
                         @if (isSealed(m)) {
-                          <app-sealed-message [row]="m" (keys)="chatKeys()" />
+                          <ng-template #richMessage let-item>
+                            <!-- prettier-ignore -->
+                            <span class="text" >@for (part of bodyParts({body:item.text, mentions:item.mentions}); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
+                          </ng-template>
+                          <app-sealed-message
+                            [row]="m"
+                            (keys)="chatKeys()"
+                            [rich]="richMessage"
+                            [unplayed]="voiceUnplayed(m)"
+                            [playedLabel]="voicePlayedLabel(m)"
+                            (played)="voicePlayed(m)"
+                            (stop)="stopLive(m)"
+                          />
                         } @else {
                           @if (!isEncryptedText(m.body)) {
                             <small class="chat-forwarded">Earlier message · Unencrypted</small>
@@ -873,7 +893,7 @@ interface BodyPart {
       @if (scheduledCount(); as n) {
         <button type="button" class="chat-scheduled" (click)="openScheduled()">
           <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
-          {{ n }} unencrypted scheduled {{ n === 1 ? 'message' : 'messages' }} · Review
+          {{ n }} scheduled {{ n === 1 ? 'message' : 'messages' }} · Review
         </button>
       }
       @if (c.is_archived) {
@@ -1033,7 +1053,7 @@ interface BodyPart {
               type="button"
               class="plus-btn"
               [matMenuTriggerFor]="plusMenu"
-              [disabled]="sealing()"
+              [disabled]="sealing() || sharingLocation()"
               aria-label="More chat options"
             >
               <mat-icon>add_circle</mat-icon>
@@ -1052,6 +1072,22 @@ interface BodyPart {
               <button mat-menu-item type="button" (click)="openClubEmoji()">
                 <mat-icon>add_reaction</mat-icon>
                 <span>Club emoji</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(null)">
+                <mat-icon>location_on</mat-icon>
+                <span>Send my location</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(15)">
+                <mat-icon>share_location</mat-icon>
+                <span>Share live location · 15 min</span>
+              </button>
+              <button mat-menu-item type="button" (click)="shareLocation(60)">
+                <mat-icon>share_location</mat-icon>
+                <span>Share live location · 1 hour</span>
+              </button>
+              <button mat-menu-item type="button" (click)="openScheduled(false)">
+                <mat-icon>schedule_send</mat-icon>
+                <span>Schedule message</span>
               </button>
               <button mat-menu-item type="button" [matMenuTriggerFor]="timerMenu">
                 <mat-icon>timer</mat-icon>
@@ -1650,6 +1686,9 @@ export class ChannelPage {
   protected readonly replyingTo = signal<Row | null>(null);
   /** Replied-to messages that aren't loaded (fetched once). */
   private readonly extraQuoted = signal(new Map<string, Row>());
+  private readonly excerpts = signal(
+    new Map<string, { row: Message; text: string; user: string; revision: number }>(),
+  );
   private readonly fetchingQuoted = new Set<string>();
   private readonly clearedMessages = new Set<string>();
   private clearCheck?: { session: ReturnType<ChannelPage['chatSession']> };
@@ -2199,7 +2238,7 @@ export class ChannelPage {
   }
 
   /** Message text split into plain text, @mentions, links and club emoji pictures. */
-  protected bodyParts(m: Row): BodyPart[] {
+  protected bodyParts(m: Pick<Row, 'body' | 'mentions'>): BodyPart[] {
     return this.mentionParts(m).flatMap((p): BodyPart[] =>
       p.mention
         ? [{ ...p, url: null }]
@@ -2220,7 +2259,9 @@ export class ChannelPage {
     return codes.every((c) => !!this.clubEmoji.urlOf(c));
   }
 
-  private mentionParts(m: Row): { text: string; mention: boolean; userId?: string }[] {
+  private mentionParts(
+    m: Pick<Row, 'body' | 'mentions'>,
+  ): { text: string; mention: boolean; userId?: string }[] {
     const ids = m.mentions ?? [];
     if (!ids.length || !m.body.includes('@')) return [{ text: m.body, mention: false }];
     const names = new Map<string, string>(); // name → member id
@@ -2429,6 +2470,64 @@ export class ChannelPage {
   private stickToBottom = true;
 
   constructor() {
+    // Pins and replies can refer to rows outside the visible message page.
+    effect((onCleanup) => {
+      const session = this.chatSession();
+      const user = session.user;
+      const revision = this.secure.revision();
+      const ready = this.status()?.unlocked;
+      const rows = new Map<string, Message>();
+      for (const row of [...this.pins(), ...this.extraQuoted().values(), this.replyingTo()]) {
+        if (
+          row &&
+          !row.deleted_at &&
+          row.channel_id === session.channel &&
+          isSealed(row) &&
+          (!row.expires_at || Date.parse(row.expires_at) > this.tick())
+        )
+          rows.set(row.id, row);
+      }
+      let cancelled = false;
+      onCleanup(() => {
+        cancelled = true;
+      });
+      const previous = untracked(this.excerpts);
+      const next = new Map<
+        string,
+        { row: Message; text: string; user: string; revision: number }
+      >();
+      if (user && ready)
+        for (const row of rows.values()) {
+          const cached = previous.get(row.id);
+          if (
+            cached &&
+            cached.user === user &&
+            cached.revision === revision &&
+            this.sameEnvelope(cached.row, row)
+          ) {
+            next.set(row.id, cached);
+            continue;
+          }
+          void this.secure
+            .open(user, row)
+            .then((item) => {
+              if (
+                cancelled ||
+                session !== this.chatSession() ||
+                revision !== this.secure.revision() ||
+                !this.status()?.unlocked
+              )
+                return;
+              this.excerpts.update((map) =>
+                new Map(map).set(row.id, { row, text: this.excerpt(item), user, revision }),
+              );
+            })
+            .catch(() => {
+              /* Locked or unreadable messages keep their generic label. */
+            });
+        }
+      this.excerpts.set(next);
+    });
     effect(() => {
       const revision = this.secure.revision();
       untracked(() => {
@@ -2867,6 +2966,12 @@ export class ChannelPage {
       void this.refreshKeys().finally(() => (this.incomingKeysPending = false));
     }
     this.syncPin(m);
+    const detached = this.extraQuoted().get(m.id);
+    if (detached && detached.updated_at <= m.updated_at && (!detached.deleted_at || m.deleted_at))
+      this.extraQuoted.update((map) => new Map(map).set(m.id, m));
+    const reply = this.replyingTo();
+    if (reply?.id === m.id && reply.updated_at <= m.updated_at)
+      this.replyingTo.set(m.deleted_at ? null : m);
     // One of my scheduled messages went out: update "N scheduled".
     if (
       this.scheduledCount() &&
@@ -3124,6 +3229,18 @@ export class ChannelPage {
       });
   }
 
+  private selectedMentions(body: string, status: KeyStatus) {
+    return status.peers
+      .filter(
+        (p) =>
+          p.fingerprint &&
+          this.mentionIds.has(p.user) &&
+          body.includes('@' + this.mentionName(p.user)),
+      )
+      .slice(0, 20)
+      .map((p) => p.user);
+  }
+
   async submit(): Promise<void> {
     const status = this.status();
     if (!status) return;
@@ -3218,6 +3335,7 @@ export class ChannelPage {
     this.sealing.set(true);
     const active = () => !this.destroyRef.destroyed && session === this.chatSession();
     try {
+      const mentions = this.selectedMentions(body, status);
       const sealed = await this.secure.encrypt(
         { sender_id: me, channel_id: channel.id, client_id: clientId, reply_to: replyTo },
         body,
@@ -3225,6 +3343,7 @@ export class ChannelPage {
         this.takeEmojiSize(body),
         timer,
         status,
+        { mentions },
       );
       const draftCiphertext = await snapshot;
       if (
@@ -3245,11 +3364,12 @@ export class ChannelPage {
         body: 'Encrypted message',
         payload: sealed as unknown as Message['payload'],
         photos: [],
-        mentions: [],
+        mentions,
         forwarded: false,
         reply_to: replyTo,
         location: null,
         live_until: null,
+        sealed_live_until: null,
         emoji_size: null,
         pinned_at: null,
         pinned_by: null,
@@ -3599,6 +3719,7 @@ export class ChannelPage {
         })),
       );
       this.form.controls.body.setValue(text);
+      for (const id of row.mentions ?? []) this.mentionIds.add(id);
       const reply =
         target &&
         !target.deleted_at &&
@@ -3739,21 +3860,67 @@ export class ChannelPage {
     );
   }
 
+  private sameEnvelope(a: Message, b: Message): boolean {
+    if (
+      a.id !== b.id ||
+      a.channel_id !== b.channel_id ||
+      a.client_id !== b.client_id ||
+      a.sender_id !== b.sender_id ||
+      a.reply_to !== b.reply_to ||
+      a.deleted_at ||
+      b.deleted_at ||
+      !isSealed(a) ||
+      !isSealed(b)
+    )
+      return false;
+    const left = a.payload as { sealed: string; version?: number };
+    const right = b.payload as { sealed: string; version?: number };
+    return left.sealed === right.sealed && left.version === right.version;
+  }
+
+  private openedMessage(m: Message): Opened | null {
+    return (
+      this.sealedMessages()
+        .find((view) => this.sameEnvelope(view.row(), m))
+        ?.openedContent() ?? null
+    );
+  }
+
+  private messageGuard(m: Message) {
+    const session = this.chatSession();
+    const revision = this.secure.revision();
+    return () =>
+      !this.destroyRef.destroyed &&
+      session === this.chatSession() &&
+      revision === this.secure.revision() &&
+      !!this.composerOwner() &&
+      (!m.expires_at || Date.parse(m.expires_at) > Math.max(chatNow(), this.tick())) &&
+      this.messages().some((row) => row.id === m.id && !row.deleted_at);
+  }
+
   protected openActions(m: Row): void {
     if (!this.composerOwner() || m.pending || m.failed || m.deleted_at) return;
     const session = this.chatSession();
     const mine = m.sender_id === this.myId();
     const user = m.kind === 'user';
     const locked = isEncryptedText(m.body);
+    const opened = isSealed(m) ? this.openedMessage(m) : null;
+    const readable = user && !locked && (!isSealed(m) || !!opened);
     const byUser = this.reactions().get(m.id);
     const data: MessageActionsData = {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
       canCopy: !!this.copyText(m),
-      canForward: false,
+      canForward: readable && !this.channel()?.is_archived && !m.expires_at,
       canReply:
         !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
-      canEdit: false,
+      canEdit:
+        readable &&
+        mine &&
+        !m.location &&
+        !opened?.location &&
+        !this.channel()?.is_archived &&
+        (isSealed(m) ? !!opened?.audience && !opened.earlierKey : !this.channel()?.sealed_only),
       canDelete: user && (mine || this.club.isAdmin()),
       pin:
         user && !this.channel()?.is_archived && !m.expires_at
@@ -3781,7 +3948,9 @@ export class ChannelPage {
         else if (a.type === 'copy') {
           const text = this.copyText(m);
           if (text && this.clipboard.copy(text)) this.notify.success('Copied');
-        } else if (a.type === 'delete') this.remove(m);
+        } else if (a.type === 'edit') void this.editMessage(m);
+        else if (a.type === 'forward') void this.forward(m);
+        else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
       });
   }
@@ -4000,11 +4169,244 @@ export class ChannelPage {
     );
   }
 
+  private async editMessage(m: Row): Promise<void> {
+    const user = this.composerOwner();
+    const active = this.messageGuard(m);
+    if (!active() || !user || m.sender_id !== user || m.location || isEncryptedText(m.body)) return;
+    const { EditMessageDialog } = await import('./edit-message.dialog');
+    if (!active()) return;
+    const opened = this.openedMessage(m);
+    if (isSealed(m) ? !opened || opened.location || opened.earlierKey : this.channel()?.sealed_only)
+      return;
+    const ref = this.dialog.open<EditMessageDialog, EditData, Message>(EditMessageDialog, {
+      data: {
+        row: m,
+        user,
+        body: opened?.text ?? m.body,
+        hasFiles: !!(opened?.files.length || photosOf(m).length),
+        active,
+      },
+      width: '430px',
+      maxWidth: '95vw',
+    });
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    const saved = await firstValueFrom(ref.afterClosed());
+    unregister();
+    if (saved && active()) this.upsert(saved);
+  }
+
+  private async legacyMedia(m: Row): Promise<MediaInput[]> {
+    return Promise.all(
+      photosOf(m).map(async (item): Promise<MediaInput> => {
+        const url = await this.data.photoUrl(item.path);
+        if (!url) throw new Error('Attachment not available');
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Attachment not available');
+        const blob = await response.blob();
+        if (item.kind === 'audio')
+          return {
+            audio: {
+              blob,
+              duration: item.duration!,
+              peaks: item.peaks ?? '',
+              ext: blob.type.includes('webm') ? 'webm' : blob.type.includes('ogg') ? 'ogg' : 'm4a',
+            },
+          };
+        if (item.kind === 'video')
+          return {
+            video: {
+              blob,
+              width: item.w,
+              height: item.h,
+              duration: item.duration!,
+              poster: item.poster!,
+              ext: blob.type.includes('webm') ? 'webm' : 'mp4',
+            },
+          };
+        return { photo: await shrinkPhoto(new File([blob], 'photo', { type: blob.type })) };
+      }),
+    );
+  }
+
+  private async forward(m: Row): Promise<void> {
+    const channel = this.channel(),
+      clubId = this.club.clubId(),
+      me = this.composerOwner();
+    const active = this.messageGuard(m);
+    if (!channel || !clubId || !me || !active() || m.expires_at || isEncryptedText(m.body)) return;
+    const { ForwardDialog } = await import('./forward.dialog');
+    if (!active()) return;
+    const ref = this.dialog.open<ForwardDialog, ForwardData, ForwardTarget>(ForwardDialog, {
+      data: {
+        clubId,
+        myId: me,
+        isAdmin: this.club.isAdmin(),
+        fromChannelId: channel.id,
+        fromTemporary: channel.kind === 'direct' || !!channel.expires_at,
+        members: [...this.members().values()],
+      },
+      width: '420px',
+      maxWidth: '95vw',
+      autoFocus: false,
+    });
+    const guard = effect(
+      () => {
+        if (!active()) ref.close();
+      },
+      { injector: this.injector },
+    );
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    const target = await firstValueFrom(ref.afterClosed());
+    guard.destroy();
+    unregister();
+    if (!target || !active()) return;
+    try {
+      const to =
+        target.kind === 'channel'
+          ? target.id
+          : (await this.data.openDirect(clubId, target.userId)).id;
+      if (!active()) return;
+      const status = await this.secure.inspect(me, to);
+      if (!active()) return;
+      if (
+        !status.unlocked ||
+        status.peers.some((p) => p.changed) ||
+        (target.kind === 'person' &&
+          !status.peers.some((p) => p.user === target.userId && p.fingerprint))
+      ) {
+        this.notify.error(null, 'Open the destination chat and check its keys first.');
+        return;
+      }
+      const missing = status.peers.filter((p) => !p.fingerprint).length;
+      if (
+        missing &&
+        !(await confirmAction(this.dialog, {
+          title: 'Forward to ' + target.name + '?',
+          message:
+            missing === status.peers.length
+              ? 'Only you can read this copy. Others may get an alert.'
+              : missing + ' members without keys won’t be able to read this copy.',
+          confirmLabel: 'Forward',
+        }))
+      )
+        return;
+      if (!active()) return;
+      // Always re-encrypt using the destination roster and fresh paths. A
+      // forwarded location is a single spot, never a new live subscription.
+      const source = this.messages().find((x) => x.id === m.id);
+      if (!source || source.updated_at !== m.updated_at) throw new Error('Message changed.');
+      const item = isSealed(m) ? await this.secure.open(me, m) : null;
+      const loc = item?.location ?? this.locationOf(m);
+      const copy = item
+        ? await this.secure.copyMedia(me, item)
+        : { text: m.body, media: await this.legacyMedia(m) };
+      if (!active()) return;
+      await this.secure.post(
+        me,
+        to,
+        status,
+        copy.text,
+        copy.media,
+        { forwarded: true, location: loc ? { ...loc, at: loc.at ?? m.created_at } : undefined },
+        undefined,
+        active,
+      );
+      if (active()) this.notify.success('Forwarded to ' + target.name);
+    } catch {
+      if (active())
+        this.notify.error(
+          null,
+          'Could not confirm forwarding. Check the destination chat before trying again.',
+        );
+    }
+  }
+
+  protected readonly sharingLocation = signal(false);
+  protected async shareLocation(minutes: 15 | 60 | null): Promise<void> {
+    const channel = this.channel(),
+      user = this.composerOwner(),
+      status = this.status();
+    if (
+      !channel ||
+      !user ||
+      !status ||
+      !this.keysReady() ||
+      !this.canPost() ||
+      this.sharingLocation() ||
+      this.sealing()
+    )
+      return;
+    if (this.timer()) {
+      this.notify.error(null, 'Turn off the message timer before sharing a location.');
+      return;
+    }
+    const session = this.chatSession(),
+      revision = this.secure.revision();
+    const active = () =>
+      session === this.chatSession() &&
+      this.composerOwner() === user &&
+      revision === this.secure.revision();
+    this.sharingLocation.set(true);
+    try {
+      if (
+        status.peers.length &&
+        !status.peers.some((p) => p.fingerprint) &&
+        !(await confirmAction(this.dialog, {
+          title: 'Share a location?',
+          message: 'Only you can see this location. Other members may get an alert.',
+          confirmLabel: 'Share',
+        }))
+      )
+        return;
+      if (!active()) return;
+      let position;
+      try {
+        position = await currentPosition();
+      } catch (e) {
+        if (active()) this.notify.error(null, locationError(e));
+        return;
+      }
+      if (!active()) return;
+      const saved = await this.secure.post(
+        user,
+        channel.id,
+        status,
+        '',
+        [],
+        { location: { ...position, at: new Date(chatNow()).toISOString() } },
+        minutes ?? undefined,
+        active,
+      );
+      if (!active()) return;
+      this.upsert(saved);
+      this.scrollToBottom(true);
+      if (minutes && saved.sealed_live_until) {
+        this.live.start(saved, position);
+        this.notify.success('Sharing your live location while GangGang is open.');
+      }
+    } catch {
+      if (active())
+        this.notify.error(
+          null,
+          'Could not confirm location sharing. Check this chat before trying again.',
+        );
+    } finally {
+      this.sharingLocation.set(false);
+    }
+  }
+
   protected async stopLive(m: Row): Promise<void> {
     try {
       if (this.live.active()?.messageId === m.id) await this.live.stop();
       else await this.data.stopLiveLocation(m.id);
-      this.upsert({ ...m, live_until: new Date().toISOString() });
+      const until = new Date(chatNow()).toISOString();
+      const latest = this.messages().find((x) => x.id === m.id);
+      if (latest)
+        this.upsert(
+          isSealed(latest)
+            ? { ...latest, sealed_live_until: until }
+            : { ...latest, live_until: until },
+        );
     } catch (e) {
       this.notify.error(e, 'Could not stop sharing.');
     }
@@ -4222,12 +4624,22 @@ export class ChannelPage {
 
   protected async showEdits(e: Event, m: Row): Promise<void> {
     e.stopPropagation();
+    const active = this.messageGuard(m);
+    const user = this.composerOwner();
+    if (!user || !active()) return;
     const { openEditHistory } = await import('./edit-history.dialog');
-    openEditHistory(this.dialog, {
+    const opened = this.openedMessage(m);
+    if (!active() || (isSealed(m) && !opened)) return;
+    const ref = openEditHistory(this.dialog, {
       messageId: m.id,
-      body: m.body,
+      body: opened?.text ?? m.body,
+      active,
+      encrypted: opened ? { row: m, user } : undefined,
       editedAt: m.edited_at ?? m.created_at,
     });
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    await firstValueFrom(ref.afterClosed());
+    unregister();
   }
 
   /** Everyone who has read up to this message or later, with when they read the chat. */
@@ -4259,15 +4671,46 @@ export class ChannelPage {
     }
   }
 
-  /** The old scheduler stores plaintext. Only offer review and removal. */
-  protected async openScheduled(): Promise<void> {
+  protected async openScheduled(listOnly = true): Promise<void> {
     const channel = this.channel();
     const senderId = this.composerOwner();
     if (!channel || !senderId) return;
+    const original = this.form.controls.body.value;
+    const body = listOnly ? undefined : original.trim();
+    const status = this.status();
+    if (
+      !listOnly &&
+      (!body ||
+        !this.keysReady() ||
+        !this.canPost() ||
+        this.reviewed() ||
+        this.replyingTo() ||
+        this.timer() ||
+        this.picked().length ||
+        this.sealing() ||
+        this.preparing() ||
+        containsChatKey(body) ||
+        isEncryptedText(body))
+    ) {
+      this.notify.error(
+        null,
+        'Type a text message without attachments, a timer or a reply to schedule it.',
+      );
+      return;
+    }
     const session = this.chatSession();
+    const revision = this.secure.revision();
+    const snapshot = body ? this.secure.submittedDraft(senderId, channel.id, original) : undefined;
     const { openSchedule } = await import('./schedule.dialog');
     if (!this.composerOwner() || session !== this.chatSession()) return;
-    const ref = openSchedule(this.dialog, { channelId: channel.id, senderId });
+    if (revision !== this.secure.revision() || this.destroyRef.destroyed) return;
+    const ref = openSchedule(this.dialog, {
+      channelId: channel.id,
+      senderId,
+      body,
+      status: this.keysReady() && this.canPost() && !channel.is_archived ? status : null,
+      mentions: body && status ? this.selectedMentions(body, status) : [],
+    });
     const guard = effect(
       () => {
         if (session !== this.chatSession()) ref.close();
@@ -4275,9 +4718,22 @@ export class ChannelPage {
       { injector: this.injector },
     );
     const unregister = this.destroyRef.onDestroy(() => ref.close());
-    await firstValueFrom(ref.afterClosed());
+    const saved = await firstValueFrom(ref.afterClosed());
     guard.destroy();
     unregister();
+    if (saved && body) {
+      const ciphertext = await snapshot;
+      if (ciphertext) await this.secure.clearSubmittedDraft(senderId, channel.id, ciphertext);
+      if (
+        session === this.chatSession() &&
+        revision === this.secure.revision() &&
+        original === this.form.controls.body.value
+      ) {
+        this.form.reset();
+        this.mentionIds.clear();
+        this.mentionQuery.set(null);
+      }
+    }
     if (session === this.chatSession()) void this.loadScheduled(channel.id);
   }
 
@@ -4301,9 +4757,34 @@ export class ChannelPage {
   }
 
   /** One line for a quoted message: its text, or what it holds. */
+  private excerpt(item: Opened): string {
+    if (item.location) return '📍 Location';
+    if (item.text) return item.text.length > 140 ? item.text.slice(0, 140) + '…' : item.text;
+    const mime = item.files[0]?.mime ?? '';
+    return mime.startsWith('audio/')
+      ? '🎤 Voice message'
+      : mime.startsWith('video/')
+        ? '🎥 Video'
+        : '📷 Photo';
+  }
+
   protected quoteText(m: Row): string {
     if (m.deleted_at) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
+    if (isSealed(m)) {
+      if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) return 'Message expired';
+      if (!this.status()?.unlocked) return 'Encrypted message';
+      const cached = this.excerpts().get(m.id);
+      if (
+        cached &&
+        cached.user === this.myId() &&
+        cached.revision === this.secure.revision() &&
+        this.sameEnvelope(m, cached.row)
+      )
+        return cached.text;
+      const item = this.openedMessage(m);
+      return item ? this.excerpt(item) : 'Encrypted message';
+    }
     const media = (m.photos ?? []) as { audio?: boolean; video?: boolean; poster?: string }[];
     const text = m.body.trim();
     if (text) return text.length > 140 ? text.slice(0, 140) + '…' : text;
@@ -4373,7 +4854,11 @@ export class ChannelPage {
   }
 
   protected pinText(m: Message): string {
-    const text = isEncryptedText(m.body) ? 'Encrypted text' : m.body.trim() || mediaPreview(m);
+    const text = isSealed(m)
+      ? this.quoteText(m)
+      : isEncryptedText(m.body)
+        ? 'Encrypted text'
+        : m.body.trim() || mediaPreview(m);
     const who = m.sender_id === this.myId() ? 'You' : this.nameOf(m.sender_id ?? '');
     return `${who}: ${text}`;
   }

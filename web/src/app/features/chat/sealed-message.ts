@@ -2,6 +2,8 @@ import { chatNow } from './chat-clock';
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
+  TemplateRef,
   computed,
   effect,
   inject,
@@ -10,6 +12,8 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { LocationCard } from './location-card';
 import { MatIconModule } from '@angular/material/icon';
 import { ChatPhotos, type LocalMedia } from './chat-photos';
 import { VoiceNote } from './voice-note';
@@ -22,7 +26,7 @@ import { linkParts } from './chat-text';
 
 @Component({
   selector: 'app-sealed-message',
-  imports: [ChatPhotos, VoiceNote, MatIconModule, Emoji],
+  imports: [LocationCard, NgTemplateOutlet, ChatPhotos, VoiceNote, MatIconModule, Emoji],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (content(); as item) {
@@ -32,10 +36,27 @@ import { linkParts } from './chat-text';
       @if (item.unverified) {
         <small>Unverified sender key</small>
       }
+      @if (item.forwarded) {
+        <small>Forwarded</small>
+      }
+      @if (item.location; as loc) {
+        <app-location-card
+          [privateMap]="true"
+          [lat]="loc.lat"
+          [lng]="loc.lng"
+          [at]="loc.at"
+          [liveUntil]="row().sealed_live_until"
+          [mine]="row().sender_id === userId()"
+          (stop)="stop.emit()"
+        />
+      }
       @if (media(); as files) {
         @if (files[0].audio) {
           <app-voice-note
             [localUrl]="files[0].url"
+            [unplayed]="unplayed()"
+            [playedLabel]="playedLabel()"
+            (played)="played.emit()"
             [duration]="files[0].duration ?? 0"
             [peaks]="files[0].peaks ?? ''"
           />
@@ -65,7 +86,9 @@ import { linkParts } from './chat-text';
         </button>
       }
       @if (item.text) {
-        @if (item.size) {
+        @if (item.mentions?.length && rich()) {
+          <ng-container *ngTemplateOutlet="rich(); context: { $implicit: item }" />
+        } @else if (item.size) {
           <span class="chat-big" [attr.data-size]="item.size">
             <app-emoji [value]="item.text" />
           </span>
@@ -108,9 +131,18 @@ export class SealedMessage {
   private readonly service = inject(SealedChatService);
   private readonly auth = inject(AuthService);
   private readonly clubEmoji = inject(ClubEmojiService);
-  private readonly userId = computed(() => this.auth.user()?.id ?? null);
+  protected readonly userId = computed(() => this.auth.user()?.id ?? null);
   readonly row = input.required<Message>();
   readonly keys = output<void>();
+  readonly stop = output<void>();
+  readonly played = output<void>();
+  readonly unplayed = input(false);
+  readonly playedLabel = input<string | null>(null);
+  readonly rich = input<TemplateRef<{ $implicit: Opened }> | null>(null);
+  private readonly host = inject(ElementRef<HTMLElement>);
+  openedContent() {
+    return this.content();
+  }
   private readonly opened = signal<{
     content: Opened;
     user: string;
@@ -160,6 +192,25 @@ export class SealedMessage {
   }
 
   constructor() {
+    // Load media as it scrolls into view. A failed download retains a retry button.
+    effect((onCleanup) => {
+      const item = this.content();
+      if (
+        !item?.files.length ||
+        typeof IntersectionObserver === 'undefined' ||
+        this.failed() ||
+        this.media()
+      )
+        return;
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          void this.showFiles(item);
+        }
+      });
+      observer.observe(this.host.nativeElement);
+      onCleanup(() => observer.disconnect());
+    });
     // Only identity, account and row changes invalidate the open files.
     effect((onCleanup) => {
       this.service.revision();

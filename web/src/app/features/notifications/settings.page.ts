@@ -42,6 +42,19 @@ interface Pref {
         @switch (service.pushState()) {
           @case ('on') {
             <p>This device gets push notifications.</p>
+            @if (service.previews() !== null) {
+              <mat-slide-toggle
+                [checked]="service.previews() === true"
+                [disabled]="busy()"
+                (change)="changePreviews($event.checked)"
+              >
+                Show encrypted chat text on this device
+              </mat-slide-toggle>
+              <p class="muted">
+                Anyone who can see your lock screen may read previews. This device opens messages
+                locally. Timed messages and messages it can’t open stay hidden.
+              </p>
+            }
             <div class="push-actions">
               <button mat-flat-button type="button" (click)="test()" [disabled]="busy()">
                 <mat-icon>send</mat-icon>
@@ -392,6 +405,17 @@ export class SettingsPage {
     } catch (e) {
       this.prefs.set(before);
       this.notify.error(e, 'Could not save the setting.');
+    }
+  }
+
+  protected async changePreviews(enabled: boolean) {
+    this.busy.set(true);
+    try {
+      await this.service.setPreviews(enabled);
+    } catch (e) {
+      this.notify.error(e, 'Could not change previews on this device.');
+    } finally {
+      this.busy.set(false);
     }
   }
 

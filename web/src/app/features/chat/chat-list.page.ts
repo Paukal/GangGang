@@ -34,6 +34,8 @@ import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './cha
 import { ChatService } from './chat.service';
 import { outboxSubmittedDrafts } from './chat-storage';
 import { SealedChatService } from './sealed-chat.service';
+import { LocalChatReader, previewableChannel } from './local-chat-reader.service';
+import { chatNow } from './chat-clock';
 import { OnlineNow } from './online-now';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 
@@ -496,6 +498,7 @@ export class ChatListPage {
   private readonly data = inject(ChatData);
   private readonly auth = inject(AuthService);
   private readonly secure = inject(SealedChatService);
+  private readonly reader = inject(LocalChatReader);
 
   /** Long-press a channel: mark read/unread, mute. */
   protected actions(c: ChannelOverview): void {
@@ -578,6 +581,45 @@ export class ChatListPage {
       ? { user, club: membership.club_id, revision: this.secure.revision() }
       : null;
   });
+  private readonly messageOwner = computed(() => {
+    const owner = this.draftOwner();
+    return owner && { owner, verification: this.secure.verificationRevision() };
+  });
+  private readonly messagePreviews = linkedSignal({
+    source: this.messageOwner,
+    computation: (): ReadonlyMap<
+      string,
+      { created: string; sender?: string | null; text: string }
+    > => new Map(),
+  });
+  private readonly messageRefresh = signal(0);
+
+  private async readMessagePreviews(
+    user: string,
+    channels: ChannelOverview[],
+    active: () => boolean,
+  ) {
+    const matched = channels.filter(
+      (c) =>
+        c.last_message?.body === 'Encrypted message' &&
+        !c.last_message.deleted &&
+        previewableChannel(c),
+    );
+    const previews = new Map<string, { created: string; sender?: string | null; text: string }>();
+    // Limit parallel roster lookups when first opening the chat list.
+    for (let index = 0; index < matched.length && active(); index += 6) {
+      await Promise.all(
+        matched.slice(index, index + 6).map(async (channel) => {
+          const last = channel.last_message!;
+          const text = await this.reader.preview(user, channel).catch(() => null);
+          if (text)
+            previews.set(channel.id, { created: last.created_at, sender: last.sender_id, text });
+        }),
+      );
+    }
+    return previews;
+  }
+
   private readonly draftRefresh = signal(0);
   // Reset decrypted previews as soon as the account, club or keys change.
   private readonly drafts = linkedSignal({
@@ -686,11 +728,56 @@ export class ChatListPage {
           this.drafts.set(previews);
       });
     });
+    effect((onCleanup) => {
+      const owner = this.messageOwner();
+      const channels = this.chat.channels();
+      const refresh = this.messageRefresh();
+      if (!owner || !channels) return;
+      let active = true;
+      const until = Math.min(
+        ...channels.map((c) =>
+          c.expires_at && Date.parse(c.expires_at) > chatNow()
+            ? Date.parse(c.expires_at)
+            : Infinity,
+        ),
+      );
+      const deadline = Number.isFinite(until)
+        ? setTimeout(
+            () => this.messageRefresh.update((value) => value + 1),
+            Math.max(100, Math.min(until - chatNow(), 2_147_483_647)),
+          )
+        : undefined;
+      onCleanup(() => {
+        active = false;
+        clearTimeout(deadline);
+      });
+      const current = () =>
+        active &&
+        this.messageOwner() === owner &&
+        this.chat.channels() === channels &&
+        refresh === this.messageRefresh();
+      void this.readMessagePreviews(owner.owner.user, channels, current).then((previews) => {
+        if (current()) this.messagePreviews.set(previews);
+      });
+    });
     const onVisible = () => {
-      if (document.visibilityState === 'visible') this.draftRefresh.update((value) => value + 1);
+      if (document.visibilityState === 'visible') {
+        this.draftRefresh.update((value) => value + 1);
+        this.messageRefresh.update((value) => value + 1);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
-    inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
+    const refresh = setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        this.chat.channels()?.some((c) => c.last_message?.body === 'Encrypted message')
+      )
+        this.messageRefresh.update((value) => value + 1);
+    }, 20_000);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    });
     const clubId = this.club.clubId();
     if (clubId)
       inject(MembersData)
@@ -718,13 +805,23 @@ export class ChatListPage {
     if (!m) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
+    this.messageRefresh();
+    const local = !m.deleted && previewableChannel(c) && this.messagePreviews().get(c.id);
+    const decrypted =
+      local &&
+      local.created === m.created_at &&
+      local.sender === m.sender_id &&
+      m.body === 'Encrypted message'
+        ? local.text
+        : null;
     // Photo-only messages have no text.
     const text =
-      m.media === 'location'
+      decrypted ??
+      (m.media === 'location'
         ? '📍 Location'
         : m.media === 'audio'
           ? '🎤 Voice message'
-          : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+          : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo'));
     if (m.kind === 'system') return text;
     const mine = !!m.sender_id && m.sender_id === this.club.membership()?.user_id;
     return `${mine ? 'You' : (m.sender_first_name ?? 'Someone')}: ${text}`;

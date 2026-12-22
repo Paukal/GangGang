@@ -1,7 +1,58 @@
+-- Older clients resume every future live_until and upload raw GPS. Keep
+-- encrypted shares completely invisible to that legacy resume query.
+alter table public.chat_messages add column sealed_live_until timestamptz;
+grant select (sealed_live_until) on public.chat_messages to authenticated;
+create index chat_messages_sealed_live_idx on public.chat_messages(sender_id, sealed_live_until)
+  where sealed_live_until is not null;
+create or replace function public.stop_live_location(p_message_id uuid)
+returns public.chat_messages language plpgsql security definer set search_path = '' as $$
+declare
+  v_msg public.chat_messages;
+begin
+  update public.chat_messages
+     set live_until = case when live_until is not null then least(live_until, now()) end,
+         sealed_live_until = case when sealed_live_until is not null then least(sealed_live_until, now()) end
+   where id = p_message_id and sender_id = auth.uid()
+     and (live_until is not null or sealed_live_until is not null)
+   returning * into v_msg;
+  if not found then raise exception 'Live location not found' using errcode = 'P0001'; end if;
+  return v_msg;
+end;
+$$;
+revoke all on function public.stop_live_location(uuid) from public, anon;
+grant execute on function public.stop_live_location(uuid) to authenticated;
+alter table public.chat_message_edits add column sealed_envelope text;
+
 -- The database sees public keys, an opaque per-account backup, routing metadata and
 -- ciphertext. Only clients can verify signatures, decrypt or check JWE contents.
 create schema chat_private;
 revoke all on schema chat_private from public, anon, authenticated;
+
+-- Serialize starts across old and new clients before either path updates rows.
+-- A retry returning an already ended location must not stop a newer share.
+alter function public.send_location(uuid, double precision, double precision, double precision, int, uuid, boolean) set schema chat_private;
+revoke all on function chat_private.send_location(uuid, double precision, double precision, double precision, int, uuid, boolean) from public, anon, authenticated;
+create function public.send_location(
+  p_channel_id uuid, p_lat double precision, p_lng double precision,
+  p_accuracy double precision default null, p_live_minutes int default null,
+  p_client_id uuid default null, p_forwarded boolean default false
+) returns public.chat_messages language plpgsql security definer set search_path = '' as $$
+declare
+  v_msg public.chat_messages;
+begin
+  if p_live_minutes is not null then
+    perform pg_advisory_xact_lock(hashtextextended('live:' || auth.uid(), 0));
+  end if;
+  v_msg := chat_private.send_location(p_channel_id, p_lat, p_lng, p_accuracy, p_live_minutes, p_client_id, p_forwarded);
+  if p_live_minutes is not null and v_msg.live_until > clock_timestamp() then
+    update public.chat_messages set sealed_live_until = clock_timestamp()
+      where sender_id = auth.uid() and sealed_live_until > clock_timestamp();
+  end if;
+  return v_msg;
+end;
+$$;
+revoke all on function public.send_location(uuid, double precision, double precision, double precision, int, uuid, boolean) from public, anon;
+grant execute on function public.send_location(uuid, double precision, double precision, double precision, int, uuid, boolean) to authenticated;
 
 create table chat_private.keys (
   user_id uuid primary key references public.profiles(id) on delete cascade,
@@ -256,10 +307,18 @@ begin
   end if;
   if tg_op = 'UPDATE' then
     if new.deleted_at is not null then
+      if old.payload ? 'sealed' then new.sealed_live_until := null; end if;
       new.payload := '{}';
       return new;
     end if;
     if old.payload ? 'sealed' then
+      -- Only the version-checked RPC can replace the encrypted content.
+      if current_setting('gg.sealed_edit', true) = old.id::text
+         and old.sender_id = auth.uid() and new.body = old.body
+         and new.location is null and new.photos = old.photos
+         and new.payload ? 'sealed' then
+        return new;
+      end if;
       raise exception 'Encrypted messages cannot be edited' using errcode = '42501';
     end if;
   end if;
@@ -285,7 +344,7 @@ begin
 
   if new.client_id is null or new.sender_id is distinct from auth.uid()
      or new.body <> 'Encrypted message' or new.photos <> '[]' or new.location is not null
-     or cardinality(new.mentions) <> 0 or new.forwarded or new.emoji_size is not null
+     or new.forwarded or new.emoji_size is not null
      or jsonb_typeof(v_request->'sealed') is distinct from 'string'
      or octet_length(v_request->>'sealed') > 524288
      or v_request->>'sealed' !~ '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
@@ -317,6 +376,19 @@ begin
     raise exception 'Chat members or keys changed' using errcode = 'P7502';
   end if;
 
+  if exists (select 1 from unnest(new.mentions) u
+             where coalesce(jsonb_typeof(v_roster->(u::text)), 'null') <> 'object') then
+    raise exception 'A mentioned member is not enrolled' using errcode = 'P7502';
+  end if;
+  if v_request->>'minutes' is not null then
+    -- Concurrent starts for one account cannot leave two running pins.
+    perform pg_advisory_xact_lock(hashtextextended('live:' || new.sender_id, 0));
+    update public.chat_messages set live_until = clock_timestamp()
+      where sender_id = new.sender_id and live_until > clock_timestamp();
+    update public.chat_messages set sealed_live_until = clock_timestamp()
+      where sender_id = new.sender_id and sealed_live_until > clock_timestamp();
+    new.sealed_live_until := clock_timestamp() + make_interval(mins => (v_request->>'minutes')::integer);
+  end if;
   v_prefix := new.channel_id || '/' || new.sender_id || '/' || new.client_id || '/';
   for v_path, v_index in
     select value, ordinality - 1 from jsonb_array_elements_text(v_request->'paths') with ordinality
@@ -344,14 +416,18 @@ create trigger chat_messages_sealed before insert or update of body, edited_at, 
 
 create function public.send_sealed_message(
   p_channel_id uuid, p_client_id uuid, p_envelope text, p_roster jsonb, p_deadline timestamptz,
-  p_reply_to uuid default null, p_expires_in integer default null, p_paths text[] default '{}'
+  p_reply_to uuid default null, p_expires_in integer default null, p_paths text[] default '{}',
+  p_mentions uuid[] default '{}', p_live_minutes integer default null
 )
 returns public.chat_messages language plpgsql security definer set search_path = '' as $$
 declare
   v_msg public.chat_messages;
 begin
   if p_client_id is null or p_envelope is null or octet_length(p_envelope) > 524288
-     or p_paths is null or cardinality(p_paths) > 2 then
+     or p_paths is null or cardinality(p_paths) > 2
+     or cardinality(p_mentions) > 20
+     or (p_live_minutes is not null and (p_live_minutes not in (15,60)
+          or cardinality(p_paths) > 0 or p_expires_in is not null)) then
     raise exception 'Invalid encrypted message' using errcode = '22023';
   end if;
   -- The underlying deduplication path skips INSERT and its authorization checks.
@@ -377,24 +453,88 @@ begin
     end if;
   end if;
   perform set_config('gg.sealed_request', jsonb_build_object(
-    'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster)::text, true);
+    'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster, 'minutes', p_live_minutes)::text, true);
   v_msg := public.send_message_before(p_deadline, p_channel_id, 'Encrypted message', p_client_id,
-    '[]', '{}', false, p_reply_to, p_expires_in);
+    '[]', p_mentions, false, p_reply_to, p_expires_in);
   perform set_config('gg.sealed_request', '', true);
 
   -- Only an INSERT needs the current roster (checked in message_write). An exact
   -- retry can recover a lost response after a recipient leaves or rotates keys.
   if v_msg.channel_id is distinct from p_channel_id or v_msg.client_id is distinct from p_client_id
      or v_msg.sender_id is distinct from auth.uid()
-     -- The signing key was added at commit, not supplied in the retry.
-     or (v_msg.payload - 'sender_sig') is distinct from jsonb_build_object(
-       'sealed', p_envelope, 'paths', p_paths, 'reply_to', p_reply_to) then
+     or v_msg.payload->'paths' is distinct from to_jsonb(p_paths)
+     or v_msg.payload->'reply_to' is distinct from coalesce(to_jsonb(p_reply_to), 'null'::jsonb)
+     or (v_msg.sealed_live_until is null) <> (p_live_minutes is null)
+     -- Edits may race a retry of the original send. Never restore an old version.
+     or coalesce(v_msg.payload->>'initial_hash',
+                 encode(extensions.digest(v_msg.payload->>'sealed','sha256'),'hex'))
+        is distinct from encode(extensions.digest(p_envelope,'sha256'),'hex') then
     raise exception 'Duplicate request' using errcode = '42501';
   end if;
   -- A membership/key lock or notification write may have waited past the deadline.
   if p_deadline <= clock_timestamp() then
     raise exception 'Message send deadline expired' using errcode = 'P7501';
   end if;
+  return v_msg;
+end;
+$$;
+
+-- Replace a signed envelope without changing the message ID, reply, files,
+-- expiry or read state. Never keep a trail of previous live coordinates.
+create function public.revise_sealed_message(
+  p_message_id uuid, p_version integer, p_envelope text, p_roster jsonb,
+  p_live boolean default false
+)
+returns public.chat_messages language plpgsql security definer set search_path = '' as $$
+declare
+  v_msg public.chat_messages;
+  v_channel public.chat_channels;
+  v_version integer;
+  v_now timestamptz;
+begin
+  if p_version is null or p_version < 0 or p_live is null or p_envelope is null
+     or octet_length(p_envelope) > 524288
+     or p_envelope !~ '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' then
+    raise exception 'Invalid encrypted update' using errcode = '22023';
+  end if;
+  select c.* into v_channel from public.chat_channels c
+    join public.chat_messages m on m.channel_id = c.id
+   where m.id = p_message_id and m.sender_id = auth.uid()
+   for no key update of c;
+  if not found or v_channel.is_archived or
+     (v_channel.kind = 'announcements' and not public.is_club_admin(v_channel.club_id)) then
+    raise exception 'Message not available' using errcode = '42501';
+  end if;
+  perform 1 from public.club_members m where m.club_id = v_channel.club_id order by m.user_id for share;
+  perform 1 from chat_private.keys k join chat_private.recipients(v_channel.id) r using(user_id)
+    order by k.user_id for share of k;
+  if p_roster is distinct from public.chat_key_roster(v_channel.id) then
+    raise exception 'Chat members or keys changed' using errcode = 'P7502';
+  end if;
+  select * into v_msg from public.chat_messages
+   where id = p_message_id and sender_id = auth.uid() and channel_id = v_channel.id
+     and kind = 'user' and deleted_at is null and payload ? 'sealed' for update;
+  v_now := clock_timestamp();
+  if v_msg.id is null or (v_msg.expires_at is not null and v_msg.expires_at <= v_now)
+     or p_live <> (v_msg.sealed_live_until is not null) or (p_live and v_msg.sealed_live_until <= v_now)
+     or v_msg.payload->'sender_sig' is distinct from p_roster->(auth.uid()::text)->'sig' then
+    raise exception 'Message not available' using errcode = '42501';
+  end if;
+  v_version := coalesce((v_msg.payload->>'version')::integer, 0);
+  if p_version <> v_version then
+    raise exception 'Message changed. Open the latest version.' using errcode = 'P7503';
+  end if;
+  if not p_live then
+    insert into public.chat_message_edits(message_id, channel_id, club_id, body, sealed_envelope, edited_at)
+      values (v_msg.id, v_msg.channel_id, v_msg.club_id, 'Encrypted message', v_msg.payload->>'sealed', v_now);
+  end if;
+  perform set_config('gg.sealed_edit', v_msg.id::text, true);
+  update public.chat_messages
+     set payload = payload || jsonb_build_object('sealed', p_envelope, 'version', v_version + 1,
+          'initial_hash', coalesce(payload->>'initial_hash', encode(extensions.digest(payload->>'sealed','sha256'),'hex'))),
+         edited_at = case when p_live then edited_at else v_now end
+   where id = v_msg.id returning * into v_msg;
+  perform set_config('gg.sealed_edit', '', true);
   return v_msg;
 end;
 $$;
@@ -514,14 +654,16 @@ revoke all on function public.run_cleanup() from public, anon, authenticated;
 revoke all on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
   public.set_channel_sealed_only(uuid, boolean),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[]),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer),
+  public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)
 from public, anon;
 grant execute on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
   public.set_channel_sealed_only(uuid, boolean),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[]),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer),
+  public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)
 to authenticated;

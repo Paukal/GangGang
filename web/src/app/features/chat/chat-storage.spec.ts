@@ -29,6 +29,7 @@ function message(sender: string | null, overrides: Partial<Message> = {}): Messa
     id: 'client-id',
     kind: 'user',
     live_until: null,
+    sealed_live_until: null,
     location: null,
     mentions: [],
     payload: {},

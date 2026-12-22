@@ -41,8 +41,6 @@ async function saveShare(request) {
   return Response.redirect('/share', 303);
 }
 
-importScripts('./ngsw-worker.js');
-
 self.addEventListener('push', (event) => {
   let count = null;
   try {
@@ -115,7 +113,9 @@ self.addEventListener('push', (event) => {
 self.addEventListener('push', (event) => {
   let chat = null;
   try {
-    chat = event.data ? event.data.json()?.notification?.data?.chat : null;
+    const payload = event.data?.json();
+    if (payload?.preview && self.GangGangPreview?.readPreview) return;
+    chat = payload?.notification?.data?.chat;
   } catch {
     return;
   }
@@ -178,3 +178,56 @@ self.addEventListener('notificationclose', (event) => {
   if (!links.length) return;
   event.waitUntil(Promise.all(links.map((u) => fetch(u, { method: 'POST' }).catch(() => {}))));
 });
+
+// A preview token is outside notification.data and never reaches the displayed
+// notification. Badges, reach, check-ins and dismissals above still work.
+// Register before Angular's push handler to show just one notification.
+try {
+  importScripts('./push-preview.js');
+} catch {
+  // A stale or incomplete deployment can still display generic notifications.
+}
+const showing = new Map();
+self.addEventListener('push', (event) => {
+  let payload;
+  try {
+    payload = event.data?.json();
+  } catch {
+    return;
+  }
+  const note = payload?.notification;
+  if (!note?.tag) return;
+  showing.delete(note.tag);
+  if (!payload.preview || !self.GangGangPreview?.readPreview) return;
+  event.stopImmediatePropagation();
+  const ticket = {};
+  showing.set(note.tag, ticket);
+  event.waitUntil((async () => {
+    try {
+      const { title, ...options } = note;
+      const snippet = await Promise.race([
+        self.GangGangPreview.readPreview(payload.preview),
+        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+      ]);
+      if (showing.get(note.tag) !== ticket) return;
+      const body = snippet && self.GangGangPreview.previewBody?.(options.body, snippet);
+      if (body) {
+        // Leave the stored summary data generic, including the latest line.
+        options.body = body;
+        options.data = { ...options.data, previewOwner: payload.preview.user };
+      }
+      await self.registration.showNotification(title, options);
+      if (body && !(await self.GangGangPreview.previewStillAllowed(payload.preview.user))) {
+        const visible = await self.registration.getNotifications({ tag: note.tag });
+        for (const n of visible) {
+          if (showing.get(note.tag) === ticket && n.data?.previewOwner === payload.preview.user) n.close();
+        }
+      }
+      if (options.data?.chat) await mergeChats().catch(() => {});
+    } finally {
+      if (showing.get(note.tag) === ticket) showing.delete(note.tag);
+    }
+  })());
+});
+
+importScripts('./ngsw-worker.js');

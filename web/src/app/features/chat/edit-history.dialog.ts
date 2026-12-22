@@ -1,13 +1,21 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { ChangeDetectionStrategy, Component, inject, signal, effect } from '@angular/core';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { formatClubInstant } from '../../shared/time/club-time';
-import { ChatData } from './chat.data';
+import { SealedChatService } from './sealed-chat.service';
+import { ChatData, type Message } from './chat.data';
 
 interface EditHistoryData {
   messageId: string;
   body: string;
   editedAt: string;
+  encrypted?: { row: Message; user: string };
+  active: () => boolean;
 }
 
 /** "edited" tapped: the message's earlier versions, oldest first, then the current text. */
@@ -72,16 +80,35 @@ export class EditHistoryDialog {
   private readonly chat = inject(ChatData);
   protected readonly versions = signal<{ body: string; edited_at: string }[] | null>(null);
 
+  private readonly secure = inject(SealedChatService);
+  private readonly ref = inject(MatDialogRef<EditHistoryDialog>);
   constructor() {
+    effect(() => {
+      if (!this.data.active()) this.ref.close();
+    });
     void this.chat
       .editHistory(this.data.messageId)
       .catch(() => [])
-      .then((list) => {
+      .then(async (list) => {
         // Each saved version was replaced at its edited_at; show when each text was written.
         const out: { body: string; edited_at: string }[] = [];
-        list.forEach((v, i) =>
-          out.push({ body: v.body, edited_at: i ? list[i - 1].edited_at : '' }),
-        );
+        const source = this.data.encrypted;
+        for (const [i, v] of list.entries()) {
+          if (!this.data.active()) return;
+          let body = v.body;
+          if (source) {
+            const row = {
+              ...source.row,
+              payload: { ...(source.row.payload as object), sealed: v.sealed_envelope, version: i },
+            };
+            body = await this.secure
+              .open(source.user, row)
+              .then((item) => item.text)
+              .catch(() => 'Can’t open this version');
+          }
+          out.push({ body, edited_at: i ? list[i - 1].edited_at : '' });
+        }
+        if (!this.data.active()) return;
         out.push({ body: this.data.body, edited_at: this.data.editedAt });
         this.versions.set(out);
       });
@@ -98,6 +125,6 @@ export class EditHistoryDialog {
   }
 }
 
-export function openEditHistory(dialog: MatDialog, data: EditHistoryData): void {
-  dialog.open(EditHistoryDialog, { data, width: '420px', maxWidth: '92vw' });
+export function openEditHistory(dialog: MatDialog, data: EditHistoryData) {
+  return dialog.open(EditHistoryDialog, { data, width: '420px', maxWidth: '92vw' });
 }
