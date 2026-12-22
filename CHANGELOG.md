@@ -12,14 +12,16 @@ minor for new features, major for big changes people must notice. New lines go u
 - The app encrypts new chat text, photos, videos and voice notes on your device.
 - Save your recovery code. You need your current chat key or the code to replace it.
 - Optional fingerprint checks carry across chats on this browser. Recheck if a key changes.
-- Group messages reach members with keys, and direct chats need both keys.
+- Group members without keys can see that you posted and may get an alert, but can’t read the message. Direct chats need both keys.
 - Club admins can require encrypted messages in a group and reverse the setting.
-- People who join or set up keys later can’t read earlier encrypted messages.
+- Joining or setting up a key later won’t unlock earlier messages.
+- Cleared messages and photos disappear from open chats after the next refresh.
 - Voice notes won’t include draft text.
 - Review failed sends without losing the reply.
 - Club statuses and wallpaper photos are outside chat encryption.
 - Scheduling, editing, forwarding and location sharing are paused.
-- Review or remove earlier scheduled messages in chat.
+- Scheduled messages that fail while encryption is required won’t retry.
+- Choose Restore earlier draft in an empty chat box to encrypt an old draft.
 - Encrypted messages use generic alerts and skip mention alerts and text search.
 
 ## 8.0.0 · 2026-12-22

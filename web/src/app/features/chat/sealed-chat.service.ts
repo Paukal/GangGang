@@ -9,6 +9,11 @@ import type { ShrunkPhoto } from './shrink-image';
 import type { ShrunkVideo } from './shrink-video';
 import type { VoiceClip } from './voice-recorder';
 import { containsChatKey } from './encrypted-text';
+import {
+  clearMatchingLegacyDraft,
+  purgeAccountLegacyDrafts,
+  readDraft as readLegacyDraft,
+} from './chat-storage';
 
 export interface KeyStatus {
   registered: boolean;
@@ -42,6 +47,7 @@ interface KeyVersion<T> {
 
 export interface Opened {
   earlierKey?: boolean;
+  historicalSender?: boolean;
   unverified?: boolean;
   text: string;
   files: FileInfo[];
@@ -117,7 +123,8 @@ export class ChatKeyStore {
         }
         const versions: KeyVersion<T>[] = previous.result ?? [];
         if (versions[0]?.print === print) return;
-        if (versions.length) versions[0].retired = Date.now();
+        // Message creation times use the server clock, even on a slow phone.
+        if (versions.length) versions[0].retired = chatNow();
         store.put([{ value, print }, ...versions.filter((v) => v.print !== print)], key);
       };
       tx.oncomplete = () => resolve();
@@ -149,11 +156,11 @@ export class ChatKeyStore {
     });
   }
 
-  async putIfMissing(key: string[], value: unknown) {
+  async putIfMissing(key: string[], value: unknown, canInsert?: () => boolean) {
     await this.request('readwrite', (store) => {
       const current = store.get(key);
       current.onsuccess = () => {
-        if (current.result === undefined) store.add(value, key);
+        if (current.result === undefined && (canInsert?.() ?? true)) store.add(value, key);
       };
       return current;
     });
@@ -197,6 +204,8 @@ export class SealedChatService {
   readonly revision = signal(0);
   // Readers can mount before the first roster lookup finishes.
   readonly readerRevision = signal(0);
+  // A contact check changes trust labels, not access to our private keys.
+  readonly verificationRevision = signal(0);
   private readonly snapshots = new WeakMap<
     KeyStatus,
     { user: string; channel: string; directory: Directory }
@@ -207,17 +216,23 @@ export class SealedChatService {
   // only an invalidation, never key material. Frozen pages recheck on resume.
   private readonly changes =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('gg-chat-keys');
-  private keyMarker() {
+  private keyMarker(name = 'gg-chat-keys-version') {
     try {
-      return localStorage.getItem('gg-chat-keys-version');
+      return localStorage.getItem(name);
     } catch {
       return undefined;
     }
   }
   private seen = this.keyMarker();
+  private verifiedMarker = this.keyMarker('gg-chat-checks-version');
   constructor() {
     if (typeof indexedDB !== 'undefined') void this.store.pruneUploads().catch(() => {});
-    const invalidate = () => {
+    const invalidate = (event?: MessageEvent) => {
+      if (event?.data === 'verified') {
+        this.verifiedMarker = this.keyMarker('gg-chat-checks-version');
+        this.verificationRevision.update((v) => v + 1);
+        return;
+      }
       this.seen = this.keyMarker();
       this.revision.update((v) => v + 1);
     };
@@ -225,6 +240,11 @@ export class SealedChatService {
       if (document.visibilityState !== 'visible') return;
       const marker = this.keyMarker();
       if (marker === undefined || marker !== this.seen) invalidate();
+      const verified = this.keyMarker('gg-chat-checks-version');
+      if (verified !== this.verifiedMarker) {
+        this.verifiedMarker = verified;
+        this.verificationRevision.update((v) => v + 1);
+      }
     };
     this.changes?.addEventListener('message', invalidate);
     document.addEventListener('visibilitychange', resume);
@@ -340,6 +360,7 @@ export class SealedChatService {
   async forget(user: string) {
     this.check(user);
     await this.store.forgetIdentity(user);
+    purgeAccountLegacyDrafts(user);
     this.changed();
   }
 
@@ -363,7 +384,8 @@ export class SealedChatService {
     const registered = directory[user];
     const unlocked = !!registered && local === (await fingerprint(user, registered));
     const previous = this.directories.get(user + ':' + channel);
-    let learned = false;
+    // A departed sender can be absent even on the first inspection.
+    let learned = !previous || Object.keys(previous).some((id) => !Object.hasOwn(directory, id));
     const peers = await Promise.all(
       Object.keys(directory)
         .filter((id) => id !== user)
@@ -380,6 +402,7 @@ export class SealedChatService {
             pin = await this.store.current<PublicKeys>(id);
             learned = true;
           }
+          // Another tab may have saved the first pin while a reader was opening.
           if (pin && keys && !previous?.[peer]) learned = true;
           const changed = !!pin && !!print && (await fingerprint(peer, pin)) !== print;
           const verified =
@@ -413,7 +436,14 @@ export class SealedChatService {
     this.check(user);
     await this.store.remember(pinId(user, peer), keys, print);
     await this.store.put(verifiedId(user, peer), print);
-    this.changed();
+    this.verificationRevision.update((v) => v + 1);
+    try {
+      this.verifiedMarker = crypto.randomUUID();
+      localStorage.setItem('gg-chat-checks-version', this.verifiedMarker);
+    } catch {
+      /* BroadcastChannel still works without localStorage. */
+    }
+    this.changes?.postMessage('verified');
   }
 
   // The server compares the complete roster again at dispatch, including offline retries.
@@ -466,10 +496,23 @@ export class SealedChatService {
       const { key, blob } = await sealFile(input.blob, path);
       await this.authorization(user);
       encrypted.push(blob);
-      const { error } = await this.db.storage
-        .from('chat-sealed')
-        .upload(path, blob, { contentType: 'application/octet-stream', upsert: false });
-      if (error) throw error;
+      // The storage SDK does not accept an abort signal for uploads. Stop
+      // waiting after two minutes. Late, unattached files expire in cleanup.
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const { error } = await Promise.race([
+          this.db.storage.from('chat-sealed').upload(path, blob, {
+            contentType: 'application/octet-stream',
+            upsert: false,
+          }),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('Attachment upload timed out')), 120_000);
+          }),
+        ]);
+        if (error) throw error;
+      } finally {
+        clearTimeout(timerId);
+      }
       files.push({
         path,
         key,
@@ -545,21 +588,30 @@ export class SealedChatService {
 
   // Serializing saves also prevents a slow encryption from restoring a sent draft.
   private drafts = Promise.resolve();
+  private async encryptDraft(identity: Identity, user: string, channel: string, text: string) {
+    const { sealMessage } = await import('./sealed.crypto');
+    return sealMessage(
+      identity,
+      { [user]: identity.keys },
+      { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null },
+      { text },
+    );
+  }
+
   saveDraft(user: string, channel: string, text: string) {
     const key = ['draft', user, channel];
     this.drafts = this.drafts
       .then(async () => {
-        if (!text.trim() || containsChatKey(text)) return this.store.delete(key);
-        const identity = await this.identity(user);
-        if (!identity) return;
-        const { sealMessage } = await import('./sealed.crypto');
-        const body = await sealMessage(
-          identity,
-          { [user]: identity.keys },
-          { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null },
-          { text },
-        );
-        await this.store.put(key, body);
+        this.check(user);
+        if (!text.trim() || containsChatKey(text)) {
+          await this.store.delete(key);
+        } else {
+          const identity = await this.identity(user);
+          if (!identity) return;
+          const body = await this.encryptDraft(identity, user, channel, text);
+          this.check(user);
+          await this.store.put(key, body);
+        }
       })
       .catch(() => {
         /* Never fall back to a plaintext draft. */
@@ -604,6 +656,44 @@ export class SealedChatService {
     const body = await this.store.get<string>(['draft', user, channel]);
     return body && !submitted?.has(body) ? this.decryptDraft(user, channel, body) : '';
   }
+
+  hasLegacyDraft(user: string, channel: string): boolean {
+    if (this.auth.user()?.id !== user) return false;
+    const text = readLegacyDraft(user, channel);
+    return !!text.trim() && !containsChatKey(text);
+  }
+
+  restoreLegacyDraft(user: string, channel: string, active = () => true): Promise<string> {
+    const read = this.drafts.then(async () => {
+      const { checkCurrent } = await this.identityGuard(user);
+      const key = ['draft', user, channel];
+      const legacy = readLegacyDraft(user, channel);
+      if (!active() || !legacy.trim() || containsChatKey(legacy)) return '';
+      if ((await this.store.get<string>(key)) !== undefined) return '';
+      const identity = await this.identity(user);
+      if (!identity) return '';
+      const encrypted = await this.encryptDraft(identity, user, channel, legacy);
+      await this.store.putIfMissing(key, encrypted, () => {
+        try {
+          checkCurrent();
+          return active() && readLegacyDraft(user, channel) === legacy;
+        } catch {
+          return false;
+        }
+      });
+      if ((await this.store.get<string>(key)) !== encrypted) return '';
+      checkCurrent();
+      if (!active()) return '';
+      clearMatchingLegacyDraft(user, channel, legacy);
+      return legacy;
+    });
+    this.drafts = read.then(
+      () => {},
+      () => {},
+    );
+    return read;
+  }
+
   private async decryptDraft(user: string, channel: string, body: string) {
     this.check(user);
     const revision = this.revision();
@@ -650,6 +740,7 @@ export class SealedChatService {
           ? Math.round((Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000)
           : undefined,
       })
+      .abortSignal(AbortSignal.timeout(30_000))
       .setHeader('Authorization', token);
     if (error?.code === 'P7501') throw new ChatRetryExpired();
     if (error) throw Object.assign(error, { status });
@@ -667,7 +758,14 @@ export class SealedChatService {
       sender_id === user
         ? undefined
         : await this.store.get<KeyVersion<PublicKeys>[]>(pinId(user, sender_id));
-    if (sender_id !== user && !pins?.length) throw new Error('Check chat keys');
+    // Never use historical metadata in place of a saved key, or for a
+    // current member. This key is for this row only and never enters a roster.
+    const directory = this.directories.get(user + ':' + channel_id);
+    const historical =
+      sender_id !== user && !pins?.length && directory && !Object.hasOwn(directory, sender_id)
+        ? (row.payload as unknown as { sender_sig?: PublicKeys['sig'] }).sender_sig
+        : undefined;
+    if (sender_id !== user && !pins?.length && !historical) throw new Error('Check chat keys');
     const verifiedPrint = pins
       ? await this.store.get<string>(verifiedId(user, sender_id))
       : undefined;
@@ -684,15 +782,20 @@ export class SealedChatService {
     let content: Opened | undefined;
     verification: for (const own of identities) {
       if (own.retired && !(created <= own.retired)) continue;
-      for (const pin of pins ?? [{ value: own.value.keys, retired: own.retired }]) {
+      const senders = historical
+        ? [{ value: { sig: historical }, retired: undefined, print: undefined }]
+        : (pins ?? [{ value: own.value.keys, retired: own.retired }]);
+      for (const pin of senders) {
         if (pin.retired && !(created <= pin.retired)) continue;
         try {
           const opened = (await openMessage(own.value, user, pin.value, binding, sealed)) as Opened;
           content = {
             ...opened,
             earlierKey: !!(own.retired || pin.retired),
+            historicalSender: !!historical,
             unverified:
-              !!pins && (!verifiedPrint || !('print' in pin) || pin.print !== verifiedPrint),
+              !!historical ||
+              (!!pins && (!verifiedPrint || !('print' in pin) || pin.print !== verifiedPrint)),
           };
           break verification;
         } catch {

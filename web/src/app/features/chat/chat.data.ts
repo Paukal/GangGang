@@ -22,6 +22,7 @@ export class ChatRetryExpired extends Error {
 export type Channel = Tables<'chat_channels'>;
 /** A chat message (without the server-only `message_preview` helper the types list). */
 export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
+type MessageLifetime = Pick<Message, 'id' | 'created_at' | 'deleted_at' | 'expires_at'>;
 export interface ScheduledMessage {
   status: string;
   id: string;
@@ -387,6 +388,29 @@ export class ChatData {
       .in('id', ids);
     if (error) throw error;
     return data;
+  }
+
+  /** Check already loaded messages without fetching their bodies or attachments again. */
+  async messageLifetimes(
+    channelId: string,
+    userId: string,
+    ids: string[],
+  ): Promise<MessageLifetime[]> {
+    if (!ids.length) return [];
+    const authorization = await this.senderAuthorization(userId);
+    const rows: MessageLifetime[] = [];
+    for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+      const { data, error } = await this.supabase
+        .from('chat_messages')
+        .select('id, created_at, deleted_at, expires_at')
+        .eq('channel_id', channelId)
+        .in('id', ids.slice(offset, offset + PAGE_SIZE))
+        .setHeader('Authorization', authorization)
+        .abortSignal(AbortSignal.timeout(8000));
+      if (error) throw error;
+      rows.push(...data);
+    }
+    return rows;
   }
 
   /** A location: liveMinutes null = this spot only; 15 or 60 = live (the app moves the pin). */

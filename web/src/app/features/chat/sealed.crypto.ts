@@ -192,7 +192,7 @@ export async function sealMessage(
 export async function openMessage(
   identity: Identity,
   user: string,
-  sender: PublicKeys,
+  sender: Pick<PublicKeys, 'sig'>,
   binding: Binding,
   envelope: string,
 ): Promise<unknown> {

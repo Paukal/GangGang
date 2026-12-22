@@ -8,6 +8,7 @@ import {
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { ChatPhotos, type LocalMedia } from './chat-photos';
@@ -26,8 +27,9 @@ import { linkParts } from './chat-text';
   template: `
     @if (content(); as item) {
       @if (item.earlierKey) {
-        <small>Signed with an earlier key</small>
-      } @else if (item.unverified) {
+        <small>Opened with an earlier key</small>
+      }
+      @if (item.unverified) {
         <small>Unverified sender key</small>
       }
       @if (media(); as files) {
@@ -114,6 +116,7 @@ export class SealedMessage {
     user: string;
     row: Message;
     revision: number;
+    verification: number;
   } | null>(null);
   protected readonly content = computed(() => {
     const opened = this.opened();
@@ -146,31 +149,52 @@ export class SealedMessage {
   protected readonly locked = signal(false);
   private generation = 0;
 
+  private resetContent() {
+    this.generation++;
+    for (const item of this.media() ?? []) URL.revokeObjectURL(item.url);
+    this.opened.set(null);
+    this.media.set(null);
+    this.loading.set(false);
+    this.failed.set(false);
+    this.locked.set(false);
+  }
+
   constructor() {
+    // Only identity, account and row changes invalidate the open files.
+    effect((onCleanup) => {
+      this.service.revision();
+      this.userId();
+      this.row();
+      onCleanup(() => this.resetContent());
+    });
     effect((onCleanup) => {
       this.service.readerRevision();
+      const verification = this.service.verificationRevision();
       const revision = this.service.revision();
       const user = this.userId();
       const row = this.row();
-      const generation = ++this.generation;
-      this.opened.set(null);
-      this.media.set(null);
-      this.loading.set(false);
-      this.failed.set(false);
-      this.locked.set(false);
-      onCleanup(() => {
-        this.generation++;
-        for (const item of this.media() ?? []) URL.revokeObjectURL(item.url);
-      });
       if (!user) return;
+      // A returning member's new pin must supersede a historical fallback.
+      const current = untracked(() => this.content());
+      if (
+        current &&
+        !current.historicalSender &&
+        untracked(this.opened)?.verification === verification
+      )
+        return;
+      let active = true;
+      onCleanup(() => (active = false));
       void this.service
         .open(user, row)
         .then((value) => {
-          if (this.generation === generation)
-            this.opened.set({ content: value, user, row, revision });
+          if (!active) return;
+          this.locked.set(false);
+          this.opened.set({ content: value, user, row, revision, verification });
         })
         .catch(() => {
-          if (this.generation === generation) this.locked.set(true);
+          if (!active) return;
+          this.resetContent();
+          this.locked.set(true);
         });
     });
   }
@@ -182,7 +206,7 @@ export class SealedMessage {
     this.loading.set(true);
     try {
       const blobs = await Promise.all(item.files.map((f) => this.service.download(user, f)));
-      if (generation !== this.generation || item !== this.content()) return;
+      if (generation !== this.generation || !this.content()) return;
       this.media.set(
         item.files.map((file, i) => ({
           url: URL.createObjectURL(blobs[i]),

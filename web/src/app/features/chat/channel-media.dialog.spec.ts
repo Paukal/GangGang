@@ -14,14 +14,16 @@ const legacy = { ...base, id: 'legacy', photos: [{ path: 'old', w: 1, h: 1 }] };
 const encrypted = { ...base, id: 'encrypted', payload: { sealed: 'ciphertext' } };
 const image = { path: 'new', mime: 'image/jpeg', w: 1, h: 1 };
 
-async function setup(expires?: string, page?: Promise<unknown[]>) {
+async function setup(expires?: string, page?: Promise<unknown[]>, clearsMessages = false) {
   const changes = new Subject<unknown>();
   const user = signal({ id: 'alice' });
   const revision = signal(0);
   const channelMediaMessages = vi
     .fn()
     .mockReturnValue(page ?? Promise.resolve([legacy, { ...encrypted, expires_at: expires }]));
-  const byIds = vi.fn().mockResolvedValue([legacy, { ...encrypted, expires_at: expires }]);
+  const messageLifetimes = vi
+    .fn()
+    .mockResolvedValue([legacy, { ...encrypted, expires_at: expires }]);
   let connection = (_connected: boolean) => {};
   const download = vi.fn().mockResolvedValue(new Blob(['demo']));
   const viewer = { close: vi.fn(), afterClosed: () => new Subject() };
@@ -30,7 +32,7 @@ async function setup(expires?: string, page?: Promise<unknown[]>) {
   const open = vi.fn().mockResolvedValue({ files: [image, { path: 'voice', mime: 'audio/webm' }] });
   TestBed.configureTestingModule({
     providers: [
-      { provide: MAT_DIALOG_DATA, useValue: { channelId: 'room', title: 'Room' } },
+      { provide: MAT_DIALOG_DATA, useValue: { channelId: 'room', title: 'Room', clearsMessages } },
       { provide: MatDialogRef, useValue: { close } },
       { provide: MatDialog, useValue: { open: display } },
       { provide: AuthService, useValue: { user } },
@@ -42,7 +44,7 @@ async function setup(expires?: string, page?: Promise<unknown[]>) {
             connection = onStatus;
             return changes;
           },
-          byIds,
+          messageLifetimes,
           photoUrl: async () => 'https://example.invalid/old.jpg',
         },
       },
@@ -63,7 +65,7 @@ async function setup(expires?: string, page?: Promise<unknown[]>) {
     download,
     display,
     changes,
-    byIds,
+    messageLifetimes,
     connection,
   };
 }
@@ -110,16 +112,16 @@ it('closes the media viewer when its source message is deleted', async () => {
 });
 
 it('closes the media viewer after reconnecting when its source was deleted offline', async () => {
-  const { dialog, byIds, connection, viewer } = await setup();
+  const { dialog, messageLifetimes, connection, viewer } = await setup();
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   try {
     await dialog['open'](dialog['photos']()[1]);
     connection(false);
-    expect(byIds).not.toHaveBeenCalled();
-    byIds.mockResolvedValue([legacy, { ...encrypted, deleted_at: now.toISOString() }]);
+    expect(messageLifetimes).not.toHaveBeenCalled();
+    messageLifetimes.mockResolvedValue([legacy, { ...encrypted, deleted_at: now.toISOString() }]);
     connection(true);
-    expect(byIds).toHaveBeenCalledWith('room', ['legacy', 'encrypted']);
+    expect(messageLifetimes).toHaveBeenCalledWith('room', 'alice', ['legacy', 'encrypted']);
     await vi.waitFor(() => expect(dialog['photos']().map((p) => p.path)).toEqual(['old']));
     expect(viewer.close).toHaveBeenCalled();
     expect(revoke).toHaveBeenCalledWith('blob:photo');
@@ -130,13 +132,13 @@ it('closes the media viewer after reconnecting when its source was deleted offli
 });
 
 it('drops cached thumbnails for messages missing when the tab becomes visible', async () => {
-  const { dialog, byIds } = await setup();
+  const { dialog, messageLifetimes } = await setup();
   await vi.waitFor(() => expect(dialog['urls']()['old']).toBeTruthy());
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   try {
-    byIds.mockResolvedValue([encrypted]);
+    messageLifetimes.mockResolvedValue([encrypted]);
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(byIds).not.toHaveBeenCalled();
+    expect(messageLifetimes).not.toHaveBeenCalled();
     visibility.mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.waitFor(() => expect(dialog['photos']().map((p) => p.path)).toEqual(['new']));
@@ -149,14 +151,16 @@ it('drops cached thumbnails for messages missing when the tab becomes visible', 
 it('checks a pending page before displaying it when the subscription reconnects', async () => {
   let resolvePage!: (rows: unknown[]) => void;
   const page = new Promise<unknown[]>((resolve) => (resolvePage = resolve));
-  const { dialog, byIds, connection } = await setup(undefined, page);
+  const { dialog, messageLifetimes, connection } = await setup(undefined, page);
   let resolveRows!: (rows: unknown[]) => void;
-  byIds.mockReturnValue(new Promise<unknown[]>((resolve) => (resolveRows = resolve)));
+  messageLifetimes.mockReturnValue(new Promise<unknown[]>((resolve) => (resolveRows = resolve)));
 
   connection(false);
   connection(true);
   resolvePage([legacy, encrypted]);
-  await vi.waitFor(() => expect(byIds).toHaveBeenCalledWith('room', ['legacy', 'encrypted']));
+  await vi.waitFor(() =>
+    expect(messageLifetimes).toHaveBeenCalledWith('room', 'alice', ['legacy', 'encrypted']),
+  );
   expect(dialog['photos']()).toEqual([]);
   resolveRows([legacy]);
   await vi.waitFor(() => expect(dialog['photos']().map((p) => p.path)).toEqual(['old']));
@@ -179,5 +183,28 @@ it('closes the media viewer when its source message expires', async () => {
     clock.mockRestore();
     create.mockRestore();
     revoke.mockRestore();
+  }
+});
+
+it('closes a photo after a bulk clear while the gallery stays open', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    const { fixture, dialog, messageLifetimes, viewer } = await setup(undefined, undefined, true);
+    await dialog['open'](dialog['photos']()[1]);
+    messageLifetimes.mockResolvedValue([legacy]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(messageLifetimes).toHaveBeenCalledWith('room', 'alice', ['legacy', 'encrypted']);
+    expect(dialog['photos']().map((p) => p.path)).toEqual(['old']);
+    expect(viewer.close).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith('blob:photo');
+    fixture.destroy();
+  } finally {
+    vi.useRealTimers();
+    create.mockRestore();
+    revoke.mockRestore();
+    visibility.mockRestore();
   }
 });

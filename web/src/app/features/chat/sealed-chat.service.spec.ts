@@ -4,6 +4,7 @@ import { afterAll, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
 import { SUPABASE } from '../../core/supabase';
 import { ChatData, type Message } from './chat.data';
+import { readDraft as readLegacyDraft, writeDraft as writeLegacyDraft } from './chat-storage';
 import { ChatKeyStore, SealedChatService } from './sealed-chat.service';
 import {
   createIdentity,
@@ -22,6 +23,16 @@ afterAll(() => vi.unstubAllGlobals());
 
 async function setup() {
   vi.stubGlobal('document', new EventTarget());
+  const legacy = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    get length() {
+      return legacy.size;
+    },
+    key: (index: number) => [...legacy.keys()][index] ?? null,
+    getItem: (key: string) => legacy.get(key) ?? null,
+    setItem: (key: string, value: string) => legacy.set(key, value),
+    removeItem: (key: string) => legacy.delete(key),
+  });
   const local = new Map<string, unknown>();
   const store = {
     async get(k: string[]) {
@@ -39,8 +50,9 @@ async function setup() {
     async deleteMatching(k: string[], v: string) {
       if ((await this.get(k)) === v) await this.delete(k);
     },
-    async putIfMissing(k: string[], v: unknown) {
-      if ((await this.get(k)) === undefined) await this.put(k, v);
+    async putIfMissing(k: string[], v: unknown, canInsert?: () => boolean) {
+      const key = k.join('/');
+      if (!local.has(key) && (canInsert?.() ?? true)) local.set(key, v);
     },
     async current(k: string[]) {
       return ((await this.get(k)) as { value: unknown }[] | undefined)?.[0]?.value;
@@ -105,6 +117,48 @@ it('sends to enrolled members and preserves the full roster for the server check
   );
 });
 
+it('migrates only on request and clears plaintext after persisting ciphertext', async () => {
+  const { service, local } = await setup();
+  writeLegacyDraft(alice, room, 'draft from the older app');
+  expect(await service.readDraft(alice, room)).toBe('');
+  expect(readLegacyDraft(alice, room)).toBe('draft from the older app');
+  expect(service.hasLegacyDraft(alice, room)).toBe(true);
+  expect(await service.restoreLegacyDraft(alice, room)).toBe('draft from the older app');
+  expect(readLegacyDraft(alice, room)).toBe('');
+  expect(local.get('draft/alice/room')).not.toContain('draft from the older app');
+  expect(await service.readDraft(alice, room)).toBe('draft from the older app');
+});
+
+it('preserves both drafts and restores the earlier one only on request after Send', async () => {
+  const { service } = await setup();
+  writeLegacyDraft(alice, room, 'draft written in another tab');
+  service.saveDraft(alice, room, 'current encrypted draft');
+  const snapshot = await service.submittedDraft(alice, room, 'current encrypted draft');
+  expect(await service.restoreLegacyDraft(alice, room)).toBe('');
+  expect(await service.readDraft(alice, room)).toBe('current encrypted draft');
+  expect(readLegacyDraft(alice, room)).toBe('draft written in another tab');
+  expect(snapshot).toBeDefined();
+  await service.clearSubmittedDraft(alice, room, snapshot!);
+  expect(await service.readDraft(alice, room)).toBe('');
+  expect(await service.restoreLegacyDraft(alice, room)).toBe('draft written in another tab');
+  expect(readLegacyDraft(alice, room)).toBe('');
+});
+
+it('skips old recovery codes and removes the account’s legacy drafts on Forget', async () => {
+  const { service, local } = await setup();
+  writeLegacyDraft(alice, room, 'ggrestore1.example');
+  writeLegacyDraft(alice, 'other', 'old private draft');
+  writeLegacyDraft(bob, room, 'another account draft');
+  expect(service.hasLegacyDraft(alice, room)).toBe(false);
+  expect(await service.restoreLegacyDraft(alice, room)).toBe('');
+  expect(local.has('draft/alice/room')).toBe(false);
+  await expect(service.restoreLegacyDraft(bob, room)).rejects.toThrow();
+  await service.forget(alice);
+  expect(readLegacyDraft(alice, room)).toBe('');
+  expect(readLegacyDraft(alice, 'other')).toBe('');
+  expect(readLegacyDraft(bob, room)).toBe('another account draft');
+});
+
 it('records first use separately from an explicit fingerprint comparison across chats', async () => {
   const { service, a, b, directory } = await setup();
   directory[bob] = b.keys;
@@ -124,6 +178,8 @@ it('records first use separately from an explicit fingerprint comparison across 
   } as unknown as Message;
   expect((await service.open(alice, row)).unverified).toBe(true);
   await service.verify(alice, bob, status.peers[0].fingerprint!, room);
+  expect(service.revision()).toBe(0);
+  expect(service.verificationRevision()).toBe(1);
   const other = await service.inspect(alice, 'another');
   expect(other.peers[0].verified).toBe(true);
   expect((await service.open(alice, row)).unverified).toBe(false);
@@ -321,4 +377,104 @@ it('keeps the approved audience when a parallel key dialog sees a new member key
   await expect(
     service.encrypt({ ...binding, channel_id: 'other' }, 'private', [], null, null, updated),
   ).rejects.toThrow('Refresh chat keys');
+});
+
+it('opens a departed sender’s signed history without trusting them for new messages', async () => {
+  const { service, a, b, directory, local } = await setup();
+  const context = { ...binding, sender_id: bob };
+  const sealed = await sealMessage(b, { [alice]: a.keys, [bob]: b.keys }, context, {
+    text: 'before leaving',
+    files: [],
+    size: null,
+  });
+  const row = {
+    ...context,
+    kind: 'user',
+    created_at: new Date().toISOString(),
+    payload: { sealed, sender_sig: b.keys.sig },
+  } as unknown as Message;
+  await expect(service.open(alice, row)).rejects.toThrow('Check chat keys');
+  delete directory[bob];
+  const status = await service.inspect(alice, room);
+  expect(await service.open(alice, row)).toMatchObject({
+    text: 'before leaving',
+    unverified: true,
+  });
+  expect(local.has('peer/alice/bob')).toBe(false);
+  expect((await service.encrypt(binding, 'next', [], null, null, status)).roster).toEqual({
+    alice: a.keys,
+  });
+  await expect(
+    service.open(alice, { ...row, payload: { sealed, sender_sig: a.keys.sig } }),
+  ).rejects.toThrow('Cannot open');
+  // A local pin always wins, even after the contact leaves again.
+  directory[bob] = (await createIdentity(bob)).identity.keys;
+  await service.inspect(alice, room);
+  await expect(service.open(alice, row)).rejects.toThrow('Cannot open');
+  delete directory[bob];
+  await service.inspect(alice, room);
+  await expect(service.open(alice, row)).rejects.toThrow('Cannot open');
+});
+
+it('bounds a stalled send and exposes the missing response as retryable', async () => {
+  const { service } = await setup();
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => (start = resolve));
+  const rpc = vi.spyOn(TestBed.inject(SUPABASE), 'rpc').mockReturnValue({
+    abortSignal: (signal: AbortSignal) => ({
+      setHeader: () =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () =>
+            resolve({ status: 0, error: { message: 'Timed out' } }),
+          );
+          start();
+        }),
+    }),
+  } as never);
+  try {
+    const row = {
+      ...binding,
+      kind: 'user',
+      payload: { sealed: 'sealed', deadline: Date.now() + 60_000 },
+    } as unknown as Message;
+    const pending = service.deliver(row);
+    await started;
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ status: 0 });
+  } finally {
+    timeout.mockRestore();
+    rpc.mockRestore();
+  }
+});
+
+it('stops waiting for an upload without preparing a message or caching the file', async () => {
+  const { service, upload, local } = await setup();
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => (start = resolve));
+  upload.mockImplementationOnce(() => {
+    start();
+    return new Promise(() => {});
+  });
+  const photo = {
+    blob: new Blob(['photo'], { type: 'image/jpeg' }),
+    width: 2,
+    height: 2,
+    ext: 'jpg' as const,
+  };
+  const status = await service.inspect(alice, room);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const result = expect(
+      service.encrypt(binding, '', [{ photo }], null, null, status),
+    ).rejects.toThrow('upload timed out');
+    await started;
+    await vi.advanceTimersByTimeAsync(120_000);
+    await result;
+    expect([...local.keys()].some((k) => k.startsWith('upload/'))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

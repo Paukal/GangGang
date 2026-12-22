@@ -93,8 +93,8 @@ export class ChannelEncryptionSettings {
       const confirmed = await confirmAction(this.dialog, {
         title: required ? 'Require encrypted messages?' : 'Allow unencrypted messages?',
         message: required
-          ? 'Older app versions and plaintext schedules will be unable to send to this channel. Earlier messages keep their current protection. You can reverse this setting.'
-          : 'Older app versions and plaintext schedules can send here again. Earlier encrypted messages stay encrypted.',
+          ? 'Older apps can’t send unencrypted messages here. Scheduled messages due while this is on will fail and won’t retry if you turn it off. Earlier messages keep their current protection.'
+          : 'Older apps and pending schedules can send here again. Failed schedules won’t retry. Earlier encrypted messages stay encrypted.',
         confirmLabel: required ? 'Require encryption' : 'Allow unencrypted',
         destructive: !required,
       });

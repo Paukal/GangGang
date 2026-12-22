@@ -10,6 +10,8 @@ import { SealedMessage } from './sealed-message';
 async function setup(content: Opened) {
   const user = signal({ id: 'alice' });
   const revision = signal(0);
+  const verificationRevision = signal(0);
+  const readerRevision = signal(0);
   const open = vi.fn().mockResolvedValue(content);
   const download = vi.fn().mockResolvedValue(new Blob());
   TestBed.configureTestingModule({
@@ -17,7 +19,7 @@ async function setup(content: Opened) {
       { provide: AuthService, useValue: { user } },
       {
         provide: SealedChatService,
-        useValue: { revision, readerRevision: signal(0), open, download },
+        useValue: { revision, readerRevision, verificationRevision, open, download },
       },
       { provide: ChatData, useValue: {} },
       {
@@ -33,7 +35,15 @@ async function setup(content: Opened) {
   fixture.detectChanges();
   await vi.waitFor(() => expect(fixture.componentInstance['content']()).toBe(content));
   fixture.detectChanges();
-  return { fixture, user, revision, open, component: fixture.componentInstance };
+  return {
+    fixture,
+    user,
+    revision,
+    readerRevision,
+    verificationRevision,
+    open,
+    component: fixture.componentInstance,
+  };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -63,6 +73,34 @@ it('keeps opened media when the same account receives a refreshed session', asyn
   expect(revoke).toHaveBeenCalledWith('blob:photo');
 });
 
+it('keeps an open photo through enrollment and verification but releases it on Forget', async () => {
+  const content = {
+    text: '',
+    size: null,
+    unverified: true,
+    files: [{ path: 'image', key: 'key', mime: 'image/webp', w: 1, h: 1 }],
+  };
+  const { fixture, readerRevision, verificationRevision, revision, open, component } =
+    await setup(content);
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  await component['showFiles'](content);
+  readerRevision.update((n) => n + 1);
+  fixture.detectChanges();
+  expect(open).toHaveBeenCalledOnce();
+  open.mockResolvedValue({ ...content, unverified: false });
+  verificationRevision.update((n) => n + 1);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(component['content']()?.unverified).toBe(false));
+  expect(component['media']()?.[0].url).toBe('blob:photo');
+  expect(revoke).not.toHaveBeenCalled();
+  open.mockRejectedValue(new Error('Forgot keys'));
+  revision.update((n) => n + 1);
+  fixture.detectChanges();
+  expect(component['media']()).toBeNull();
+  expect(revoke).toHaveBeenCalledWith('blob:photo');
+});
+
 it('renders ordinary links and withholds stale plaintext from the copy action', async () => {
   const text = 'See https://example.com and javascript:alert(1)';
   const { fixture, revision, component } = await setup({ text, files: [], size: null });
@@ -82,4 +120,19 @@ it.each([null, 3])('renders club emoji with size %s', async (size) => {
   expect(image?.closest('[data-size]')?.getAttribute('data-size') ?? null).toBe(
     size === null ? null : String(size),
   );
+});
+
+it('rechecks a departed sender’s history when the roster gains a key', async () => {
+  const { fixture, readerRevision, open, component } = await setup({
+    text: 'past',
+    files: [],
+    size: null,
+    unverified: true,
+    historicalSender: true,
+  });
+  open.mockRejectedValueOnce(new Error('Different key'));
+  readerRevision.update((n) => n + 1);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(component['locked']()).toBe(true));
+  expect(component.copyableText()).toBeNull();
 });

@@ -41,6 +41,8 @@ async function setup(shared = false) {
   const clearDraft = vi.fn();
   const secure = {
     revision: signal(0),
+    verificationRevision: signal(0),
+    hasLocalKeys: vi.fn().mockResolvedValue(true),
     releaseUploads: vi.fn(),
     recover: vi.fn().mockResolvedValue({ text: 'queued', media: [] }),
     submittedDraft: async () => 'encrypted-snapshot',
@@ -54,11 +56,14 @@ async function setup(shared = false) {
     deliver: send,
     saveDraft,
     readDraft: async (): Promise<string> => (shared ? 'previous draft' : ''),
+    hasLegacyDraft: vi.fn().mockReturnValue(false),
+    restoreLegacyDraft: vi.fn().mockResolvedValue('earlier draft'),
   };
   const empty = async () => [];
   const typing = vi.fn();
   const chat = {
     byIds: vi.fn().mockResolvedValue([]),
+    messageLifetimes: vi.fn().mockResolvedValue([]),
     byClientId: vi.fn().mockResolvedValue(null),
     channelBySlug: async () => ({ id: 'room', club_id: 'club', slug: 'general' }),
     messages: vi.fn().mockResolvedValue([]),
@@ -123,6 +128,21 @@ async function setup(shared = false) {
 describe('encrypted chat composer', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('offers the earlier draft only in an empty composer and restores it on request', async () => {
+    const { page, secure } = await setup();
+    secure.hasLegacyDraft.mockReturnValue(true);
+    const body = page['form'].controls.body;
+    body.setValue('current draft');
+    expect(page['showLegacyDraftRestore']()).toBe(false);
+    await page['restoreLegacyDraft']();
+    expect(secure.restoreLegacyDraft).not.toHaveBeenCalled();
+    body.setValue('');
+    expect(page['showLegacyDraftRestore']()).toBe(true);
+    await page['restoreLegacyDraft']();
+    expect(secure.restoreLegacyDraft).toHaveBeenCalledWith('alice', 'room', expect.any(Function));
+    expect(body.value).toBe('earlier draft');
+  });
+
   it('refreshes keys once for a burst of messages from a newly enrolled sender', async () => {
     const { page, secure } = await setup();
     const inspect = vi.spyOn(secure, 'inspect');
@@ -164,6 +184,23 @@ describe('encrypted chat composer', () => {
     expect(page['form'].controls.body.value).toBe('in progress');
   });
 
+  it('removes confirmed posts even if a follow-up read fails, keeping later arrivals', async () => {
+    const { page, chat } = await setup();
+    page['channel'].update((c) => ({ ...c!, kind: 'announcements' }));
+    const post = { id: 'old', channel_id: 'room' } as Message;
+    const later = { ...post, id: 'later' };
+    page['messages'].set([post]);
+    vi.spyOn(page['dialog'], 'open').mockReturnValue({ afterClosed: () => of(true) } as never);
+    chat.clearChannel.mockImplementationOnce(async () => {
+      page['messages'].update((rows) => [...rows, later]);
+      return 1;
+    });
+    chat.messageLifetimes.mockRejectedValue(new Error('offline'));
+    await page['clearChat']();
+    expect(page['messages']()).toEqual([later]);
+    expect(chat.messageLifetimes).toHaveBeenCalledWith('room', 'alice', ['later']);
+  });
+
   it('stops a pending clear or wallpaper confirmation if the account switches', async () => {
     const { page, chat, user } = await setup();
     page['channel'].update((c) => ({ ...c!, kind: 'announcements' }));
@@ -174,6 +211,72 @@ describe('encrypted chat composer', () => {
     await Promise.all([clear, change]);
     expect(chat.clearChannel).not.toHaveBeenCalled();
     expect(chat.setChannelWallpaper).not.toHaveBeenCalled();
+  });
+
+  it('prunes remotely cleared posts, quotes and pins but keeps queued and newly arrived work', async () => {
+    const { page, chat } = await setup();
+    page['channel'].update((c) => ({ ...c!, clears_each_turn: true }));
+    const row = {
+      id: 'old',
+      channel_id: 'room',
+      created_at: '2026-01-01T10:00:00Z',
+      updated_at: '2026-01-01T10:00:00Z',
+      kind: 'user',
+      payload: { sealed: 'message' },
+    } as unknown as Message;
+    const quote = { ...row, id: 'quote' };
+    const pin = { ...row, id: 'pin' };
+    const queued = { ...row, id: 'queued', pending: true };
+    page['messages'].set([row, queued]);
+    page['pins'].set([pin]);
+    page['extraQuoted'].set(new Map([[quote.id, quote]]));
+    page['replyingTo'].set(quote);
+    let finish!: (rows: Message[]) => void;
+    chat.messageLifetimes.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+
+    const checking = page['backfill']('room');
+    expect(chat.messageLifetimes).toHaveBeenCalledWith('room', 'alice', ['old', 'pin', 'quote']);
+    const arrived = { ...row, id: 'new', created_at: '2026-01-01T11:00:00Z' };
+    page['upsert'](arrived);
+    finish([]);
+    await checking;
+
+    expect(page['messages']()).toEqual([queued, arrived]);
+    expect(page['pins']()).toEqual([]);
+    expect(page['quoted']().has(quote.id)).toBe(false);
+    expect(page['replyingTo']()).toBeNull();
+    page['upsert'](row);
+    expect(page['messages']()).toEqual([queued, arrived]);
+  });
+
+  it('ignores a clear check result from another account', async () => {
+    const { page, chat, user } = await setup();
+    page['channel'].update((c) => ({ ...c!, kind: 'announcements' }));
+    const saved = { id: 'same-message' } as Message;
+    page['messages'].set([saved]);
+    let finish!: (rows: Message[]) => void;
+    chat.messageLifetimes.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const checking = page['checkForClearedMessages']('room');
+    user.set({ id: 'bob' });
+    finish([]);
+    await checking;
+    expect(page['messages']()).toEqual([saved]);
+  });
+
+  it('probes just the oldest message in a long chat until a clear is detected', async () => {
+    const { page, chat } = await setup();
+    page['channel'].update((c) => ({ ...c!, clears_each_turn: true }));
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      id: 'm' + i,
+      created_at: new Date(i * 1000).toISOString(),
+    })) as Message[];
+    page['messages'].set(rows);
+    chat.messageLifetimes.mockResolvedValueOnce([rows[0]]);
+    await page['checkForClearedMessages']('room');
+    expect(chat.messageLifetimes.mock.calls).toEqual([['room', 'alice', [rows[0].id]]]);
+    chat.messageLifetimes.mockResolvedValueOnce([]).mockResolvedValueOnce(rows.slice(50));
+    await page['checkForClearedMessages']('room');
+    expect(page['messages']()).toEqual(rows.slice(50));
   });
 
   it('rejects stale input before the account-change effect clears the form', async () => {
@@ -564,6 +667,35 @@ describe('encrypted chat composer', () => {
     expect(page['form'].controls.body.value).toBe('');
   });
 
+  it('hides an open draft and drops previews on Forget even if the roster stalls', async () => {
+    const { page, secure, fixture } = await setup();
+    page['form'].controls.body.setValue('unlocked text');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', { revokeObjectURL: revoke });
+    page['picked'].set([
+      { url: 'blob:private', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+    ]);
+    secure.hasLocalKeys.mockResolvedValue(false);
+    const inspect = vi.spyOn(secure, 'inspect').mockReturnValue(new Promise(() => {}));
+    secure.revision.update((n) => n + 1);
+    fixture.detectChanges();
+    expect(page['keysReady']()).toBe(false);
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+    expect(page['form'].controls.body.value).toBe('');
+    expect(page['picked']()).toEqual([]);
+    expect(revoke).toHaveBeenCalledWith('blob:private');
+    expect(secure.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('preserves ordinary edits when a peer verification refreshes the keys', async () => {
+    const { page, secure, fixture } = await setup();
+    page['form'].controls.body.setValue('unfinished');
+    secure.verificationRevision.update((n) => n + 1);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['keysReady']()).toBe(true));
+    expect(page['form'].controls.body.value).toBe('unfinished');
+  });
+
   it('closes a recovered composer on key invalidation and keeps failed DMs reviewable', async () => {
     const { page, send, secure, fixture } = await setup();
     page['form'].controls.body.setValue('queued');
@@ -574,6 +706,12 @@ describe('encrypted chat composer', () => {
     const failed = page['messages']()[0];
     await page['recoverFailed'](failed);
     expect(page['form'].controls.body.value).toBe('queued');
+    page['form'].controls.body.setValue('editing after a failed send');
+    secure.verificationRevision.update((n) => n + 1);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(page['form'].controls.body.value).toBe('editing after a failed send');
+    expect(page['reviewed']()).toBe(failed);
     secure.revision.update((n) => n + 1);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -701,6 +839,15 @@ describe('encrypted chat composer', () => {
       page['form'].controls.body.setValue('just me');
       vi.spyOn(page['dialog'], 'open').mockReturnValue({ afterClosed: () => of(true) } as never);
       const sending = page.submit();
+      expect(page['dialog'].open).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            confirmLabel: 'Post to group',
+            message: expect.stringContaining('may get an alert'),
+          }),
+        }),
+      );
       page['status'].set({
         ...approved,
         peers: [{ ...missing, fingerprint: joined ? 'new' : null }],

@@ -360,7 +360,7 @@ export class ChatKeysDialog {
       const confirmed = await confirmAction(this.dialog, {
         title: 'Forget chat keys on this device?',
         message:
-          'This erases all chat keys on this browser, including older keys you cannot recover. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.',
+          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.',
         confirmLabel: 'Forget keys',
         destructive: true,
       });

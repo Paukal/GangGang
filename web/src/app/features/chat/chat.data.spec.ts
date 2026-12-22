@@ -217,3 +217,36 @@ it('uses separate media and pagination filters on the same query', async () => {
   ]);
   expect(query.get('order')).toBe('created_at.desc,id.desc');
 });
+
+it('checks message lifetimes in bounded batches under one account', async () => {
+  const requests: { query: URLSearchParams; authorization: string | null }[] = [];
+  const client = createClient('https://example.supabase.co', 'placeholder', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: {
+      fetch: async (url, init) => {
+        requests.push({
+          query: new URL(String(url)).searchParams,
+          authorization: new Headers(init?.headers).get('Authorization'),
+        });
+        return Response.json([{ id: String(requests.length) }]);
+      },
+    },
+  });
+  vi.spyOn(client.auth, 'getSession').mockResolvedValue({
+    data: { session: { user: { id: 'alice' }, access_token: 'alice-test-token' } as Session },
+    error: null,
+  });
+  const injector = Injector.create({ providers: [{ provide: SUPABASE, useValue: client }] });
+  const chat = runInInjectionContext(injector, () => new ChatData());
+  const ids = Array.from({ length: 41 }, (_, i) => 'm' + i);
+  expect(await chat.messageLifetimes('room', 'alice', ids)).toEqual([{ id: '1' }, { id: '2' }]);
+  expect(requests.map(({ query }) => query.get('id'))).toEqual([
+    `in.(${ids.slice(0, 40).join(',')})`,
+    'in.(m40)',
+  ]);
+  for (const { query, authorization } of requests) {
+    expect(query.get('select')).toBe('id,created_at,deleted_at,expires_at');
+    expect(query.get('channel_id')).toBe('eq.room');
+    expect(authorization).toBe('Bearer alice-test-token');
+  }
+});

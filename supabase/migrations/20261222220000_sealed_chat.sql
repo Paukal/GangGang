@@ -331,7 +331,10 @@ begin
 
   -- A reply's FK becomes NULL when the parent expires. Preserve its original
   -- signed context so the remaining envelope can still be authenticated.
+  -- A recipient may open history for the first time after the sender leaves.
+  -- Save only the signing public key from the locked, validated roster.
   new.payload := jsonb_build_object('sealed', v_request->'sealed', 'paths', v_request->'paths',
+                                    'sender_sig', v_roster->(new.sender_id::text)->'sig',
                                     'reply_to', new.reply_to);
   return new;
 end;
@@ -383,7 +386,8 @@ begin
   -- retry can recover a lost response after a recipient leaves or rotates keys.
   if v_msg.channel_id is distinct from p_channel_id or v_msg.client_id is distinct from p_client_id
      or v_msg.sender_id is distinct from auth.uid()
-     or v_msg.payload is distinct from jsonb_build_object(
+     -- The signing key was added at commit, not supplied in the retry.
+     or (v_msg.payload - 'sender_sig') is distinct from jsonb_build_object(
        'sealed', p_envelope, 'paths', p_paths, 'reply_to', p_reply_to) then
     raise exception 'Duplicate request' using errcode = '42501';
   end if;

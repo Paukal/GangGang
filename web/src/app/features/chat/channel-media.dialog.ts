@@ -28,6 +28,7 @@ export interface ChannelMediaData {
   title: string;
   direct?: boolean;
   expiresAt?: string | null;
+  clearsMessages?: boolean;
 }
 
 const PAGE = 30;
@@ -199,7 +200,14 @@ export class ChannelMediaDialog {
       if (document.visibilityState === 'visible') this.refresh();
     };
     document.addEventListener('visibilitychange', resume);
+    const heartbeat = this.data.clearsMessages
+      ? setInterval(() => {
+          if (document.visibilityState === 'visible' && !this.revalidations.size)
+            this.refresh(true);
+        }, 20_000)
+      : undefined;
     this.destroy.onDestroy(() => {
+      clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', resume);
       this.clear();
     });
@@ -256,7 +264,8 @@ export class ChannelMediaDialog {
       this.deadline = setTimeout(() => this.prune(), Math.min(until, 2_147_483_647));
   }
 
-  private refresh() {
+  private refresh(probeOldest = false) {
+    if (!this.user || !this.active(this.generation)) return;
     this.refreshVersion++;
     const ids = [
       ...new Set([
@@ -265,19 +274,22 @@ export class ChannelMediaDialog {
       ]),
     ].filter((id) => !this.deleted.has(id));
     if (!ids.length) return;
-    const refresh = this.revalidate(ids, this.generation).finally(() => {
+    const probe = probeOldest && ids.length > PAGE ? ids.at(-1) : undefined;
+    const refresh = this.revalidate(this.user, ids, this.generation, probe).finally(() => {
       this.revalidations.delete(refresh);
     });
     this.revalidations.add(refresh);
   }
 
-  private async revalidate(ids: string[], generation: number) {
+  private async revalidate(user: string, ids: string[], generation: number, probe?: string) {
     try {
-      const batches: Promise<Message[]>[] = [];
-      for (let offset = 0; offset < ids.length; offset += PAGE) {
-        batches.push(this.chat.byIds(this.data.channelId, ids.slice(offset, offset + PAGE)));
+      // Photos and pending rows are in newest-first order. A bulk clear
+      // removes a prefix of older messages, so check the last photo first.
+      if (probe) {
+        const rows = await this.chat.messageLifetimes(this.data.channelId, user, [probe]);
+        if (!this.active(generation) || rows.some((row) => !row.deleted_at)) return;
       }
-      const rows = (await Promise.all(batches)).flat();
+      const rows = await this.chat.messageLifetimes(this.data.channelId, user, ids);
       if (!this.active(generation)) return;
       const now = chatNow();
       const available = new Set(
@@ -337,7 +349,7 @@ export class ChannelMediaDialog {
     }
   }
 
-  private expiration(row: Message) {
+  private expiration(row: Pick<Message, 'created_at' | 'expires_at'>) {
     return Math.min(
       row.expires_at ? Date.parse(row.expires_at) : Infinity,
       this.data.expiresAt ? Date.parse(this.data.expiresAt) : Infinity,

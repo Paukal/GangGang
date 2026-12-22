@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(105);
+select plan(106);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000043' || suffix)::uuid
@@ -202,6 +202,9 @@ select throws_ok($$ select pg_temp.send('01',current_setting('test.roster')::jso
   '42501', null, 'retry attachment paths must match exactly');
 select pg_temp.login('a1');
 select public.set_channel_access(pg_temp.ch('private'), array[pg_temp.ident('c1')]);
+select pg_temp.login('c1');
+select is((select payload->'sender_sig' from public.chat_messages where client_id = pg_temp.ident('01')),
+  pg_temp.bundle('b')->'sig', 'a recipient still sees the original public signing key after the sender leaves');
 select pg_temp.login('b1');
 select throws_ok($$ select pg_temp.send('01',current_setting('test.roster')::jsonb,array[pg_temp.path('01')]) $$,
   '42501', null, 'a removed sender cannot recover a message by retrying');
@@ -232,7 +235,8 @@ select pg_temp.login('b1');
 select public.cancel_scheduled_message((select id from public.chat_scheduled_messages where body='legacy draft'));
 select is((select count(*) from public.chat_scheduled_messages),0::bigint,'the author can remove blocked drafts');
 select ok((select body = 'Encrypted message' and photos = '[]' and cardinality(mentions) = 0
-    and payload = jsonb_build_object('sealed','header.envelope.signature','paths',array[pg_temp.path('01')],'reply_to',null)
+    and payload = jsonb_build_object('sealed','header.envelope.signature','paths',array[pg_temp.path('01')],
+        'reply_to',null,'sender_sig',pg_temp.bundle('b')->'sig')
   from public.chat_messages where client_id = pg_temp.ident('01')), 'only the generic body and sealed payload are stored');
 select is((select c->'last_message'->>'body' from jsonb_array_elements(public.chat_overview(pg_temp.ident('f0'))) c
            where c->>'slug'='private'), 'Encrypted message', 'overview contains no envelope');

@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from './chat.data';
 import {
   clearDraft,
+  clearMatchingLegacyDraft,
   outboxAdd,
   outboxFor,
   outboxRemove,
   outboxSubmittedDrafts,
   purgeLegacyDrafts,
+  purgeAccountLegacyDrafts,
   readDraft,
   writeDraft,
 } from './chat-storage';
@@ -87,6 +89,22 @@ describe('chat storage', () => {
     expect(localStorage.getItem('gg-draft:settings')).toBe('Other local value');
     expect(localStorage.getItem('gg-outbox')).toBe('[]');
     expect(readDraft('alice', general)).toBe('Current draft');
+  });
+
+  it('clears only unchanged migrated drafts and purges only the owner’s legacy drafts', () => {
+    writeDraft('alice', 'chat', 'new edit');
+    writeDraft('alice', 'other', 'unsent');
+    writeDraft('bob', 'chat', 'different account');
+    const sealed = 'gg-sealed-outbox:alice';
+    localStorage.setItem(sealed, '[]');
+    clearMatchingLegacyDraft('alice', 'chat', 'stale edit');
+    expect(readDraft('alice', 'chat')).toBe('new edit');
+    clearMatchingLegacyDraft('alice', 'chat', 'new edit');
+    expect(readDraft('alice', 'chat')).toBe('');
+    purgeAccountLegacyDrafts('alice');
+    expect(readDraft('alice', 'other')).toBe('');
+    expect(readDraft('bob', 'chat')).toBe('different account');
+    expect(localStorage.getItem(sealed)).toBe('[]');
   });
 
   it('deduplicates within one account and does not persist local state', () => {

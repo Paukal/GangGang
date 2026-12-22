@@ -68,6 +68,25 @@ export function clearDraft(userId: string, channelId: string): void {
   writeDraft(userId, channelId, '');
 }
 
+export function clearMatchingLegacyDraft(userId: string, channelId: string, text: string): void {
+  if (text && readDraft(userId, channelId) === text) clearDraft(userId, channelId);
+}
+
+export function purgeAccountLegacyDrafts(userId: string): void {
+  if (!userId) return;
+  try {
+    const prefix = `gg-draft:${userId}:`;
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // Local storage can be unavailable.
+  }
+}
+
 function outboxKey(userId: string): string {
   // A 7.9 tab would send the placeholder as plaintext, then delete the envelope.
   return `gg-sealed-outbox:${userId}`;

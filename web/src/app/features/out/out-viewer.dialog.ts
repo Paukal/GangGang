@@ -351,6 +351,18 @@ export class OutViewerDialog {
     return s ? (this.outs.active().find((x) => x.id === s.id) ?? s) : null;
   });
   protected readonly photoUrl = signal<string | null>(null);
+  private readonly photo = computed(
+    () => {
+      const status = this.status();
+      const photo = status?.photo as { path: string; bucket?: string } | null;
+      if (!status || !photo?.path) return null;
+      return { id: status.id, path: photo.path, bucket: photo.bucket, until: status.until };
+    },
+    {
+      equal: (a, b) =>
+        a?.id === b?.id && a?.path === b?.path && a?.bucket === b?.bucket && a?.until === b?.until,
+    },
+  );
 
   constructor() {
     const viewer = this.me();
@@ -364,10 +376,9 @@ export class OutViewerDialog {
         this.ref.close();
         return;
       }
-      const status = this.status();
-      const photo = status?.photo as { path: string; bucket?: string } | null;
-      if (!status || !photo?.path) return;
-      const expires = Date.parse(status.until);
+      const photo = this.photo();
+      if (!photo) return;
+      const expires = Date.parse(photo.until);
       if (photo.bucket === 'out-photos' && (!isActive() || !(expires > Date.now()))) return;
       let active = true;
       let local: string | undefined;
@@ -383,17 +394,17 @@ export class OutViewerDialog {
         clearTimeout(timeout);
         clear();
       });
+      const current = () => active && this.me() === viewer && this.photo() === photo;
       if (photo.bucket === 'out-photos') {
         void this.outs.statusPhoto(photo.path).then((blob) => {
-          if (!active || !blob || this.me() !== viewer || !(expires > Date.now()) || !isActive())
-            return;
+          if (!blob || !current() || !(expires > Date.now()) || !isActive()) return;
           local = URL.createObjectURL(blob);
           this.photoUrl.set(local);
         });
       } else {
         // Older statuses share the photo with their Meet chat post.
         void this.chat.photoUrl(photo.path).then((url) => {
-          if (active) this.photoUrl.set(url);
+          if (current()) this.photoUrl.set(url);
         });
       }
     });
