@@ -162,6 +162,29 @@ export async function fingerprint(user: string, keys: PublicKeys): Promise<strin
   return base64url.encode(new Uint8Array(hash));
 }
 
+// A first-use recovery code stays encrypted for this device's chat identity until
+// the member saves it. It is never a chat message or part of the server backup.
+const RECOVERY_TYPE = 'ganggang-local-recovery-v1';
+export async function protectRecovery(user: string, keys: PublicKeys, code: string) {
+  return new CompactEncrypt(encoder.encode(code))
+    .setProtectedHeader({ alg: WRAP, enc: CONTENT, typ: RECOVERY_TYPE, sub: user })
+    .encrypt(publicKey(keys.enc));
+}
+
+export async function readRecovery(user: string, identity: Identity, wrapped: string) {
+  const { plaintext, protectedHeader: header } = await compactDecrypt(
+    wrapped,
+    identity.encPrivate,
+    wrappedOptions,
+  );
+  if (header.typ !== RECOVERY_TYPE || header['sub'] !== user)
+    throw new Error('Invalid recovery context');
+  const code = decoder.decode(plaintext);
+  if (!code.startsWith(RECOVERY_PREFIX)) throw new Error('Invalid recovery code');
+  keyBytes(code.slice(RECOVERY_PREFIX.length));
+  return code;
+}
+
 export async function sealMessage(
   identity: Identity,
   roster: Roster,

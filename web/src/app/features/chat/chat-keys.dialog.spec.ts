@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef, MatDialogState } from '@angular/material/dialog';
 import { By } from '@angular/platform-browser';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
@@ -16,10 +16,15 @@ async function setup(
   status: KeyStatus | null,
   localKeys = status?.unlocked ?? false,
   details?: Channel,
+  channel: string | null = 'room',
 ) {
   const active = signal(true);
   const save = vi.fn().mockResolvedValue(undefined);
   const service = {
+    revision: signal(0),
+    localRecoveryPrint: vi.fn().mockResolvedValue('current'),
+    ensureChatKey: vi.fn().mockResolvedValue(undefined),
+    recoveryRevision: signal(0),
     inspect: status
       ? vi.fn().mockResolvedValue(status)
       : vi.fn().mockRejectedValue(new Error('offline')),
@@ -27,13 +32,21 @@ async function setup(
     forget: vi.fn().mockResolvedValue(undefined),
     prepare: vi.fn().mockResolvedValue({ code: 'example-code', save }),
     verify: vi.fn().mockResolvedValue(undefined),
+    revealRecovery: vi.fn().mockResolvedValue('demo-recovery-code'),
+    confirmRecovery: vi.fn().mockResolvedValue(undefined),
   };
-  const ref = { getState: () => MatDialogState.OPEN, close: vi.fn(), disableClose: false };
+  const closing = new Subject<void>();
+  const ref = {
+    getState: () => MatDialogState.OPEN,
+    close: vi.fn(),
+    disableClose: false,
+    beforeClosed: () => closing,
+  };
   const modeChanged = vi.fn();
   const setChannelSealedOnly = vi.fn();
   const data: ChatKeysData = {
     user: 'alice',
-    channel: 'room',
+    channel,
     nameOf: (user) => user,
     active,
     details,
@@ -75,6 +88,7 @@ async function setup(
     fixture,
     setChannelSealedOnly,
     modeChanged,
+    closing,
   };
 }
 
@@ -85,6 +99,86 @@ const unregistered: KeyStatus = {
   expected: null,
   peers: [],
 };
+
+const pendingRecovery: KeyStatus = {
+  ...unregistered,
+  registered: true,
+  unlocked: true,
+  expected: 'current',
+  fingerprint: 'current',
+  recoveryPending: true,
+};
+
+it('reveals the pending recovery code on request and requires acknowledgement before completion', async () => {
+  const { dialog, service, fixture } = await setup(pendingRecovery);
+  expect(fixture.nativeElement.textContent).toContain('Show recovery code');
+  expect(fixture.nativeElement.textContent).not.toContain('demo-recovery-code');
+  expect(service.revealRecovery).not.toHaveBeenCalled();
+  await dialog['showRecovery']();
+  fixture.detectChanges();
+  expect(service.revealRecovery).toHaveBeenCalledExactlyOnceWith('alice', 'current');
+  expect(fixture.nativeElement.textContent).toContain('demo-recovery-code');
+
+  await dialog['prepareKey'](true);
+  await dialog['forgetKey']();
+  await dialog['finishRecovery']();
+  expect(service.prepare).not.toHaveBeenCalled();
+  expect(service.forget).not.toHaveBeenCalled();
+  expect(service.confirmRecovery).not.toHaveBeenCalled();
+
+  dialog['recoverySaved'].set(true);
+  await dialog['finishRecovery']();
+  fixture.detectChanges();
+  expect(service.confirmRecovery).toHaveBeenCalledExactlyOnceWith('alice', 'current');
+  expect(fixture.nativeElement.textContent).not.toContain('demo-recovery-code');
+  expect(fixture.nativeElement.textContent).not.toContain('Show recovery code');
+});
+
+it.each(['revision', 'recoveryRevision'] as const)(
+  'drops a late disclosure after %s changes',
+  async (change) => {
+    const { dialog, service, fixture } = await setup(pendingRecovery);
+    let release!: (code: string) => void;
+    service.revealRecovery.mockReturnValueOnce(
+      new Promise<string>((resolve) => (release = resolve)),
+    );
+    const pending = dialog['showRecovery']();
+    service[change].set(1);
+    release('late-code');
+    await pending;
+    fixture.detectChanges();
+    expect(dialog['revealedCode']()).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('late-code');
+  },
+);
+
+it('clears a revealed code on refresh, session change, and dismissal', async () => {
+  const { dialog, fixture, active, closing } = await setup(pendingRecovery);
+  await dialog['showRecovery']();
+  await dialog['refresh']();
+  expect(dialog['revealedCode']()).toBeNull();
+  await dialog['showRecovery']();
+  active.set(false);
+  fixture.detectChanges();
+  expect(dialog['revealedCode']()).toBeNull();
+  active.set(true);
+  await dialog['showRecovery']();
+  expect(dialog['revealedCode']()).toBe('demo-recovery-code');
+  closing.next();
+  expect(dialog['revealedCode']()).toBeNull();
+});
+
+it('removes the recovery prompt when another tab confirms that the code was saved', async () => {
+  const { dialog, service, fixture } = await setup(pendingRecovery);
+  await dialog['showRecovery']();
+  service.inspect.mockResolvedValue({ ...pendingRecovery, recoveryPending: false });
+  service.recoveryRevision.update((value) => value + 1);
+  expect(dialog['revealedCode']()).toBeNull();
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(dialog['status']()?.recoveryPending).toBe(false));
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).not.toContain('Show recovery code');
+});
 
 it('holds the dialog open while saving and keeps the new mode after backing out of key creation', async () => {
   const channel = {
@@ -203,4 +297,29 @@ it('requires a current local identity before offering replacement', async () => 
   expect(fixture.nativeElement.textContent).not.toContain('Replace chat key');
   await dialog['prepareKey'](true);
   expect(service.prepare).not.toHaveBeenCalled();
+});
+
+it('saves recovery from the app reminder without exposing chat controls or needing a roster', async () => {
+  const { dialog, service, fixture, ref } = await setup(pendingRecovery, true, undefined, null);
+  expect(service.inspect).not.toHaveBeenCalled();
+  expect(fixture.nativeElement.textContent).not.toContain('Replace chat key');
+  expect(fixture.nativeElement.textContent).not.toContain('Forget keys');
+  await dialog['showRecovery']();
+  dialog['recoverySaved'].set(true);
+  await dialog['finishRecovery']();
+  expect(service.confirmRecovery).toHaveBeenCalledWith('alice', 'current');
+  expect(ref.close).toHaveBeenCalled();
+});
+
+it('offers a retry instead of asking for a code before first registration is confirmed', async () => {
+  const { dialog, service, fixture } = await setup(
+    { ...unregistered, registered: true, setupPending: true },
+    true,
+  );
+  expect(fixture.nativeElement.textContent).toContain('Finish setting up chat');
+  expect(fixture.nativeElement.textContent).not.toContain('Restore chat key');
+  service.inspect.mockResolvedValue(pendingRecovery);
+  await dialog['refresh']();
+  expect(service.ensureChatKey).toHaveBeenCalledWith('alice');
+  expect(dialog['status']()?.recoveryPending).toBe(true);
 });

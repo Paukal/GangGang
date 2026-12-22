@@ -16,7 +16,11 @@ import {
   readDraft as readLegacyDraft,
 } from './chat-storage';
 
+export class RecoveryKeyChanged extends Error {}
+
 export interface KeyStatus {
+  recoveryPending?: boolean;
+  setupPending?: boolean;
   registered: boolean;
   expected: string | null;
   unlocked: boolean;
@@ -82,6 +86,8 @@ export function isSealed(row: Message): boolean {
 
 type Directory = Record<string, PublicKeys | null>;
 type Backup = { keys: PublicKeys; backup: string };
+type LocalRecovery = { print: string; wrapped: string };
+type FirstKey = LocalRecovery & { identity: Identity; backup: string };
 // Identities belong to accounts. First use records continuity, never verification.
 const pinId = (user: string, peer: string) => ['peer', user, peer];
 const verifiedId = (user: string, peer: string) => ['verified', user, peer];
@@ -117,24 +123,73 @@ export class ChatKeyStore {
     });
   }
 
+  // The winner is shared by every tab. Commit first, then read the keys back
+  // from IndexedDB before registering anything on the server.
+  async stageFirst(user: string, generation: number, candidate: FirstKey) {
+    await this.request('readwrite', (store) => {
+      const version = store.get(['generation', user]);
+      const own = store.get(['identity', user]);
+      const key = ['enrollment', user];
+      const existing = store.get(key);
+      existing.onsuccess = () => {
+        if ((version.result ?? 0) !== generation || own.result || existing.result) return;
+        try {
+          store.add(candidate, key);
+        } catch {
+          store.transaction.abort();
+        }
+      };
+      return existing;
+    });
+  }
+
+  private async removeMatchingPrint(key: string[], print: string) {
+    await this.request('readwrite', (store) => {
+      const row = store.get(key);
+      row.onsuccess = () => {
+        if (row.result?.print === print) store.delete(key);
+      };
+      return row;
+    });
+  }
+  discardSetup(user: string, print: string) {
+    return this.removeMatchingPrint(['enrollment', user], print);
+  }
+  clearRecovery(user: string, print: string) {
+    return this.removeMatchingPrint(['recovery', user], print);
+  }
+
   // Keep old keys for reading history on this browser. Only the current
   // version may be used for sending. Rotation is atomic across tabs.
-  async remember<T>(key: string[], value: T, print: string, generation?: number) {
+  async remember<T>(
+    key: string[],
+    value: T,
+    print: string,
+    generation?: number,
+    recovery?: LocalRecovery,
+  ) {
     const db = await this.database();
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction('keys', 'readwrite');
       const store = tx.objectStore('keys');
       const versionKey = ['generation', key[1]];
       const version = generation === undefined ? undefined : store.get(versionKey);
+      const staged = recovery ? store.get(['enrollment', key[1]]) : undefined;
       const previous = store.get(key);
       previous.onsuccess = () => {
         if (generation !== undefined) {
-          if ((version?.result ?? 0) !== generation) {
+          if (
+            (version?.result ?? 0) !== generation ||
+            (recovery && (previous.result || staged?.result?.print !== print))
+          ) {
             reject(new Error('Local chat keys changed. Refresh first.'));
             tx.abort();
             return;
           }
           store.put(generation + 1, versionKey);
+          store.delete(['enrollment', key[1]]);
+          if (recovery) store.put(recovery, ['recovery', key[1]]);
+          else store.delete(['recovery', key[1]]);
         }
         const versions: KeyVersion<T>[] = previous.result ?? [];
         if (versions[0]?.print === print) return;
@@ -156,6 +211,8 @@ export class ChatKeyStore {
       version.onsuccess = () => {
         store.put((version.result ?? 0) + 1, key);
         store.delete(['identity', user]);
+        store.delete(['enrollment', user]);
+        store.delete(['recovery', user]);
       };
       return version;
     });
@@ -217,6 +274,8 @@ export class SealedChatService {
   private readonly db = inject(SUPABASE);
   private readonly store = inject(ChatKeyStore);
   readonly revision = signal(0);
+  readonly recoveryRevision = signal(0);
+  private readonly enrolling = new Map<string, Promise<void>>();
   // Readers can mount before the first roster lookup finishes.
   readonly readerRevision = signal(0);
   // A contact check changes trust labels, not access to our private keys.
@@ -239,10 +298,16 @@ export class SealedChatService {
     }
   }
   private seen = this.keyMarker();
+  private recoveryMarker = this.keyMarker('gg-chat-recovery-version');
   private verifiedMarker = this.keyMarker('gg-chat-checks-version');
   constructor() {
     if (typeof indexedDB !== 'undefined') void this.store.pruneUploads().catch(() => {});
     const invalidate = (event?: MessageEvent) => {
+      if (event?.data === 'recovery') {
+        this.recoveryMarker = this.keyMarker('gg-chat-recovery-version');
+        this.recoveryRevision.update((v) => v + 1);
+        return;
+      }
       if (event?.data === 'verified') {
         this.verifiedMarker = this.keyMarker('gg-chat-checks-version');
         this.verificationRevision.update((v) => v + 1);
@@ -255,6 +320,11 @@ export class SealedChatService {
       if (document.visibilityState !== 'visible') return;
       const marker = this.keyMarker();
       if (marker === undefined || marker !== this.seen) invalidate();
+      const recovery = this.keyMarker('gg-chat-recovery-version');
+      if (recovery !== this.recoveryMarker) {
+        this.recoveryMarker = recovery;
+        this.recoveryRevision.update((v) => v + 1);
+      }
       const verified = this.keyMarker('gg-chat-checks-version');
       if (verified !== this.verifiedMarker) {
         this.verifiedMarker = verified;
@@ -295,10 +365,16 @@ export class SealedChatService {
   }
   private async backup(user: string): Promise<Backup | null> {
     const token = await this.authorization(user);
-    const { data, error } = await this.db.rpc('chat_key_backup').setHeader('Authorization', token);
+    const { data, error } = await this.db
+      .rpc('chat_key_backup')
+      .abortSignal(AbortSignal.timeout(15000))
+      .setHeader('Authorization', token);
     if (error) throw error;
     this.check(user);
-    return data as unknown as Backup | null;
+    if (data === null) return null;
+    const saved = data as unknown as Backup;
+    if (!saved?.keys || !saved.backup) throw new Error('Invalid chat key response');
+    return saved;
   }
 
   private async identityGuard(user: string) {
@@ -313,6 +389,142 @@ export class SealedChatService {
     const generation = (await this.store.get<number>(['generation', user])) ?? 0;
     checkCurrent();
     return { generation, checkCurrent };
+  }
+
+  /** First registration only. New devices must restore an existing account key. */
+  ensureChatKey(user: string): Promise<void> {
+    const current = this.enrolling.get(user);
+    if (current) return current;
+    const task = this.enroll(user).finally(() => this.enrolling.delete(user));
+    this.enrolling.set(user, task);
+    return task;
+  }
+
+  private async enroll(user: string) {
+    const { generation, checkCurrent } = await this.identityGuard(user);
+    // An explicit Forget is never an invitation to register another identity.
+    if (generation || (await this.identity(user))) return;
+    let published = await this.backup(user);
+    let first = await this.store.get<FirstKey>(['enrollment', user]);
+    checkCurrent();
+    if (published && !first) return;
+    const {
+      createIdentity,
+      fingerprint,
+      protectRecovery,
+      readRecovery,
+      restoreIdentity,
+      rotationHash,
+    } = await import('./sealed.crypto');
+    if (!first) {
+      const { identity, backup, code } = await createIdentity(user);
+      const print = await fingerprint(user, identity.keys);
+      const wrapped = await protectRecovery(user, identity.keys, code);
+      checkCurrent();
+      await this.store.stageFirst(user, generation, { identity, backup, print, wrapped });
+      first = await this.store.get<FirstKey>(['enrollment', user]);
+      checkCurrent();
+      if (!first) return;
+    }
+    const { identity, backup, print, wrapped } = first;
+    if (!published) {
+      // Check the persisted code and the actual backup together, including
+      // both private keys. An unsupported browser must fail before publication.
+      const code = await readRecovery(user, identity, wrapped);
+      const restored = await restoreIdentity(user, identity.keys, backup, code);
+      if (
+        (await fingerprint(user, identity.keys)) !== print ||
+        restored.rotationSecret !== identity.rotationSecret
+      )
+        throw new Error('Invalid local chat key');
+      const hash = await rotationHash(identity.rotationSecret);
+      const token = await this.authorization(user);
+      checkCurrent();
+      // No replacement proof or expected key is ever supplied on this path.
+      // Another tab/device can win, and a lost response may have committed.
+      try {
+        await this.db
+          .rpc('chat_key_set', {
+            p_keys: identity.keys as unknown as Json,
+            p_backup: backup,
+            p_rotation_hash: hash,
+          })
+          .abortSignal(AbortSignal.timeout(15000))
+          .setHeader('Authorization', token);
+      } catch {
+        // Only a matching account backup below authorizes installation.
+      }
+      checkCurrent();
+      published = await this.backup(user);
+      if (!published) throw new Error('Chat key setup could not be confirmed');
+    }
+    const registered = await fingerprint(user, published.keys);
+    checkCurrent();
+    if (registered !== print) {
+      await this.store.discardSetup(user, print);
+      return;
+    }
+    if (published.backup !== backup) throw new Error('Chat backup changed');
+    await this.store.remember(['identity', user], identity, print, generation, { print, wrapped });
+    this.changed();
+  }
+
+  async localRecoveryPrint(user: string): Promise<string | null> {
+    this.check(user);
+    const pending = await this.store.get<LocalRecovery>(['recovery', user]);
+    if (!pending) return null;
+    const identity = await this.identity(user);
+    const { fingerprint } = await import('./sealed.crypto');
+    const matches = identity && (await fingerprint(user, identity.keys)) === pending.print;
+    this.check(user);
+    return matches ? pending.print : null;
+  }
+
+  private async pendingCode(user: string, print: string) {
+    const { checkCurrent } = await this.identityGuard(user);
+    const identity = await this.identity(user);
+    const pending = await this.store.get<LocalRecovery>(['recovery', user]);
+    const { fingerprint } = await import('./sealed.crypto');
+    if (
+      !identity ||
+      !pending ||
+      pending.print !== print ||
+      (await fingerprint(user, identity.keys)) !== print
+    )
+      throw new Error('Recovery code unavailable');
+    // A replacement on another device invalidates this browser's original
+    // recovery code. Check again at disclosure and at acknowledgement.
+    const published = await this.backup(user);
+    if (!published || (await fingerprint(user, published.keys)) !== print)
+      throw new RecoveryKeyChanged();
+    checkCurrent();
+    return { identity, pending, checkCurrent };
+  }
+
+  async revealRecovery(user: string, print: string) {
+    const revision = this.recoveryRevision();
+    const { identity, pending, checkCurrent } = await this.pendingCode(user, print);
+    const { readRecovery } = await import('./sealed.crypto');
+    const code = await readRecovery(user, identity, pending.wrapped);
+    const latest = await this.store.get<LocalRecovery>(['recovery', user]);
+    checkCurrent();
+    if (revision !== this.recoveryRevision() || latest?.wrapped !== pending.wrapped)
+      throw new Error('Recovery code unavailable');
+    return code;
+  }
+
+  async confirmRecovery(user: string, print: string) {
+    const { checkCurrent } = await this.pendingCode(user, print);
+    checkCurrent();
+    await this.store.clearRecovery(user, print);
+    this.recoveryRevision.update((v) => v + 1);
+    try {
+      this.recoveryMarker = crypto.randomUUID();
+      localStorage.setItem('gg-chat-recovery-version', this.recoveryMarker);
+    } catch {
+      /* Other tabs also receive the broadcast. */
+    }
+    this.changes?.postMessage('recovery');
   }
 
   async prepare(user: string, expected: string | null) {
@@ -387,8 +599,9 @@ export class SealedChatService {
 
   async hasLocalKeys(user: string): Promise<boolean> {
     const identity = await this.identity(user);
+    const present = !!identity || !!(await this.store.get<FirstKey>(['enrollment', user]));
     this.check(user);
-    return !!identity;
+    return present;
   }
 
   async inspect(user: string, channel: string): Promise<KeyStatus> {
@@ -442,7 +655,13 @@ export class SealedChatService {
     this.check(user);
     if (learned) this.readerRevision.update((v) => v + 1);
     this.directories.set(user + ':' + channel, directory);
+    const setupPending = !own && !!(await this.store.get<FirstKey>(['enrollment', user]));
+    const recoveryPending =
+      unlocked && (await this.store.get<LocalRecovery>(['recovery', user]))?.print === local;
+    this.check(user);
     const status = {
+      recoveryPending,
+      setupPending,
       registered: !!registered,
       expected: registered ? await fingerprint(user, registered) : null,
       unlocked,

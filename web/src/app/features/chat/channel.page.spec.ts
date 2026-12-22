@@ -43,6 +43,8 @@ async function setup(shared = false) {
     open: vi.fn().mockResolvedValue({ text: 'original', files: [] }),
     revision: signal(0),
     verificationRevision: signal(0),
+    recoveryRevision: signal(0),
+    ensureChatKey: vi.fn().mockResolvedValue(undefined),
     hasLocalKeys: vi.fn().mockResolvedValue(true),
     releaseUploads: vi.fn(),
     recover: vi.fn().mockResolvedValue({ text: 'queued', media: [] }),
@@ -95,7 +97,14 @@ async function setup(shared = false) {
       { provide: LiveLocationService, useValue: {} },
       { provide: SealedChatService, useValue: secure },
       { provide: AuthService, useValue: { user } },
-      { provide: ClubService, useValue: { clubId: () => 'club' } },
+      {
+        provide: ClubService,
+        useValue: {
+          clubId: () => 'club',
+          membership: () => ({ user_id: user().id, status: 'active' }),
+          hasAccess: () => true,
+        },
+      },
       { provide: ChatData, useValue: chat },
       { provide: ChatService, useValue: { openChannelId: signal(null), clearUnread: vi.fn() } },
       { provide: MembersData, useValue: { list: empty } },
@@ -897,6 +906,58 @@ describe('encrypted chat composer', () => {
       }
     },
   );
+
+  it('starts encryption on entry and keeps the editor usable before recovery acknowledgment', async () => {
+    const { page, secure } = await setup();
+    expect(secure.ensureChatKey).toHaveBeenCalledWith('alice');
+    page['status'].update((s) => ({ ...s!, recoveryPending: true }));
+    expect(page['keysReady']()).toBe(true);
+    page['form'].controls.body.setValue('hello');
+    expect(page['canSubmit']()).toBe(true);
+  });
+
+  it('refreshes a waiting direct chat when a peer sets up on reconnect', async () => {
+    const { page, secure } = await setup();
+    page['channel'].update((c) => ({ ...c!, kind: 'direct' }));
+    const status = page['status']()!;
+    const missing = { user: 'bob', fingerprint: null, verified: false, changed: false };
+    page['status'].set({ ...status, peers: [missing] });
+    vi.spyOn(secure, 'inspect').mockResolvedValueOnce({
+      ...status,
+      peers: [{ ...missing, fingerprint: 'key' }],
+    } as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(page['keysReady']()).toBe(true));
+  });
+
+  it('retries interrupted first registration in place when the connection returns', async () => {
+    const { page, secure } = await setup();
+    secure.ensureChatKey.mockClear();
+    page['status'].update((s) => ({
+      ...s!,
+      registered: true,
+      unlocked: false,
+      setupPending: true,
+    }));
+    expect(page['keyLabel']()).toContain('Retry');
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(page['keysReady']()).toBe(true));
+    expect(secure.ensureChatKey).toHaveBeenCalledWith('alice');
+  });
+
+  it('preserves the offline group composer while some members have no key', async () => {
+    const { page, secure } = await setup();
+    const inspect = vi.spyOn(secure, 'inspect').mockRejectedValue(new Error('offline'));
+    page['status'].update((s) => ({
+      ...s!,
+      peers: [{ user: 'bob', fingerprint: null, verified: false, changed: false }],
+    }));
+    page['form'].controls.body.setValue('offline');
+    page['refreshMissingKeys']();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(page['keysReady']()).toBe(true);
+    expect(page['form'].controls.body.value).toBe('offline');
+  });
 
   it('requires an enrolled peer in direct messages', async () => {
     const { page, send } = await setup();

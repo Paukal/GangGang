@@ -6,7 +6,9 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -22,14 +24,15 @@ import { MatInputModule } from '@angular/material/input';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import type { Channel } from './chat.data';
 import { ChannelEncryptionSettings } from './channel-encryption-settings';
-import { SealedChatService, type KeyStatus } from './sealed-chat.service';
+import { RecoveryKeyChanged, SealedChatService, type KeyStatus } from './sealed-chat.service';
 
 export interface ChatKeysData {
   user: string;
-  channel: string;
+  /** Outside a chat, only show the recovery reminder for this browser. */
+  channel: string | null;
   details?: Channel;
   modeChanged?: (required: boolean) => void;
-  nameOf: (user: string) => string;
+  nameOf?: (user: string) => string;
   active: () => boolean;
 }
 
@@ -71,13 +74,61 @@ export interface ChatKeysData {
         </div>
       } @else if (status(); as keys) {
         @if (keys.unlocked) {
-          @if (keys.fingerprint; as fingerprint) {
-            <h3>Your fingerprint</h3>
-            <code>{{ fingerprint }}</code>
+          @if (keys.recoveryPending) {
+            <h3>Save your recovery code</h3>
+            <p>
+              Save the code in a password manager before you change phones or clear this browser.
+              Without it, you could lose access to your chats.
+            </p>
+            @if (revealedCode(); as code) {
+              <p>Keep your recovery code private.</p>
+              <code>{{ code }}</code>
+              <mat-checkbox
+                [checked]="recoverySaved()"
+                (change)="recoverySaved.set($event.checked)"
+                [disabled]="busy()"
+              >
+                I saved my recovery code
+              </mat-checkbox>
+              <div class="actions">
+                <button mat-button type="button" (click)="hideRecovery()" [disabled]="busy()">
+                  Hide code
+                </button>
+                <button
+                  mat-flat-button
+                  type="button"
+                  (click)="finishRecovery()"
+                  [disabled]="busy() || !recoverySaved()"
+                >
+                  Done
+                </button>
+              </div>
+            } @else {
+              <button mat-button type="button" (click)="showRecovery()" [disabled]="busy()">
+                Show recovery code
+              </button>
+            }
           }
-          <button mat-button type="button" (click)="prepareKey(true)" [disabled]="busy()">
-            Replace chat key
-          </button>
+          @if (data.channel) {
+            @if (keys.fingerprint; as fingerprint) {
+              <h3>Your fingerprint</h3>
+              <code>{{ fingerprint }}</code>
+            }
+            <button
+              mat-button
+              type="button"
+              (click)="prepareKey(true)"
+              [disabled]="busy() || !!revealedCode()"
+            >
+              Replace chat key
+            </button>
+          }
+        } @else if (keys.setupPending) {
+          <h3>Finish setting up chat</h3>
+          <p>
+            Your key is saved on this browser. Refresh when you’re online to confirm setup and save
+            your recovery code.
+          </p>
         } @else if (keys.registered) {
           <h3>Restore your chat key on this device</h3>
           <p>Enter the recovery code you saved when you set up your chat key.</p>
@@ -127,7 +178,7 @@ export interface ChatKeysData {
           <ul class="peers">
             @for (peer of keys.peers; track peer.user) {
               <li>
-                <strong>{{ data.nameOf(peer.user) }}</strong>
+                <strong>{{ data.nameOf?.(peer.user) }}</strong>
                 @if (peer.fingerprint; as fingerprint) {
                   <code>{{ fingerprint }}</code>
                   @if (peer.verified && !peer.changed) {
@@ -187,7 +238,12 @@ export interface ChatKeysData {
         />
       }
       @if (hasLocalKeys() && !prepared()) {
-        <button mat-button type="button" (click)="forgetKey()" [disabled]="busy()">
+        <button
+          mat-button
+          type="button"
+          (click)="forgetKey()"
+          [disabled]="busy() || !!revealedCode()"
+        >
           Forget keys on this device
         </button>
       }
@@ -196,7 +252,7 @@ export interface ChatKeysData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      @if (!prepared()) {
+      @if (data.channel && !prepared()) {
         <button mat-button type="button" (click)="refresh()" [disabled]="busy()">Refresh</button>
       }
       <button mat-button type="button" mat-dialog-close [disabled]="busy()">Close</button>
@@ -271,16 +327,63 @@ export class ChatKeysDialog {
   protected readonly recoveryCode = new FormControl('', { nonNullable: true });
   protected readonly restoreForm = new FormGroup({ code: this.recoveryCode });
   protected readonly checking = signal<KeyStatus['peers'][number] | null>(null);
+  protected readonly recoverySaved = signal(false);
+  private readonly disclosure = signal<{
+    code: string;
+    keyRevision: number;
+    recoveryRevision: number;
+  } | null>(null);
+  protected readonly revealedCode = computed(() => {
+    const item = this.disclosure();
+    return this.data.active() &&
+      item &&
+      item.keyRevision === this.sealed.revision() &&
+      item.recoveryRevision === this.sealed.recoveryRevision()
+      ? item.code
+      : null;
+  });
 
   constructor() {
+    this.ref
+      .beforeClosed()
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.hideRecovery());
+    this.destroy.onDestroy(() => this.hideRecovery());
+    let seenKeyRevision = this.sealed.revision();
+    let seenRecoveryRevision = this.sealed.recoveryRevision();
     effect(() => {
-      this.active();
+      const active = this.active();
+      const keyRevision = this.sealed.revision();
+      const recoveryRevision = this.sealed.recoveryRevision();
+      const busy = this.busy();
+      const current = this.revealedCode();
+      untracked(() => {
+        if (!current && this.disclosure()) this.hideRecovery();
+        if (
+          !active ||
+          busy ||
+          (keyRevision === seenKeyRevision && recoveryRevision === seenRecoveryRevision)
+        )
+          return;
+        if (keyRevision !== seenKeyRevision) {
+          this.prepared.set(null);
+          this.savedCode.set(false);
+          this.recoveryCode.reset();
+        }
+        seenKeyRevision = keyRevision;
+        seenRecoveryRevision = recoveryRevision;
+        void this.refresh();
+      });
     });
     void this.refresh();
   }
 
   protected async refresh(): Promise<void> {
-    await this.perform(() => this.loadStatus(), 'Could not load chat keys. Try refreshing.');
+    await this.perform(async () => {
+      if (this.status()?.setupPending)
+        await this.sealed.ensureChatKey(this.data.user).catch(() => {});
+      await this.loadStatus();
+    }, 'Could not load chat keys. Try refreshing.');
   }
 
   protected async prepareKey(replacing: boolean): Promise<void> {
@@ -289,7 +392,8 @@ export class ChatKeysDialog {
       !status ||
       status.registered !== replacing ||
       (replacing && !status.unlocked) ||
-      this.prepared()
+      this.prepared() ||
+      this.revealedCode()
     )
       return;
     await this.perform(async () => {
@@ -297,7 +401,10 @@ export class ChatKeysDialog {
         const confirmed = await confirmAction(this.dialog, {
           title: 'Replace your chat key?',
           message:
-            'Your old key will stop working for future messages. Only devices that still have the previous key can read earlier messages. Members will need to verify your new fingerprint.',
+            'Your old key will stop working for future messages. Only devices that still have the previous key can read earlier messages. Members will need to verify your new fingerprint.' +
+            (status.recoveryPending
+              ? ' This also removes the unsaved recovery code for your old key.'
+              : ''),
           confirmLabel: 'Create a replacement',
           destructive: true,
         });
@@ -346,21 +453,26 @@ export class ChatKeysDialog {
     const status = this.status();
     const peer = this.checking();
     if (!status?.unlocked || !peer?.fingerprint || !status.peers.includes(peer)) return;
+    const channel = this.data.channel;
+    if (!channel) return;
     const { user, fingerprint } = peer;
     await this.perform(async () => {
       this.checking.set(null);
-      await this.sealed.verify(this.data.user, user, fingerprint, this.data.channel);
+      await this.sealed.verify(this.data.user, user, fingerprint, channel);
       if (this.active()) await this.loadStatus();
     }, 'Could not verify this fingerprint. Refresh and compare it again.');
   }
 
   protected async forgetKey(): Promise<void> {
-    if (!this.hasLocalKeys() || this.prepared()) return;
+    if (!this.hasLocalKeys() || this.prepared() || this.revealedCode()) return;
     await this.perform(async () => {
       const confirmed = await confirmAction(this.dialog, {
         title: 'Forget chat keys on this device?',
         message:
-          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.',
+          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.' +
+          (this.status()?.recoveryPending || this.status()?.setupPending || !this.status()
+            ? ' Your recovery code is still unsaved on this browser. Forgetting the keys also erases this copy of the code.'
+            : ''),
         confirmLabel: 'Forget keys',
         destructive: true,
       });
@@ -374,8 +486,26 @@ export class ChatKeysDialog {
   }
 
   private async loadStatus(): Promise<void> {
+    this.hideRecovery();
     this.checking.set(null);
     this.status.set(null);
+    if (!this.data.channel) {
+      const fingerprint = await this.sealed.localRecoveryPrint(this.data.user);
+      if (!this.active()) return;
+      if (!fingerprint) {
+        this.ref.close();
+        return;
+      }
+      this.status.set({
+        registered: true,
+        unlocked: true,
+        expected: fingerprint,
+        fingerprint,
+        peers: [],
+        recoveryPending: true,
+      });
+      return;
+    }
     // Local erasure remains available if the published identity changed or the server is offline.
     const hasLocalKeys = await this.sealed.hasLocalKeys(this.data.user).catch(() => false);
     if (!this.active()) return;
@@ -395,19 +525,65 @@ export class ChatKeysDialog {
   }
 
   protected setModeBusy(busy: boolean): void {
+    if (busy) this.hideRecovery();
     this.modeBusy.set(busy);
     this.ref.disableClose = this.busy();
   }
 
+  protected hideRecovery(): void {
+    this.disclosure.set(null);
+    this.recoverySaved.set(false);
+  }
+
+  protected async showRecovery(): Promise<void> {
+    const keys = this.status();
+    const print = keys?.fingerprint;
+    if (!keys?.unlocked || !keys.recoveryPending || !print) return;
+    await this.perform(async () => {
+      const keyRevision = this.sealed.revision();
+      const recoveryRevision = this.sealed.recoveryRevision();
+      const code = await this.sealed.revealRecovery(this.data.user, print);
+      if (
+        this.active() &&
+        this.status() === keys &&
+        this.sealed.revision() === keyRevision &&
+        this.sealed.recoveryRevision() === recoveryRevision
+      )
+        this.disclosure.set({ code, keyRevision, recoveryRevision });
+    }, 'Connect to the internet to check your current key and try again.');
+  }
+
+  protected async finishRecovery(): Promise<void> {
+    const keys = this.status();
+    const print = keys?.fingerprint;
+    if (!keys?.recoveryPending || !print || !this.revealedCode() || !this.recoverySaved()) return;
+    await this.perform(async () => {
+      const keyRevision = this.sealed.revision();
+      await this.sealed.confirmRecovery(this.data.user, print);
+      if (!this.data.channel) {
+        this.ref.close();
+        return;
+      }
+      if (this.active() && this.status() === keys && this.sealed.revision() === keyRevision)
+        this.status.set({ ...keys, recoveryPending: false });
+    }, 'Could not confirm the code was saved. Keep your recovery code and try again.');
+  }
+
   private async perform(operation: () => Promise<void>, error: string): Promise<void> {
     if (this.busy() || !this.active()) return;
+    this.hideRecovery();
     this.keysBusy.set(true);
     this.error.set('');
     this.ref.disableClose = true;
     try {
       await operation();
-    } catch {
-      if (this.active()) this.error.set(error);
+    } catch (e) {
+      if (this.active())
+        this.error.set(
+          e instanceof RecoveryKeyChanged
+            ? 'Your chat key changed. Use the recovery code from the device where you replaced it.'
+            : error,
+        );
     } finally {
       this.keysBusy.set(false);
       this.ref.disableClose = this.busy();
@@ -418,6 +594,7 @@ export class ChatKeysDialog {
     if (this.destroy.destroyed || this.ref.getState() !== MatDialogState.OPEN) return false;
     if (this.data.active()) return true;
     this.prepared.set(null);
+    this.hideRecovery();
     this.recoveryCode.reset();
     this.ref.close();
     return false;

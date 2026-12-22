@@ -4,10 +4,16 @@ Starting with 8.2, the chat composer encrypts new text, photos, short videos, vo
 
 ## Getting started
 
-1. Open a chat, select **Set up chat encryption**, then **Create chat key**. Save the recovery code privately in a password manager before registering. Keep it to yourself.
+1. The first time you open the updated app as a signed-in club member, it creates your chat key on this device. You can chat immediately. Tap **Save your chat recovery code** on Home or **Save your recovery code for a new phone** in a conversation, then **Show recovery code**. Save it privately in a password manager, check **I saved my recovery code** and tap **Done**. Never share it. Save it before changing phones, clearing browser data or using **Forget keys on this device**. If setup is interrupted, reconnect and reopen the chat. The Chat keys dialog also offers manual setup if automatic registration fails.
 2. The browser remembers the first key the server provides for each member. Unverified keys can be used to send, with an **Unverified** label. To confirm who owns a key, compare the **entire fingerprint** in person or through a separately trusted channel, then select **Verify fingerprint**. One comparison per person and browser covers every chat. If a known key changes, verify the new fingerprint before sending in any chat that includes that member or opening messages signed with the new key. This prevents a different key from silently replacing a contact you know.
 3. Group messages can be sent while some members lack keys. They go to enrolled members, including paused members who have enrolled. Members without keys cannot read those messages later. If nobody else in the group has a key, **Post to group** confirms that only you can read the message. Other members can see that you posted and may receive a generic alert. Both participants need keys in a direct chat.
 4. On another browser, sign in and use **Restore chat key** with your recovery code. Verify contacts on that browser if you want to confirm their identities. Browser storage must be available. Sign-out alone leaves keys on the browser for the next sign-in. On a shared computer, use **Forget keys on this device** before signing out.
+
+### First device and recovery
+
+The browser stores the new keys and an encrypted copy of the recovery code locally before publishing the public keys and encrypted backup. It reads them back and checks recovery first. Tabs share one pending registration. After an interrupted request, the browser checks the account backup before trying again. A different first device that already registered its own key wins. Other devices need the recovery code from that device.
+
+Showing the code and confirming that you saved it require a connection to check that the account still uses this key. Until you confirm you saved the code, someone with access to your signed-in browser can reveal it from Chat keys. The local copy is encrypted to your chat key and is removed when you confirm, replace the key or forget keys. Keep the saved code safe. The server never receives it. Signing out leaves local keys and any unsaved recovery code on this browser.
 
 ### Lost or changed keys
 

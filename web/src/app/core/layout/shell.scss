@@ -26,6 +26,12 @@
   outline: none;
 }
 
+.recovery-reminder {
+  inline-size: 100%;
+  margin-block-end: 8px;
+  background: var(--mat-sys-surface-container);
+}
+
 .nav {
   grid-area: nav;
   position: sticky;

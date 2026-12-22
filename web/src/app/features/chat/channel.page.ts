@@ -885,11 +885,16 @@ interface BodyPart {
         type="button"
         (click)="chatKeys()"
         class="chat-keys-button"
-        [disabled]="sealing()"
+        [disabled]="sealing() || startingKeys()"
       >
         <mat-icon>lock</mat-icon>
         {{ keyLabel() }}
       </button>
+      @if (status()?.recoveryPending) {
+        <button type="button" class="chat-scheduled" [disabled]="sealing()" (click)="chatKeys()">
+          Save your recovery code for a new phone
+        </button>
+      }
       @if (scheduledCount(); as n) {
         <button type="button" class="chat-scheduled" (click)="openScheduled()">
           <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
@@ -1665,14 +1670,16 @@ export class ChannelPage {
         (keys.peers.length === 1 && !!keys.peers[0].fingerprint))
     );
   });
+  protected readonly startingKeys = signal(false);
   protected readonly keyLabel = computed(() => {
+    if (this.startingKeys()) return 'Setting up chat encryption…';
     const status = this.status();
     if (!status) return 'Check chat keys';
-    if (!status.registered) return 'Set up chat encryption';
+    if (status.setupPending) return 'Finish chat setup · Retry';
+    if (!status.registered) return 'Chat setup incomplete · Check keys';
     if (!status.unlocked) return 'Restore your chat key';
     if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
-    if (this.channel()?.kind === 'direct' && !this.keysReady())
-      return 'Waiting for their chat key · Refresh';
+    if (this.channel()?.kind === 'direct' && !this.keysReady()) return 'Waiting for their chat key';
     const missing = status.peers.filter((p) => !p.fingerprint).length;
     const unverified = status.peers.filter((p) => p.fingerprint && !p.verified).length;
     if (missing && missing === status.peers.length)
@@ -1882,6 +1889,22 @@ export class ChannelPage {
     if (!user || !channel) return;
     const session = this.chatSession();
     try {
+      if (
+        (!this.status()?.registered || this.status()?.setupPending) &&
+        this.club.membership()?.user_id === user &&
+        this.club.hasAccess()
+      ) {
+        this.startingKeys.set(true);
+        // Share the shell's in-flight setup. If setup failed we can still
+        // display existing history and offer manual recovery in Chat keys.
+        await this.secure.ensureChatKey(user).catch(() => {});
+        if (
+          this.destroyRef.destroyed ||
+          request !== this.keyRequest ||
+          session !== this.chatSession()
+        )
+          return;
+      }
       const keys = await this.secure.inspect(user, channel);
       if (
         !this.destroyRef.destroyed &&
@@ -1924,11 +1947,32 @@ export class ChannelPage {
         session === this.chatSession()
       )
         this.status.set(null);
+    } finally {
+      if (request === this.keyRequest && session === this.chatSession())
+        this.startingKeys.set(false);
     }
+  }
+
+  private refreshMissingKeys() {
+    const keys = this.status();
+    if (
+      !this.startingKeys() &&
+      (!keys?.registered ||
+        keys.setupPending ||
+        (this.channel()?.kind === 'direct' &&
+          keys.unlocked &&
+          !this.keysReady() &&
+          keys.peers.some((p) => !p.fingerprint)))
+    )
+      void this.refreshKeys();
   }
 
   protected async chatKeys() {
     if (this.sealing()) return;
+    if (this.status()?.setupPending) {
+      await this.refreshKeys();
+      if (this.status()?.unlocked || this.destroyRef.destroyed) return;
+    }
     const user = this.composerOwner(),
       channel = this.channelId();
     if (!user || !channel) return;
@@ -2538,7 +2582,9 @@ export class ChannelPage {
       });
     });
     effect(() => {
-      if (this.secure.verificationRevision()) untracked(() => void this.refreshKeys());
+      const verified = this.secure.verificationRevision();
+      const saved = this.secure.recoveryRevision();
+      if (verified || saved) untracked(() => void this.refreshKeys());
     });
     effect(() => {
       if (!this.keysReady()) this.voice.cancel();
@@ -2655,6 +2701,7 @@ export class ChannelPage {
           // Some mobile browsers pause the monotonic clock while asleep.
           void this.data.refreshClock().then(() => this.tick.set(chatNow()));
           void this.backfill(id);
+          this.refreshMissingKeys();
         }
         this.readRequests.next();
         this.resendWaiting();
@@ -2670,7 +2717,11 @@ export class ChannelPage {
         void this.checkForClearedMessages(id);
       };
       untracked(touch);
-      const t = setInterval(touch, 20_000);
+      const t = setInterval(() => {
+        touch();
+        // Another member might have just opened the app for the first time.
+        if (this.channel()?.kind === 'direct' && !this.keysReady()) this.refreshMissingKeys();
+      }, 20_000);
       onCleanup(() => {
         clearInterval(t);
         void this.data.touchChatView(id, false);
@@ -2683,7 +2734,10 @@ export class ChannelPage {
       const t = setInterval(() => this.tick.set(chatNow()), 1000);
       onCleanup(() => clearInterval(t));
     });
-    const onOnline = () => this.scheduleResend(1500);
+    const onOnline = () => {
+      this.refreshMissingKeys();
+      this.scheduleResend(1500);
+    };
     window.addEventListener('online', onOnline);
     this.destroyRef.onDestroy(() => {
       clearInterval(tick);
@@ -2699,6 +2753,7 @@ export class ChannelPage {
 
   private reset(): void {
     this.openedSession = null;
+    this.startingKeys.set(false);
     this.pendingShare = null;
     this.reviewed.set(null);
     this.lastTypingSent = 0;

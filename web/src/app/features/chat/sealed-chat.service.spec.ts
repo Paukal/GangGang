@@ -89,7 +89,7 @@ async function setup() {
         setHeader: async () =>
           op === 'chat_key_roster'
             ? { data: { ...directory }, error: null }
-            : { data: write(op, args), error: null },
+            : { data: op === 'chat_key_backup' ? null : write(op, args), error: null },
       };
       return request;
     },

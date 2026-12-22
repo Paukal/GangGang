@@ -231,8 +231,8 @@ APIs), add its origin to the CSP there, or the browser will block it.
 
 - iOS push notifications require the app to be added to the Home Screen (iOS 16.4+).
 - Supabase free projects pause after a long period of inactivity; regular club use prevents this.
-- The app encrypts new chat text, media and locations on the sender’s device. Members need keys to
-  read encrypted group messages, and direct chats need both keys before sending. Older clients
+- The app encrypts new chat text, media and locations on the sender’s device. The first signed-in browser sets up the chat key automatically.
+  Save the recovery code in Chat keys for other devices. Direct chats need both keys before sending. Older clients
   can still post unencrypted unless an admin requires encryption in a group.
   Search and previews open locally. Chat previews are on by default. You can hide them per device.
   See [key setup, recovery and rollout](docs/ENCRYPTED-TEXT.md) before deploying.

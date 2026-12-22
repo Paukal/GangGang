@@ -70,8 +70,15 @@ const mode = (client, required) =>
     p_sealed_only: required,
   });
 
+const backup = async () => (await sender.rpc('chat_key_backup').throwOnError()).data;
+assert.equal(await backup(), null);
 const first = registration();
 await sender.rpc('chat_key_set', first.args).throwOnError();
+// A second phone can only discover the existing registration and restore it.
+assert.equal((await sender.rpc('chat_key_set', registration().args)).error?.code, 'P7503');
+assert.deepEqual(await backup(), { keys: first.args.p_keys, backup: first.args.p_backup });
+assert.equal((await peer.rpc('chat_key_backup').throwOnError()).data, null);
+console.log('ok   First registration is account-specific and a second device cannot overwrite it');
 const before = await roster(group);
 assert.deepEqual(before[id], first.args.p_keys);
 assert.equal(before[peerId], null);

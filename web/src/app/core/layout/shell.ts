@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -14,6 +15,9 @@ import { IncomingCall } from '../../features/calls/incoming-call';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { PresenceService } from '../presence.service';
+import { AuthService } from '../auth.service';
+import type { ChatKeysData } from '../../features/chat/chat-keys.dialog';
+import { SealedChatService } from '../../features/chat/sealed-chat.service';
 import { LiveLocationService } from '../../features/chat/live-location.service';
 import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
 import { ClubService, shortName } from '../club.service';
@@ -70,6 +74,31 @@ interface NavItem {
 })
 export class Shell {
   private readonly clubService = inject(ClubService);
+  private readonly auth = inject(AuthService);
+  private readonly secure = inject(SealedChatService);
+  private readonly member = computed(() => {
+    const user = this.auth.user()?.id;
+    return user && this.clubService.hasAccess() && this.clubService.membership()?.user_id === user
+      ? user
+      : null;
+  });
+  private readonly reminderFor = signal<string | null>(null);
+  protected readonly recoveryAvailable = computed(
+    () => !!this.member() && this.reminderFor() === this.member(),
+  );
+  protected async saveRecovery() {
+    const user = this.member();
+    if (!user || !this.recoveryAvailable()) return;
+    const { ChatKeysDialog } = await import('../../features/chat/chat-keys.dialog');
+    const active = () => user === this.member() && this.recoveryAvailable();
+    if (!active()) return;
+    this.dialog.open<InstanceType<typeof ChatKeysDialog>, ChatKeysData>(ChatKeysDialog, {
+      data: { user, active, channel: null },
+      autoFocus: 'dialog',
+      width: '440px',
+      maxWidth: '95vw',
+    });
+  }
   private readonly theme = inject(ThemeService);
   protected readonly chat = inject(ChatService);
   protected readonly notifications = inject(NotificationService);
@@ -135,6 +164,38 @@ export class Shell {
     inject(InstallService);
     // A live location share still running (from before the app closed) keeps moving.
     const live = inject(LiveLocationService);
+    // Enroll on sign-in, even before a member opens a conversation. A fresh
+    // device for a registered account must still use its recovery code.
+    effect((onCleanup) => {
+      const user = this.member();
+      if (!user) return;
+      const enroll = () => {
+        if (this.member() === user)
+          void this.secure.ensureChatKey(user).catch(() => {
+            /* Retry on reconnect or when opening chat. */
+          });
+      };
+      untracked(enroll);
+      window.addEventListener('online', enroll);
+      onCleanup(() => window.removeEventListener('online', enroll));
+    });
+    effect((onCleanup) => {
+      const user = this.member();
+      this.secure.revision();
+      this.secure.recoveryRevision();
+      this.reminderFor.set(null);
+      if (!user) return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      void this.secure
+        .localRecoveryPrint(user)
+        .then((print) => {
+          if (active && print && this.member() === user) this.reminderFor.set(user);
+        })
+        .catch(() => {});
+    });
     // Club emoji show in messages, reactions and photo reactions everywhere.
     const clubEmoji = inject(ClubEmojiService);
     effect(() => {

@@ -27,6 +27,12 @@
 </nav>
 
 <main id="main" class="content" tabindex="-1" [appTabSwipe]="tabPaths">
+  @if (!inChat() && recoveryAvailable()) {
+    <button class="recovery-reminder" mat-button type="button" (click)="saveRecovery()">
+      <mat-icon aria-hidden="true">lock</mat-icon>
+      Save your chat recovery code
+    </button>
+  }
   <app-pull-to-refresh [disabled]="inChat()" (refresh)="refreshPage()">
     <!-- A new key re-creates the page, so it loads its data again. -->
     @for (k of [pageKey()]; track k) {

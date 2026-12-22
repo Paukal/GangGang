@@ -32,6 +32,9 @@ function setup(
   const db = {
     rpc(name: string, args?: unknown) {
       return {
+        abortSignal() {
+          return this;
+        },
         setHeader: (header: string, token: string) =>
           name === 'chat_key_backup'
             ? Promise.resolve({
