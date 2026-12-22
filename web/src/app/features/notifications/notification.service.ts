@@ -8,6 +8,13 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationsData } from './notifications.data';
+import {
+  LatePushDialog,
+  type LatePushData,
+  latePushSnoozed,
+  phoneKind,
+  shouldOfferLatePushHelp,
+} from './late-push.dialog';
 import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
 export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
@@ -98,12 +105,31 @@ export class NotificationService {
     await this.syncDevice();
     await this.refreshPushState();
     const kind = this.promptKind();
-    if (!kind) return;
+    if (!kind) {
+      void this.offerLatePushHelp();
+      return;
+    }
     this.dialog.open<PushPromptDialog, PushPromptKind>(PushPromptDialog, {
       data: kind,
       maxWidth: '420px',
       autoFocus: 'dialog',
     });
+  }
+
+  /** Notifications on but arriving late on this phone: show how to stop it holding them back. */
+  private async offerLatePushHelp(): Promise<void> {
+    if (this.pushState() !== 'on' || latePushSnoozed()) return;
+    try {
+      const status = await this.data.pushDelayStatus();
+      if (!shouldOfferLatePushHelp(status) || !(await phoneKind())) return;
+      this.dialog.open<LatePushDialog, LatePushData>(LatePushDialog, {
+        data: { lateMinutes: status.typical_late_minutes, auto: true },
+        maxWidth: '460px',
+        autoFocus: 'dialog',
+      });
+    } catch (e) {
+      console.warn('Late notification check failed', e);
+    }
   }
 
   private promptKind(): PushPromptKind | null {

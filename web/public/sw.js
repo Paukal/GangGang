@@ -60,13 +60,17 @@ self.addEventListener('push', (event) => {
 let lastReach = 0;
 self.addEventListener('push', (event) => {
   let url = null;
+  let force = false;
   try {
-    url = event.data ? event.data.json()?.notification?.data?.reach : null;
+    const data = event.data ? event.data.json()?.notification?.data : null;
+    url = data?.reach ?? null;
+    force = data?.forceReach === true;
   } catch {
     return;
   }
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return;
-  if (Date.now() - lastReach < 2 * 60_000) return;
+  // Lock-screen tests always report, to measure how long they took.
+  if (!force && Date.now() - lastReach < 2 * 60_000) return;
   lastReach = Date.now();
   event.waitUntil(fetch(url, { method: 'POST' }).catch(() => {}));
 });

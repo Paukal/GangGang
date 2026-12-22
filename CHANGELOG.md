@@ -7,6 +7,14 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.4.0 · 2026-12-22
+
+- In a new or quiet chat, messages sit just above the message box, so you see your first message straight away, even with the keyboard open.
+- The General chat bubble's red number now counts only General's unread messages.
+- Messages at the bottom of the screen (like "Chat bubble hidden · Undo") can be swiped away, and the bubble's Undo goes away sooner.
+- If your notifications arrive late (your phone holds them back while it's locked), GangGang tells you and shows the exact settings to change for your phone (Samsung, Xiaomi, other Android phones and iPhone), with a lock-screen test to check it worked. You can also open it any time: Notification settings → "Notifications arrive late?".
+- Fixed: a chat message could send no notification at all if it arrived right after you'd read that chat (for example when you locked the phone straight after reading). Those notifications now wait a few seconds and are sent if the message is still unread.
+
 ## 8.3.0 · 2026-12-22
 
 - Swipe left or right on Home, Availability, Events, Chat and Profile to move between them.

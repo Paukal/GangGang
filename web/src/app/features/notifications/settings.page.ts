@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { MatDialog } from '@angular/material/dialog';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -10,6 +11,7 @@ import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
 import { ChatService } from '../chat/chat.service';
 import { NotificationService } from './notification.service';
+import { LatePushDialog, type LatePushData, phoneKind } from './late-push.dialog';
 import { CATEGORY_GROUPS, NotificationsData, type QuietHours } from './notifications.data';
 
 interface Pref {
@@ -51,6 +53,12 @@ interface Pref {
                 Turn off
               </button>
             </div>
+            @if (phone()) {
+              <button mat-button type="button" class="late-help" (click)="openLateHelp()">
+                <mat-icon>schedule</mat-icon>
+                Notifications arrive late?
+              </button>
+            }
           }
           @case ('off') {
             <p>Get reminders and messages on this device, even when the app is closed.</p>
@@ -226,6 +234,9 @@ interface Pref {
     }
   `,
   styles: `
+    .late-help {
+      margin-block-start: 8px;
+    }
     .quiet-times {
       display: grid;
       grid-template-columns: auto auto;
@@ -322,8 +333,17 @@ export class SettingsPage {
   protected readonly isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
   protected readonly quiet = signal<QuietHours | null>(null);
   protected readonly sharePhone = signal<boolean | null>(null);
+  /** A phone (Android or iPhone): it can hold notifications back while locked. */
+  protected readonly phone = signal(false);
+  /** ?locktest=1: opened from the lock-screen test notification, so show its result. */
+  readonly locktest = input<string | undefined>();
+  private readonly dialog = inject(MatDialog);
 
   constructor() {
+    void phoneKind().then((k) => {
+      this.phone.set(!!k);
+      if (k && this.locktest()) this.openLateHelp();
+    });
     void this.load();
     void this.service.refreshPushState();
     void this.chat.refresh();
@@ -441,5 +461,13 @@ export class SettingsPage {
       this.chat.setMutedLocally(channelId, true);
       this.notify.error(e);
     }
+  }
+
+  protected openLateHelp(): void {
+    this.dialog.open<LatePushDialog, LatePushData>(LatePushDialog, {
+      data: { lateMinutes: null, auto: false },
+      maxWidth: '460px',
+      autoFocus: 'dialog',
+    });
   }
 }

@@ -1213,6 +1213,12 @@ import { RotationData } from '../rotation/rotation.data';
       flex-direction: column;
       gap: 2px;
     }
+    /* A few messages sit at the bottom, just above the message box (in view with the keyboard
+       open), not at the top. */
+    .scroller::before {
+      content: '';
+      margin-block-start: auto;
+    }
     .older,
     .empty {
       text-align: center;

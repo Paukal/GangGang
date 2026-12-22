@@ -126,6 +126,8 @@ function payload(d: Delivery): string {
         badge: d.badge ?? null,
         dismiss: d.dismiss ? `${functionsBase}/push-action?t=${d.dismiss}` : null,
         reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null,
+        // Tests always report arrival (normal pushes at most every 2 minutes).
+        forceReach: d.collapse_key === 'test',
         chat: d.collapse_key?.startsWith('chat:')
           ? {
               label: plainEmoji(d.group_label ?? ''),
