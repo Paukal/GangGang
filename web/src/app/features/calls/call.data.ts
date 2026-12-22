@@ -3,6 +3,10 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { SUPABASE } from '../../core/supabase';
 import type { Json, Tables } from '../../data/database.types';
 
+// A retry waits for the previous admission to settle. Allow a short window
+// for a late reply after the 15s media cutoff, then release a stalled fetch.
+const ADMISSION_TIMEOUT_MS = 20_000;
+
 export type CallRow = Tables<'calls'>;
 export type CallParticipantRow = Tables<'call_participants'>;
 
@@ -17,32 +21,43 @@ export type Signal =
   | { type: 'react'; from: string; emoji: string };
 
 type OutgoingSignal = Signal extends infer S ? (S extends Signal ? Omit<S, 'from'> : never) : never;
+type Departure = { decline: true } | { admissionId: string; notifyPeers?: boolean };
 
 /** Database side of calls: start/join/leave, relay servers, live changes. */
 @Injectable({ providedIn: 'root' })
 export class CallData {
   private readonly supabase = inject(SUPABASE);
 
-  async start(channelId: string, video: boolean): Promise<CallRow> {
-    const { data, error } = await this.supabase.rpc('start_call', {
-      p_channel_id: channelId,
-      p_video: video,
-    });
+  async start(channelId: string, video: boolean, admissionId: string): Promise<CallRow> {
+    const { data, error } = await this.supabase
+      .rpc('start_call', {
+        p_channel_id: channelId,
+        p_video: video,
+        p_admission_id: admissionId,
+      })
+      .abortSignal(AbortSignal.timeout(ADMISSION_TIMEOUT_MS));
     if (error) throw error;
     return data as CallRow;
   }
 
-  async join(callId: string): Promise<CallRow> {
-    const { data, error } = await this.supabase.rpc('join_call', { p_call_id: callId });
+  async join(callId: string, admissionId: string): Promise<CallRow> {
+    const { data, error } = await this.supabase
+      .rpc('join_call', {
+        p_call_id: callId,
+        p_admission_id: admissionId,
+      })
+      .abortSignal(AbortSignal.timeout(ADMISSION_TIMEOUT_MS));
     if (error) throw error;
     return data as CallRow;
   }
 
-  async leave(callId: string, decline = false): Promise<void> {
+  async leave(callId: string, departure: Departure): Promise<void> {
     const { error } = await this.supabase
       .rpc('leave_call', {
         p_call_id: callId,
-        p_decline: decline,
+        ...('decline' in departure
+          ? { p_decline: true }
+          : { p_admission_id: departure.admissionId, p_notify_peers: departure.notifyPeers }),
       })
       .abortSignal(AbortSignal.timeout(8000));
     if (error) throw error;

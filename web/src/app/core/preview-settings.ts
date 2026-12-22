@@ -59,7 +59,11 @@ export function pushPaused(user: string, value?: boolean): Promise<boolean> {
   });
 }
 
-export function rememberPreviewSession(session: PreviewSession | null, ended?: string) {
+export function rememberPreviewSession(
+  session: PreviewSession | null,
+  ended?: string,
+  repairing = false,
+) {
   return previewStorage('readwrite', (store) => {
     if (ended) store.put(true, ['push-ended-session', ended]);
     const current = store.get(previewSession);
@@ -68,6 +72,13 @@ export function rememberPreviewSession(session: PreviewSession | null, ended?: s
         if (!ended || current.result?.id === ended) store.delete(previewSession);
         return;
       }
+      const saved: PreviewSession | undefined = current.result;
+      if (
+        repairing &&
+        saved &&
+        (saved.user !== session.user || (saved.id && saved.id !== session.id))
+      )
+        return;
       const blocked = store.get(['push-ended-session', session.id ?? '']);
       blocked.onsuccess = () => {
         if (!blocked.result) store.put(session, previewSession);

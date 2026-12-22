@@ -5,6 +5,7 @@ export type Database = {
     Tables: {
       call_participants: {
         Row: {
+          admission_id: string | null;
           call_id: string;
           club_id: string;
           created_at: string;
@@ -17,6 +18,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          admission_id?: string | null;
           call_id: string;
           club_id: string;
           created_at?: string;
@@ -28,6 +30,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          admission_id?: string | null;
           call_id?: string;
           club_id?: string;
           created_at?: string;
@@ -3461,7 +3464,7 @@ export type Database = {
       is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
       is_viewing_chat: { Args: { p_channel_id: string; p_user_id: string }; Returns: boolean };
       join_call: {
-        Args: { p_call_id: string };
+        Args: { p_admission_id?: string; p_call_id: string };
         Returns: {
           answered_at: string | null;
           channel_id: string;
@@ -3481,7 +3484,15 @@ export type Database = {
         };
       };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
-      leave_call: { Args: { p_call_id: string; p_decline?: boolean }; Returns: undefined };
+      leave_call: {
+        Args: {
+          p_admission_id?: string;
+          p_call_id: string;
+          p_decline?: boolean;
+          p_notify_peers?: boolean;
+        };
+        Returns: undefined;
+      };
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
@@ -4223,7 +4234,7 @@ export type Database = {
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       start_call: {
-        Args: { p_channel_id: string; p_video?: boolean };
+        Args: { p_admission_id?: string; p_channel_id: string; p_video?: boolean };
         Returns: {
           answered_at: string | null;
           channel_id: string;

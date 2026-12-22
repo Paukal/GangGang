@@ -2,16 +2,16 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
 import { NotifyService } from '../../core/notify.service';
 import { NotificationService } from './notification.service';
 
-/** ask: permission not decided yet · blocked: denied in settings · install: iPhone Safari. */
-export type PushPromptKind = 'ask' | 'blocked' | 'install';
+export type PushPromptKind = 'ask' | 'blocked' | 'install' | 'degraded';
 
 /** Shown on app open while notifications aren't on. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatDialogModule, MatButtonModule, MatIconModule],
+  imports: [MatDialogModule, MatButtonModule, MatIconModule, RouterLink],
   template: `
     @switch (kind) {
       @case ('ask') {
@@ -74,6 +74,22 @@ export type PushPromptKind = 'ask' | 'blocked' | 'install';
         </mat-dialog-content>
         <mat-dialog-actions align="end">
           <button mat-flat-button type="button" mat-dialog-close>OK</button>
+        </mat-dialog-actions>
+      }
+      @case ('degraded') {
+        <h2 mat-dialog-title>
+          <mat-icon aria-hidden="true">notifications_off</mat-icon>
+          Push notifications need attention
+        </h2>
+        <mat-dialog-content>
+          <p>
+            This device may miss notifications. If GangGang just updated, close its older tabs and
+            reload. Check Notification settings if the problem continues.
+          </p>
+        </mat-dialog-content>
+        <mat-dialog-actions align="end">
+          <button mat-button type="button" mat-dialog-close>Not now</button>
+          <a mat-flat-button mat-dialog-close routerLink="/settings">Settings</a>
         </mat-dialog-actions>
       }
     }

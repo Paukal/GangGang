@@ -14,6 +14,7 @@ minor for new features, major for big changes people must notice. New lines go u
 - New messages use one-time keys. Your recovery code lets you send on a new phone. Earlier messages stay on the devices that received them. Keep the original browser data to keep that history.
 - Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
 - You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
+- Reload GangGang on each device after updating so notifications can resume. If alerts stay paused, open Notification settings and tap “Try again”.
 - Chat previews are on by default and may show on your lock screen. To hide them, turn off “Show encrypted chat text on this device” in Notification settings.
 - For live location, keep the tab that started sharing open. Forwarding shares just one spot.
 - Group admins can require encryption. Older apps can still send unencrypted messages where it’s optional.
@@ -21,6 +22,7 @@ minor for new features, major for big changes people must notice. New lines go u
 - Only people who joined a call can exchange call signals. Signing out stops your microphone and camera and clears this app’s notifications.
 - Invitations and organizer requests expire when a member leaves or pauses. Rejoining gives member access only.
 - Switching accounts clears the previous view. Older live location shares may ask you to continue on this device.
+- Offline messages saved in different tabs no longer overwrite each other. You can rejoin a group call right after hanging up.
 - Cancelling or editing a scheduled message sticks across tabs. Undo can only restore your latest status.
 - Events stay current until their end time. Photo points follow attendance and uploaded photos.
 

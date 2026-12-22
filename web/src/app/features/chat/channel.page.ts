@@ -100,7 +100,13 @@ import {
   type MessageActionsData,
 } from './message-actions.sheet';
 import { ChatService } from './chat.service';
-import { outboxAdd, outboxRemove, outboxFor, type OutboxMessage } from './chat-storage';
+import {
+  outboxAdd,
+  outboxRemove,
+  outboxFor,
+  restoreQueued,
+  type OutboxMessage,
+} from './chat-storage';
 import { containsChatKey, isEncryptedText } from './encrypted-text';
 import type { EncryptedTextData, EncryptedTextDialog } from './encrypted-text.dialog';
 
@@ -2843,7 +2849,8 @@ export class ChannelPage {
       this.openedSession = this.chatSession();
       this.pendingShare = untracked(() => this.overlay()) ? null : this.share.take();
       this.messages.set(page.reverse());
-      this.restoreOutbox(channel);
+      await this.restoreOutbox(channel);
+      if (!current()) return null;
       void this.refreshKeys();
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
@@ -3327,7 +3334,7 @@ export class ChannelPage {
   /** Serialize decisions about the same failed send across browser tabs. */
   private async withReviewLock(row: Row, action: () => Promise<void>): Promise<void> {
     const run = async () => {
-      if (this.reviewAvailable(row)) await action();
+      if (await this.reviewAvailable(row)) await action();
     };
     if (!navigator.locks || row.memoryOnly) return run();
     await navigator.locks.request(
@@ -3340,14 +3347,18 @@ export class ChannelPage {
     );
   }
 
-  private reviewAvailable(row: Row): boolean {
+  private async reviewAvailable(row: Row): Promise<boolean> {
     const user = this.composerOwner();
     if (!user || row.sender_id !== user || !row.failed || !this.messages().includes(row))
       return false;
     if (row.memoryOnly) return true;
-    const current = outboxFor(user, row.channel_id, () => {
-      this.notify.error(null, 'A queued message expired without confirmation.');
-    }).find((item) => item.client_id === row.client_id);
+    const rows = await outboxFor(user, row.channel_id).catch(() => null);
+    if (user !== this.composerOwner() || !this.messages().includes(row)) return false;
+    if (!rows) {
+      this.notify.error(null, 'Could not check this message. Check browser storage and try again.');
+      return false;
+    }
+    const current = rows.find((item) => item.client_id === row.client_id);
     if (current && (current.blocked || !isSealed(current))) return true;
     this.messages.update((list) => list.filter((item) => item !== row));
     if (this.reviewed() === row) this.cancelReview();
@@ -3412,7 +3423,8 @@ export class ChannelPage {
       const draftCiphertext = await snapshot;
       if (
         this.myId() !== me ||
-        (reviewed && (!active() || this.reviewed() !== reviewed || !this.reviewAvailable(reviewed)))
+        (reviewed &&
+          (!active() || this.reviewed() !== reviewed || !(await this.reviewAvailable(reviewed))))
       )
         return;
       // Start the send window after media processing, never extend it on retries.
@@ -3449,7 +3461,7 @@ export class ChannelPage {
       // storage size, even if the device has filled up during delivery.
       // Replace the reviewed entry in the same write. Closing this tab during
       // the request must leave only one message available for retry.
-      const stored = outboxAdd(
+      const stored = await outboxAdd(
         me,
         {
           ...draft,
@@ -3457,14 +3469,26 @@ export class ChannelPage {
           recipientsChanged: false,
           deliveryUnknown: false,
         },
-        reviewed?.client_id,
+        reviewed?.memoryOnly ? null : reviewed?.client_id,
+        () => this.myId() === me && (!reviewed || (active() && this.reviewed() === reviewed)),
       );
-      if (reviewed && !stored && !reviewed.memoryOnly) {
+      if (
+        !stored &&
+        (this.myId() !== me || (reviewed && (!active() || this.reviewed() !== reviewed)))
+      ) {
         this.secure.releaseUploads(draft);
-        this.notify.error(null, 'Storage is full. Free some space before resending.');
         return;
       }
-      if (reviewed && stored) this.removeLocal(reviewed, active());
+      if (reviewed && !stored && !reviewed.memoryOnly) {
+        this.secure.releaseUploads(draft);
+        if (await this.reviewAvailable(reviewed))
+          this.notify.error(
+            null,
+            'Could not save your message. Check browser storage before resending.',
+          );
+        return;
+      }
+      if (reviewed && stored) this.forgetLocal(reviewed, active());
       // Transfer the exact saved draft to the durable queue before any server
       // acknowledgement can remove that queue entry.
       if (stored && draftCiphertext)
@@ -3482,7 +3506,7 @@ export class ChannelPage {
       }
       if (!stored && draftCiphertext)
         await this.secure.clearSubmittedDraft(me, channel.id, draftCiphertext);
-      if (reviewed && !stored) this.removeLocal(reviewed, active());
+      if (reviewed && !stored) this.forgetLocal(reviewed, active());
       if (!active()) return;
       if (reviewed) this.timer.set(this.previousTimer);
       this.reviewed.set(null);
@@ -3519,9 +3543,13 @@ export class ChannelPage {
     return !this.timer() && size && body === this.quickEmoji() ? size : null;
   }
 
-  private removeLocal(row: Row, visible: boolean): void {
-    if (!row.sender_id || !row.client_id) return;
-    outboxRemove(row.sender_id, row.client_id);
+  private removeLocal(row: Row, visible: boolean): Promise<boolean> {
+    if (!row.sender_id || !row.client_id) return Promise.resolve(false);
+    this.forgetLocal(row, visible);
+    return outboxRemove(row.sender_id, row.client_id);
+  }
+
+  private forgetLocal(row: Row, visible: boolean): void {
     this.secure.releaseUploads(row);
     if (visible)
       this.messages.update((list) =>
@@ -3546,12 +3574,28 @@ export class ChannelPage {
     if (!firstAttempt && !active()) return 'rejected';
     // The outbox is shared between tabs. A background tab may still have a
     // waiting bubble after another tab blocked, delivered or discarded it.
-    const stillQueued = () => {
-      const current = outboxFor(sender, draft.channel_id, () => {
-        if (this.myId() === sender)
-          this.notify.error(null, 'A queued message expired without confirmation.');
-      }).find((row) => row.client_id === draft.client_id);
+    const waitForRetry = () => {
+      if (active()) {
+        this.messages.update((list) =>
+          list.map((row) =>
+            row.pending && row.client_id === draft.client_id ? { ...row, waiting: true } : row,
+          ),
+        );
+        this.scheduleResend();
+      }
+      return 'queued' as const;
+    };
+    let unreadable = false;
+    const stillQueued = async () => {
+      const rows = await outboxFor(sender, draft.channel_id).catch(() => null);
+      unreadable = !rows;
+      if (this.myId() !== sender || !rows) return false;
+      const current = rows.find((row) => row.client_id === draft.client_id);
       if (current && !current.blocked && isSealed(current)) return true;
+      if (!current && draft.expires_at && Date.parse(draft.expires_at) <= chatNow()) {
+        void outboxRemove(sender, draft.client_id!);
+        if (active()) this.notify.error(null, 'A queued message expired without confirmation.');
+      }
       if (active()) {
         this.messages.update((list) =>
           list.flatMap((row) => {
@@ -3564,13 +3608,13 @@ export class ChannelPage {
       }
       return false;
     };
-    if (stored && !stillQueued()) return 'rejected';
+    if (stored && !(await stillQueued())) return unreadable ? waitForRetry() : 'rejected';
     try {
       if (draft.expires_at && Date.parse(draft.expires_at) <= chatNow())
         throw new ChatRetryExpired();
       const saved = await this.secure.deliver(draft, stored ? stillQueued : undefined);
-      if (!saved) return 'rejected';
-      this.removeLocal(draft, false);
+      if (!saved) return unreadable ? waitForRetry() : 'rejected';
+      await this.removeLocal(draft, false);
       if (active()) {
         this.resendDelay = 2000;
         this.upsert(saved);
@@ -3588,28 +3632,19 @@ export class ChannelPage {
         )
       )
         return 'sent';
-      if (stored && !stillQueued()) return 'rejected';
+      if (stored && !(await stillQueued()) && !unreadable) return 'rejected';
       const code = (e as { code?: string })?.code;
       if (code === 'P7504') {
         // Already delivered and subsequently cleared. Never offer a fresh send.
-        this.removeLocal(draft, active());
+        await this.removeLocal(draft, active());
         if (active()) this.notify.success('A queued message was already delivered and cleared.');
         return 'sent';
       }
       if (
         stored &&
         (code === 'PGRST202' || e instanceof ChatSessionChanged || isTransientSendError(e))
-      ) {
-        if (active()) {
-          this.messages.update((list) =>
-            list.map((x) =>
-              x.client_id === draft.client_id && x.pending ? { ...x, waiting: true } : x,
-            ),
-          );
-          this.scheduleResend();
-        }
-        return 'queued';
-      }
+      )
+        return waitForRetry();
       const recipientsChanged = code === 'P7502';
       const expired = e instanceof ChatRetryExpired;
       if (expired && !firstAttempt && draft.client_id) {
@@ -3617,11 +3652,11 @@ export class ChannelPage {
           .byClientId(draft.channel_id, sender, draft.client_id)
           .catch(() => null);
         if (saved) {
-          this.removeLocal(draft, false);
+          await this.removeLocal(draft, false);
           if (active()) this.upsert(saved);
           return 'sent';
         }
-        if (!stillQueued()) return 'rejected';
+        if (!(await stillQueued()) && !unreadable) return 'rejected';
       }
       if (active()) {
         if (recipientsChanged) void this.refreshKeys();
@@ -3641,7 +3676,7 @@ export class ChannelPage {
       if ((firstAttempt && active() && !replacement) || (expired && !!draft.expires_at)) {
         if (firstAttempt && active() && stored && draft.draftCiphertext)
           await this.secure.restoreRefusedDraft(sender, draft.channel_id, draft.draftCiphertext);
-        this.removeLocal(draft, active());
+        await this.removeLocal(draft, active());
         if (replacement && active()) this.cancelReview();
       } else {
         const failed: Row = {
@@ -3653,10 +3688,11 @@ export class ChannelPage {
           recipientsChanged,
           deliveryUnknown: expired,
         };
-        if (!outboxAdd(sender, failed)) {
+        if (!(await outboxAdd(sender, failed, stored ? draft.client_id : null))) {
+          if (stored && !(await stillQueued()) && !unreadable) return 'rejected';
           failed.memoryOnly = true;
           // A pending entry must never auto-send after the roster changed.
-          outboxRemove(sender, draft.client_id!);
+          await outboxRemove(sender, draft.client_id!);
           if (active())
             this.notify.error(
               null,
@@ -3697,21 +3733,31 @@ export class ChannelPage {
   }
 
   /** Messages this phone couldn't send last time (e.g. the app was closed offline). */
-  private restoreOutbox(channel: Channel): void {
-    const have = new Set(this.messages().map((m) => m.client_id));
+  private async restoreOutbox(channel: Channel): Promise<void> {
+    const session = this.chatSession();
+    const current = () => !this.destroyRef.destroyed && session === this.chatSession();
     const me = this.composerOwner();
     if (!me) return;
     // Queue exact-match cleanup before refreshKeys reads the saved draft.
     // This also covers a reload while the original request was in flight.
-    const pending = outboxFor(
+    const pending = await restoreQueued(
       me,
       channel.id,
       (ids) => {
-        if (ids.some((id) => !have.has(id)))
+        if (current() && ids.some((id) => !this.messages().some((m) => m.client_id === id)))
           this.notify.error(null, 'A queued message expired without confirmation.');
       },
       (id, ciphertext) => void this.secure.clearSubmittedDraft(me, id, ciphertext),
-    );
+    ).catch(() => {
+      if (current())
+        this.notify.error(
+          null,
+          'Could not load unsent messages. Check browser storage and reopen this chat.',
+        );
+      return [];
+    });
+    if (!current() || me !== this.composerOwner()) return;
+    const have = new Set(this.messages().map((m) => m.client_id));
     for (const o of pending) {
       if (have.has(o.client_id)) {
         if (this.messages().some((m) => m.client_id === o.client_id && !m.pending && !m.failed))
@@ -3740,7 +3786,16 @@ export class ChannelPage {
       return;
     if (session !== this.chatSession() || this.destroyRef.destroyed) return;
     await this.withReviewLock(row, async () => {
-      this.removeLocal(row, true);
+      const removed = row.memoryOnly || (await outboxRemove(row.sender_id!, row.client_id!));
+      if (session !== this.chatSession() || this.destroyRef.destroyed) return;
+      if (!removed) {
+        this.notify.error(
+          null,
+          'Could not discard the message. Check browser storage and try again.',
+        );
+        return;
+      }
+      this.forgetLocal(row, true);
       if (row === this.reviewed()) this.cancelReview();
     });
   }
@@ -3751,10 +3806,10 @@ export class ChannelPage {
       !user ||
       user !== row.sender_id ||
       !row.failed ||
+      !(await this.reviewAvailable(row)) ||
       !this.keysReady() ||
       this.sealing() ||
-      this.reviewed() ||
-      !this.reviewAvailable(row)
+      this.reviewed()
     )
       return;
     if (
@@ -3780,9 +3835,9 @@ export class ChannelPage {
       if (
         this.destroyRef.destroyed ||
         session !== this.chatSession() ||
+        !(await this.reviewAvailable(row)) ||
         revision !== this.secure.revision() ||
-        !this.keysReady() ||
-        !this.reviewAvailable(row)
+        !this.keysReady()
       )
         return;
       if (row.expires_at && Date.parse(row.expires_at) <= chatNow()) throw new ChatRetryExpired();

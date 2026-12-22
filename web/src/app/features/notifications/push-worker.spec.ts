@@ -106,6 +106,20 @@ it('suppresses legacy pushes and payloads owned by another account even on the g
   expect(preview).not.toHaveBeenCalled();
 });
 
+it('resumes delivery after a reloaded client supplies its session ID', async () => {
+  const { push, notes, fetch, badge } = fixture();
+  const payload = { owner: alice.user, notification: alert };
+  await push(payload); // Versions before the worker mirror.
+  await rememberPreviewSession({ user: alice.user, expires: alice.expires });
+  await push(payload); // An encrypted-preview client without a session ID.
+  expect(notes).toHaveLength(0);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(badge).not.toHaveBeenCalled();
+  await rememberPreviewSession(alice);
+  await push(payload);
+  expect(notes).toHaveLength(1);
+});
+
 it('preserves ordinary notifications for the current browser and rejects old actions after sign-out', async () => {
   const { self, fetch, notes, push, send } = fixture();
   await rememberPreviewSession({ ...alice, expires: 1 });

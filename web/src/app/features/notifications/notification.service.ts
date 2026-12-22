@@ -3,7 +3,7 @@ import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
 import { Router } from '@angular/router';
-import { Subscription, debounceTime, firstValueFrom, from, timeout } from 'rxjs';
+import { Subscription, TimeoutError, debounceTime, firstValueFrom, from, timeout } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
@@ -19,7 +19,7 @@ import {
 } from '../../core/preview-settings';
 import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
-export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
+export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on' | 'degraded';
 
 /** Unread notification count (live) and this device's push subscription. */
 @Injectable({ providedIn: 'root' })
@@ -113,6 +113,12 @@ export class NotificationService {
       const signedIn = this.club.hasAccess() && !!this.auth.user();
       if (signedIn) untracked(() => void this.syncDevice());
     });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && this.club.hasAccess())
+        void this.refreshPushState();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
   }
 
   /**
@@ -120,15 +126,26 @@ export class NotificationService {
    * subscribe again without asking. Otherwise re-send it so the server copy is fresh.
    */
   async syncDevice(): Promise<void> {
-    if (!this.swPush.isEnabled || !environment.vapidPublicKey) return;
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (
+      !this.swPush.isEnabled ||
+      !environment.vapidPublicKey ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      await this.refreshPushState();
+      return;
+    }
     const user = this.auth.user()?.id;
     const generation = this.auth.generation();
     const revision = this.pushRevision;
     const current = () => generation === this.auth.generation() && revision === this.pushRevision;
     try {
-      if (!user || (await pushPaused(user)) || !current()) return;
-      let sub = await firstValueFrom(this.swPush.subscription);
+      if (!user || (await pushPaused(user))) {
+        if (current()) this.pushState.set('off');
+        return;
+      }
+      if (!current()) return;
+      let sub = await this.browserSubscription();
       const retired: string[] = await retiredPushEndpoints(user).catch(() => []);
       if (!current()) return;
       if (sub && retired.includes(sub.endpoint)) {
@@ -161,6 +178,10 @@ export class NotificationService {
       );
     } catch (e) {
       console.warn('Could not refresh push subscription', e);
+      if (e instanceof TimeoutError) {
+        if (current()) this.pushState.set('degraded');
+        return;
+      }
     }
     if (current()) await this.refreshPushState();
   }
@@ -195,6 +216,8 @@ export class NotificationService {
         return 'ask';
       case 'denied':
         return 'blocked';
+      case 'degraded':
+        return 'degraded';
       case 'unsupported':
         // iPhone/iPad in Safari: push needs the Home Screen app.
         return isIos() && !isStandalone() ? 'install' : null;
@@ -239,9 +262,22 @@ export class NotificationService {
     }
     const user = this.auth.user()?.id;
     const generation = this.auth.generation();
-    const sub = await firstValueFrom(this.swPush.subscription);
-    const paused = user && (await pushPaused(user).catch(() => false));
-    if (generation === this.auth.generation()) this.pushState.set(sub && !paused ? 'on' : 'off');
+    const revision = this.pushRevision;
+    const current = () => generation === this.auth.generation() && revision === this.pushRevision;
+    try {
+      const paused = user ? await pushPaused(user).catch(() => null) : false;
+      if (!current()) return;
+      if (!user || paused) {
+        this.pushState.set('off');
+        return;
+      }
+      const sub = await this.browserSubscription();
+      if (!current()) return;
+      const ready = !!sub && paused === false && (await this.auth.ensurePushSession());
+      if (current()) this.pushState.set(!sub ? 'off' : ready ? 'on' : 'degraded');
+    } catch {
+      if (current()) this.pushState.set('degraded');
+    }
   }
 
   /** Asks for permission, subscribes this device and stores it server-side. */
@@ -259,7 +295,12 @@ export class NotificationService {
     await this.data.saveSubscription(sub.toJSON());
     if (current()) {
       await pushPaused(user, false);
-      if (current()) await this.refreshPushState();
+      if (!current()) return;
+      await this.refreshPushState();
+      if (current() && this.pushState() === 'degraded')
+        throw new Error(
+          'Push needs attention. Reload GangGang or allow site storage, then try again.',
+        );
     }
   }
 
@@ -283,8 +324,16 @@ export class NotificationService {
     if (!current()) return;
     await closeOtherNotifications();
     if (!current()) return;
-    const sub = await firstValueFrom(this.swPush.subscription);
+    const sub = await this.browserSubscription().catch(() => undefined);
     if (!current()) return;
+    if (sub === undefined) {
+      this.pushState.set(saved ? 'off' : 'degraded');
+      throw new Error(
+        saved
+          ? 'Push is paused, but the browser subscription could not be removed.'
+          : 'Could not turn off push notifications. Try again or block them in your browser settings.',
+      );
+    }
     if (sub) {
       await this.data.deleteSubscription(sub.endpoint).catch(() => {});
       if (!current()) return;
@@ -338,6 +387,10 @@ export class NotificationService {
   private async unsubscribeBrowser(sub: PushSubscription) {
     const removed = await firstValueFrom(from(sub.unsubscribe()).pipe(timeout(2000)));
     if (!removed) throw new Error('Could not unsubscribe this browser');
+  }
+
+  private browserSubscription() {
+    return firstValueFrom(this.swPush.subscription.pipe(timeout(5000)));
   }
 }
 

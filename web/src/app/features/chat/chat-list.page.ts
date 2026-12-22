@@ -636,7 +636,7 @@ export class ChatListPage {
 
   private async readDrafts(user: string, channels: ChannelOverview[]) {
     const previews = new Map<string, string>();
-    const submitted = outboxSubmittedDrafts(user);
+    const submitted = await outboxSubmittedDrafts(user);
     await Promise.all(
       channels
         .filter((c) => !c.is_archived && (c.visibility === 'everyone' || c.is_member))

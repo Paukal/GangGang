@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { decodeJwt } from 'jose';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import {
+  activePushSession,
   closeOtherNotifications,
   rememberPreviewSession,
   retirePushSession,
@@ -22,6 +23,7 @@ export class AuthService {
   private readonly reloadNeeded = signal(false);
   readonly reloadRequired = this.reloadNeeded.asReadonly();
   private signingOutHere = false;
+  private retiringPushId: string | null = null;
 
   /** Resolves once the stored session (or one returned from Google) is known. */
   readonly ready: Promise<void>;
@@ -103,8 +105,34 @@ export class AuthService {
     return this.sessionId(this.session());
   }
 
+  /** Restore a missing worker mirror after an update or a transient storage error. */
+  async ensurePushSession(): Promise<boolean> {
+    const snapshot = this.session();
+    const user = snapshot?.user.id;
+    const id = this.sessionId(snapshot);
+    const generation = this.generation();
+    const current = () => generation === this.generation() && this.retiringPushId !== id;
+    if (!user || !id || !current()) return false;
+    if ((await activePushSession(user)) === id) return current();
+    if (!current()) return false;
+
+    // A cached tab can miss a cross-tab auth event while suspended. Check the SDK's
+    // current stored session before repairing worker state from this page.
+    const { data, error } = await this.supabase.auth.getSession();
+    const session = data.session;
+    if (error || session?.user.id !== user || this.sessionId(session) !== id || !current())
+      return false;
+    await rememberPreviewSession(
+      { user, id, expires: (session.expires_at ?? 0) * 1000 },
+      undefined,
+      true,
+    );
+    return (await activePushSession(user)) === id && current();
+  }
+
   async stopPushForCurrentSession(): Promise<boolean> {
     const sessionId = this.sessionId(this.session());
+    this.retiringPushId = sessionId;
     const cleared = await retirePushSession(sessionId ?? undefined);
     await closeOtherNotifications();
     return cleared;

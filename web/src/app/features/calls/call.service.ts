@@ -110,6 +110,8 @@ export class CallService {
   private topic: RealtimeChannel | null = null;
   private generation = 0;
   private callOwner: string | null = null;
+  private admissionId: string | null = null;
+  private readonly pendingAdmissions = new Map<string, Promise<CallRow>>();
   private connecting = false;
   private signalingReady = false;
   private connectionTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -299,18 +301,9 @@ export class CallService {
 
   /** Calls a chat: a private chat rings the other person, a channel starts a group call. */
   async start(channelId: string, video: boolean, name: string): Promise<void> {
-    const user = this.me;
     await this.connect(
       video,
-      async (active) => {
-        const call = await this.data.start(channelId, video);
-        // A call returned by start can already exist. Join explicitly to ensure
-        // admission even if this account originally created that call.
-        if (active()) return this.data.join(call.id);
-        if (this.me === user && call.started_by === user && !this.call() && !this.connecting)
-          void this.data.leave(call.id).catch(() => {});
-        return null;
-      },
+      (admissionId) => this.data.start(channelId, video, admissionId),
       () => name,
       'Could not start the call.',
       true,
@@ -321,7 +314,7 @@ export class CallService {
     this.dismissIncoming();
     await this.connect(
       c.video && !this.videoBlocked(),
-      () => this.data.join(c.id),
+      (admissionId) => this.data.join(c.id, admissionId),
       () => {
         const channel = this.chat.channels()?.find((ch) => ch.id === c.channel_id);
         return channel?.kind === 'direct'
@@ -334,7 +327,7 @@ export class CallService {
 
   private async connect(
     video: boolean,
-    admit: (active: () => boolean) => Promise<CallRow | null>,
+    admit: (admissionId: string) => Promise<CallRow>,
     display: () => string,
     error: string,
     outgoing = false,
@@ -355,13 +348,25 @@ export class CallService {
         if (this.current(generation) && !this.signalingReady)
           void this.hangUp('Could not connect to the call');
       }, 15000);
-      const joined = await admit(() => this.current(generation));
-      if (!joined) return;
+      // Timing out media setup does not cancel a join already sent to the
+      // server. Wait for it before issuing another admission for this account.
+      const previous = this.pendingAdmissions.get(user);
+      if (previous) await previous.catch(() => {});
+      if (!this.current(generation)) return;
+      const admissionId = crypto.randomUUID();
+      const admission = admit(admissionId);
+      this.pendingAdmissions.set(user, admission);
+      let joined: CallRow;
+      try {
+        joined = await admission;
+      } finally {
+        if (this.pendingAdmissions.get(user) === admission) this.pendingAdmissions.delete(user);
+      }
       if (!this.current(generation)) {
-        if (this.me === user && !this.call() && !this.connecting)
-          void this.data.leave(joined.id).catch(() => {});
+        if (this.me === user) void this.data.leave(joined.id, { admissionId }).catch(() => {});
         return;
       }
+      this.admissionId = admissionId;
       this.chatName.set(display());
       await this.enter(
         joined,
@@ -385,7 +390,7 @@ export class CallService {
     this.dismissIncoming();
     if (!inc || inc.channelName) return; // group call: just don't join
     try {
-      await this.data.leave(inc.call.id, true);
+      await this.data.leave(inc.call.id, { decline: true });
     } catch (e) {
       console.warn(e);
     }
@@ -393,12 +398,12 @@ export class CallService {
 
   async hangUp(reason?: string): Promise<void> {
     const c = this.call();
-    const user = this.me;
+    const user = this.callOwner;
+    const admissionId = this.admissionId;
     const notifyPeers = this.signalingReady;
     this.cleanup(reason);
-    if (!c || !user || this.me !== user) return;
-    if (notifyPeers) await this.data.send(c.id, { type: 'bye' }).catch(() => {});
-    if (this.me === user) await this.data.leave(c.id).catch(() => {});
+    if (!c || !user || this.me !== user || !admissionId) return;
+    await this.data.leave(c.id, { admissionId, notifyPeers }).catch(() => {});
   }
 
   /** Close all browser media synchronously before sign-out continues. */
@@ -883,6 +888,7 @@ export class CallService {
   private cleanup(reason?: string): void {
     ++this.generation;
     this.callOwner = null;
+    this.admissionId = null;
     this.connecting = false;
     this.signalingReady = false;
     this.heartbeatRunning = false;

@@ -52,6 +52,7 @@ function setup() {
   });
   const rtcTopic = {};
   const data = {
+    start: vi.fn().mockResolvedValue(call),
     join: vi.fn().mockResolvedValue(call),
     leave: vi.fn().mockResolvedValue(undefined),
     close: vi.fn(),
@@ -199,11 +200,81 @@ it('stops capture when call admission stalls and ignores the late reply', async 
     finish(call);
     await joining;
     expect(data.signals).not.toHaveBeenCalled();
-    expect(data.leave).toHaveBeenCalledWith(call.id);
+    expect(data.leave).toHaveBeenCalledWith(call.id, {
+      admissionId: data.join.mock.calls[0][1],
+    });
   } finally {
     vi.useRealTimers();
   }
 });
+
+it('waits for a timed-out admission before sending a replacement join', async () => {
+  const { calls, data } = setup();
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: CallRow) => void;
+    data.join.mockReturnValueOnce(new Promise<CallRow>((resolve) => (finish = resolve)));
+    const first = calls.accept(call);
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(calls.local()).toBeNull();
+    expect(data.join).toHaveBeenCalledOnce();
+    const originalAdmissionId = data.join.mock.calls[0][1];
+
+    const replacement = calls.accept(call);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(data.join).toHaveBeenCalledOnce();
+
+    let finishLeave!: () => void;
+    data.leave.mockReturnValueOnce(new Promise<void>((resolve) => (finishLeave = resolve)));
+    finish(call);
+    await first;
+    await replacement;
+    expect(data.leave).toHaveBeenCalledWith(call.id, { admissionId: originalAdmissionId });
+    expect(data.join).toHaveBeenCalledTimes(2);
+    expect(data.join.mock.calls[1][1]).not.toBe(originalAdmissionId);
+    expect(calls.call()?.id).toBe(call.id);
+    finishLeave();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['start', 'accept'] as const)(
+  'releases only the original admission when hang-up finishes after %s',
+  async (rejoin) => {
+    const { calls, data } = setup();
+    await calls.accept(call);
+    data.signals.mock.calls[0][3](true);
+    const oldAdmissionId: string = data.join.mock.calls[0][1];
+    let finish!: () => void;
+    data.leave.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+
+    const leaving = calls.hangUp();
+    expect(calls.local()).toBeNull();
+    expect(data.leave).toHaveBeenCalledWith(call.id, {
+      admissionId: oldAdmissionId,
+      notifyPeers: true,
+    });
+    expect(data.send).not.toHaveBeenCalledWith(call.id, { type: 'bye' });
+
+    if (rejoin === 'start') await calls.start(call.channel_id, false, 'Room');
+    else await calls.accept(call);
+    const newAdmissionId: string =
+      rejoin === 'start' ? data.start.mock.calls[0][2] : data.join.mock.calls[1][1];
+    expect(newAdmissionId).toBeTruthy();
+    expect(newAdmissionId).not.toBe(oldAdmissionId);
+    expect(calls.call()?.id).toBe(call.id);
+
+    finish();
+    await leaving;
+    expect(calls.call()?.id).toBe(call.id);
+    await calls.hangUp();
+    expect(data.leave).toHaveBeenLastCalledWith(call.id, {
+      admissionId: newAdmissionId,
+      notifyPeers: false,
+    });
+  },
+);
 
 it('keeps early media state without creating a peer and resends local state on connection', async () => {
   const { calls, connections, data } = setup();

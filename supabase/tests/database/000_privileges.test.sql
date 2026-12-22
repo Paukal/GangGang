@@ -67,7 +67,7 @@ select is(
     'ensure_current_week(uuid)','ensure_future_week(uuid,date)',
     'get_invitation(text)','home_week(uuid)',
     'is_club_admin(uuid)',
-    'is_club_member(uuid)','join_call(uuid)','leave_call(uuid,boolean)',
+    'is_club_member(uuid)','join_call(uuid,uuid)','leave_call(uuid,boolean,uuid,boolean)',
     'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','mark_voice_played(uuid)','open_direct_chat(uuid,uuid)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)','reopen_out(uuid)','repeat_last_week(uuid)',
@@ -84,7 +84,7 @@ select is(
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)','set_turn_length(uuid,text,integer)',
     
-    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb,smallint,smallint,boolean)','stop_live_location(uuid)',
+    'shares_club_with(uuid)','start_call(uuid,boolean,uuid)','start_out(uuid,text,text,integer,jsonb,smallint,smallint,boolean)','stop_live_location(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)','touch_chat_view(uuid,boolean)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',

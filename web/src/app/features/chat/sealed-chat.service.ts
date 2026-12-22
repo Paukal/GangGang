@@ -1163,7 +1163,11 @@ export class SealedChatService {
     throw new Error('Cannot open this draft');
   }
 
-  private async prepareQueued(row: Message, directory: Directory, stillQueued?: () => boolean) {
+  private async prepareQueued(
+    row: Message,
+    directory: Directory,
+    stillQueued?: () => boolean | Promise<boolean>,
+  ) {
     const user = row.sender_id!,
       client = row.client_id!;
     const { generation, checkCurrent } = await this.identityGuard(user);
@@ -1175,7 +1179,8 @@ export class SealedChatService {
     const prepare = async (owner?: string) => {
       checkDeadline();
       checkCurrent();
-      if (stillQueued && !stillQueued()) return null;
+      if (stillQueued && !(await stillQueued())) return null;
+      checkCurrent();
       const current = await this.store.get<{ sealed: string }>(key);
       if (current) return current.sealed;
       const sealed = await this.sealQueued(row, directory, async () => {
@@ -1183,7 +1188,9 @@ export class SealedChatService {
           throw new ChatSessionChanged();
         checkDeadline();
         checkCurrent();
-        if (stillQueued && !stillQueued()) throw new ChatSessionChanged();
+        if (stillQueued && !(await stillQueued())) throw new ChatSessionChanged();
+        checkCurrent();
+        checkDeadline();
       });
       checkCurrent();
       const winner = await this.store.publishQueued(user, client, generation, sealed, owner);
@@ -1200,7 +1207,7 @@ export class SealedChatService {
       this.store.preparationLease(user, client, owner, op);
     while (!(await lease('acquire'))) {
       checkCurrent();
-      if (stillQueued && !stillQueued()) return null;
+      if (stillQueued && !(await stillQueued())) return null;
       checkDeadline();
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
@@ -1249,7 +1256,10 @@ export class SealedChatService {
     );
   }
 
-  async deliver(row: Message, stillQueued?: () => boolean): Promise<Message | null> {
+  async deliver(
+    row: Message,
+    stillQueued?: () => boolean | Promise<boolean>,
+  ): Promise<Message | null> {
     if (!isSealed(row) || !row.sender_id || !row.client_id)
       throw new Error('Expected encrypted message');
     const { sealed, roster, paths, deadline } = row.payload as unknown as SealedPayload;
@@ -1259,7 +1269,8 @@ export class SealedChatService {
       : sealed;
     if (wire === null) return null;
     const token = await this.authorization(row.sender_id);
-    if (stillQueued && !stillQueued()) return null;
+    if (stillQueued && !(await stillQueued())) return null;
+    this.check(row.sender_id);
     if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
     const { data, error, status } = await this.db
       .rpc('send_sealed_message', {

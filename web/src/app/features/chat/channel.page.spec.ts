@@ -1,6 +1,7 @@
 import { RotationData } from '../rotation/rotation.data';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { IDBFactory } from 'fake-indexeddb';
 import { EMPTY, of } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 import { ShareService } from '../../core/share.service';
@@ -22,9 +23,14 @@ import { outboxAdd, outboxFor, outboxRemove } from './chat-storage';
 import { SealedChatService } from './sealed-chat.service';
 
 async function setup(shared = false, overlay = false) {
+  vi.stubGlobal('indexedDB', new IDBFactory());
   const take = vi.fn(() => (shared ? { text: 'shared link', files: [] } : null));
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (k: string) => values.get(k) ?? null,
     setItem: (k: string, v: string) => values.set(k, v),
     removeItem: (k: string) => values.delete(k),
@@ -340,7 +346,7 @@ describe('encrypted chat composer', () => {
     expect(saveDraft).toHaveBeenCalledTimes(1);
     expect(encrypt).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    expect(outboxFor('bob', 'room')).toEqual([]);
+    expect(await outboxFor('bob', 'room')).toEqual([]);
   });
 
   it('finishes an accepted encrypted upload when its sender leaves the page', async () => {
@@ -384,7 +390,9 @@ describe('encrypted chat composer', () => {
     send.mockRejectedValueOnce({ code: 'PGRST202' });
     await page.submit();
     expect(page['messages']()[0].waiting).toBe(true);
-    expect(outboxFor('alice', 'room')[0].body).toBe('Encrypted message');
+    const queued = await outboxFor('alice', 'room');
+    expect(queued[0].body).toBe('Encrypted message');
+    expect(JSON.stringify(queued)).not.toContain('do not leak');
     expect(JSON.stringify([...values])).not.toContain('do not leak');
     page['resendWaiting']();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
@@ -397,14 +405,14 @@ describe('encrypted chat composer', () => {
     page['form'].controls.body.setValue('cleared announcement');
     send.mockRejectedValueOnce({ status: 504 }).mockRejectedValueOnce({ code: 'P7504' });
     await page.submit();
-    expect(outboxFor('alice', 'room')).toHaveLength(1);
+    expect(await outboxFor('alice', 'room')).toHaveLength(1);
     page['form'].controls.body.setValue('next draft');
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()).toEqual([]));
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
     expect(page['form'].controls.body.value).toBe('next draft');
     expect(secure.releaseUploads).toHaveBeenCalledOnce();
-    page['restoreOutbox'](page['channel']()!);
+    await page['restoreOutbox'](page['channel']()!);
     page['resendWaiting']();
     expect(send).toHaveBeenCalledTimes(2);
   });
@@ -422,7 +430,7 @@ describe('encrypted chat composer', () => {
     expect(page['form'].controls.body.value).toBe('please review');
     expect(page['picked']()).toEqual([photo]);
     expect(page['messages']()).toEqual([]);
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
   it('never retries a queued envelope after the server reports a roster change', async () => {
@@ -433,17 +441,17 @@ describe('encrypted chat composer', () => {
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].recipientsChanged).toBe(true));
     page['messages'].set([]);
-    page['restoreOutbox'](page['channel']()!);
+    await page['restoreOutbox'](page['channel']()!);
     page['resendWaiting']();
     expect(send).toHaveBeenCalledTimes(2);
-    expect(outboxFor('alice', 'room')[0].blocked).toBe(true);
+    expect((await outboxFor('alice', 'room'))[0].blocked).toBe(true);
     await page['recoverFailed'](page['messages']()[0]);
     expect(page['form'].controls.body.value).toBe('queued');
     expect(send).toHaveBeenCalledTimes(2);
     await page.submit();
     expect(send).toHaveBeenCalledTimes(3);
     expect(send.mock.calls[2][0].client_id).not.toBe(send.mock.calls[0][0].client_id);
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
   it.each(['blocked', 'discarded'])(
@@ -453,15 +461,17 @@ describe('encrypted chat composer', () => {
       page['form'].controls.body.setValue('queued');
       send.mockRejectedValueOnce({ code: 'PGRST202' });
       await page.submit();
-      const [queued] = outboxFor('alice', 'room');
+      const [queued] = await outboxFor('alice', 'room');
       if (state === 'blocked')
-        outboxAdd('alice', { ...queued, blocked: true, recipientsChanged: true });
-      else outboxRemove('alice', queued.client_id!);
+        await outboxAdd('alice', { ...queued, blocked: true, recipientsChanged: true });
+      else await outboxRemove('alice', queued.client_id!);
       page['resendWaiting']();
-      expect(send).toHaveBeenCalledTimes(1);
       if (state === 'blocked')
-        expect(page['messages']()[0]).toMatchObject({ failed: true, recipientsChanged: true });
-      else expect(page['messages']()).toEqual([]);
+        await vi.waitFor(() =>
+          expect(page['messages']()[0]).toMatchObject({ failed: true, recipientsChanged: true }),
+        );
+      else await vi.waitFor(() => expect(page['messages']()).toEqual([]));
+      expect(send).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -470,14 +480,14 @@ describe('encrypted chat composer', () => {
     page['form'].controls.body.setValue('queued');
     send.mockRejectedValueOnce({ code: 'PGRST202' });
     await page.submit();
-    const [queued] = outboxFor('alice', 'room');
+    const [queued] = await outboxFor('alice', 'room');
     send.mockImplementationOnce(async () => {
-      outboxRemove('alice', queued.client_id!);
+      await outboxRemove('alice', queued.client_id!);
       throw { code: 'P7502' };
     });
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()).toEqual([]));
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
   it.each([{ code: 'P7502' }, new ChatRetryExpired()])(
@@ -489,7 +499,7 @@ describe('encrypted chat composer', () => {
       send.mockRejectedValueOnce(error);
       await page.submit();
       expect(page['form'].controls.body.value).toBe('review me');
-      expect(outboxFor('alice', 'room')).toEqual([]);
+      expect(await outboxFor('alice', 'room')).toEqual([]);
     },
   );
 
@@ -500,7 +510,7 @@ describe('encrypted chat composer', () => {
       page['form'].controls.body.setValue('already there');
       send.mockRejectedValueOnce({ code: 'PGRST202' });
       await page.submit();
-      const [queued] = outboxFor('alice', 'room');
+      const [queued] = await outboxFor('alice', 'room');
       const saved = { ...queued, id: 'server-id' };
       if (older) {
         page['hasOlder'].set(true);
@@ -510,7 +520,7 @@ describe('encrypted chat composer', () => {
         ]);
       }
       page['upsert'](saved);
-      expect(outboxFor('alice', 'room')).toEqual([]);
+      await vi.waitFor(async () => expect(await outboxFor('alice', 'room')).toEqual([]));
       expect(page['messages']().some((m) => m.pending || m.failed)).toBe(false);
       if (!older) expect(page['messages']()[0].id).toBe('server-id');
     },
@@ -523,13 +533,13 @@ describe('encrypted chat composer', () => {
     await page.submit();
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].failed).toBe(true));
-    const [queued] = outboxFor('alice', 'room');
+    const [queued] = await outboxFor('alice', 'room');
     const saved = { ...queued, id: 'server-id' };
     page['messages'].update((rows) => [{ ...saved, client_id: 'new', id: 'newer' }, ...rows]);
     chat.messages.mockResolvedValueOnce([saved]);
     await page.loadOlder();
     expect(page['messages']().map((m) => m.id)).toEqual(['server-id', 'newer']);
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    await vi.waitFor(async () => expect(await outboxFor('alice', 'room')).toEqual([]));
   });
 
   it('checks for committed messages beyond the loaded page when a retry expires', async () => {
@@ -537,11 +547,11 @@ describe('encrypted chat composer', () => {
     page['form'].controls.body.setValue('sent');
     send.mockRejectedValueOnce({ code: 'PGRST202' }).mockRejectedValueOnce(new ChatRetryExpired());
     await page.submit();
-    const [queued] = outboxFor('alice', 'room');
+    const [queued] = await outboxFor('alice', 'room');
     chat.byClientId.mockResolvedValueOnce({ ...queued, id: 'server-id' });
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].id).toBe('server-id'));
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
   it('retries a gateway timeout with the original client id and envelope', async () => {
@@ -580,7 +590,10 @@ describe('encrypted chat composer', () => {
     await page.submit();
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].deliveryUnknown).toBe(true));
-    expect(outboxFor('alice', 'room')[0]).toMatchObject({ blocked: true, deliveryUnknown: true });
+    expect((await outboxFor('alice', 'room'))[0]).toMatchObject({
+      blocked: true,
+      deliveryUnknown: true,
+    });
   });
 
   it('restores a draft in the bubble without taking a share intended for the full page', async () => {
@@ -688,10 +701,12 @@ describe('encrypted chat composer', () => {
     page['form'].controls.body.setValue('queued');
     send.mockRejectedValueOnce({ code: 'PGRST202' }).mockRejectedValueOnce({ code: 'P7502' });
     await page.submit();
-    const originalSize = JSON.stringify(outboxFor('alice', 'room')).length;
+    const originalSize = JSON.stringify(await outboxFor('alice', 'room')).length;
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].failed).toBe(true));
-    expect(JSON.stringify(outboxFor('alice', 'room')).length).toBeLessThanOrEqual(originalSize);
+    expect(JSON.stringify(await outboxFor('alice', 'room')).length).toBeLessThanOrEqual(
+      originalSize,
+    );
     const failed = page['messages']()[0];
     await page['recoverFailed'](failed);
     page['form'].controls.body.setValue('edited');
@@ -702,7 +717,7 @@ describe('encrypted chat composer', () => {
     expect(page['reviewed']()).toBeNull();
     page['form'].controls.body.setValue('unrelated');
     await page.submit();
-    expect(outboxFor('alice', 'room')[0].client_id).toBe(failed.client_id);
+    expect((await outboxFor('alice', 'room'))[0].client_id).toBe(failed.client_id);
   });
 
   it('keeps a late draft from another tab out of a photo under review', async () => {
@@ -852,8 +867,8 @@ describe('encrypted chat composer', () => {
 
   it('keeps a disconnected message in the editor when the outbox is full', async () => {
     const { page, send, clearDraft } = await setup();
-    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
-      throw new Error('full');
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
     });
     page['form'].controls.body.setValue('keep me');
     send.mockRejectedValueOnce({ code: 'PGRST202' });
@@ -869,7 +884,7 @@ describe('encrypted chat composer', () => {
     await page.submit();
     expect(send).not.toHaveBeenCalled();
     expect(page['form'].controls.body.value).toBe('private');
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
   it('warns about missing and unverified members without disabling a group', async () => {
@@ -1010,25 +1025,61 @@ describe('encrypted chat composer', () => {
         },
       ]),
     );
-    page['restoreOutbox'](page['channel']()!);
+    await page['restoreOutbox'](page['channel']()!);
     expect(encrypt).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 });
 describe('queued message recovery across tabs', () => {
   afterEach(() => vi.unstubAllGlobals());
+  it('keeps only the durable copy on a temporary queue read failure before dispatch', async () => {
+    const { page, send, secure } = await setup();
+    page['form'].controls.body.setValue('send once');
+    secure.clearSubmittedDraft.mockImplementationOnce(async () => {
+      vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+        throw new Error('unavailable');
+      });
+    });
+    await page.submit();
+    expect(page['form'].controls.body.value).toBe('');
+    expect(send).not.toHaveBeenCalled();
+    const [queued] = await outboxFor('alice', 'room');
+    expect(page['messages']()[0]).toMatchObject({ waiting: true, client_id: queued.client_id });
+    page['resendWaiting']();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0][0].client_id).toBe(queued.client_id);
+  });
+
+  it('does not retry a refused send when the next queue read fails', async () => {
+    const { page, send } = await setup();
+    page['form'].controls.body.setValue('review');
+    send.mockRejectedValueOnce({ status: 504 });
+    await page.submit();
+    send.mockImplementationOnce(async () => {
+      vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+        throw new Error('unavailable');
+      });
+      throw { code: 'P7502' };
+    });
+    page['resendWaiting']();
+    await vi.waitFor(() => expect(page['messages']()[0].failed).toBe(true));
+    expect((await outboxFor('alice', 'room'))[0].blocked).toBe(true);
+    page['resendWaiting']();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('respects removal during draft cleanup before the first dispatch', async () => {
     const { page, send, secure } = await setup();
     page['form'].controls.body.setValue('discarded');
     secure.clearSubmittedDraft.mockImplementationOnce(async () => {
-      const [queued] = outboxFor('alice', 'room');
-      outboxRemove('alice', queued.client_id!);
+      const [queued] = await outboxFor('alice', 'room');
+      await outboxRemove('alice', queued.client_id!);
     });
     await page.submit();
     expect(secure.clearSubmittedDraft).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
     expect(page['messages']()).toEqual([]);
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
   it('keeps only the replacement across a reload during a manual resend', async () => {
     const { page, send, fixture } = await setup();
@@ -1043,7 +1094,7 @@ describe('queued message recovery across tabs', () => {
     void page.submit();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     fixture.destroy();
-    const queued = outboxFor('alice', 'room');
+    const queued = await outboxFor('alice', 'room');
     expect(queued).toHaveLength(1);
     expect(queued[0].client_id).not.toBe(old.client_id);
     expect(queued[0].blocked).toBe(false);
@@ -1065,7 +1116,7 @@ describe('queued message recovery across tabs', () => {
     const replacement = page['messages']()[0];
     expect(replacement.client_id).not.toBe(old.client_id);
     expect(page['reviewed']()).toBe(replacement);
-    expect(outboxFor('alice', 'room').map((item) => item.client_id)).toEqual([
+    expect((await outboxFor('alice', 'room')).map((item) => item.client_id)).toEqual([
       replacement.client_id,
     ]);
   });
@@ -1080,7 +1131,7 @@ describe('queued message recovery across tabs', () => {
     await page['recoverFailed'](failed);
     expect(page['reviewed']()).toBeTruthy();
     // Other tab resent this same failed item and removed it from the outbox.
-    outboxRemove('alice', failed.client_id!);
+    await outboxRemove('alice', failed.client_id!);
     await page.submit();
     expect(send).toHaveBeenCalledTimes(2);
   });
@@ -1090,11 +1141,11 @@ describe('queued message recovery across tabs', () => {
     send.mockImplementationOnce(async (row) => {
       fixture.destroy();
       // Another tab restored, received a rejection, and discarded the message.
-      outboxRemove('alice', row.client_id);
+      await outboxRemove('alice', row.client_id);
       throw { code: 'P7502' };
     });
     await page.submit();
-    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(await outboxFor('alice', 'room')).toEqual([]);
   });
   it('does not open a failed message for resend if the server confirms it during recovery', async () => {
     const { page, send, secure } = await setup();
@@ -1127,7 +1178,8 @@ describe('draft isolation', () => {
     let cleanedAtAck = false;
     send.mockImplementationOnce(async (row) => {
       page['upsert']({ ...row, id: 'server', pending: false });
-      cleanedAtAck = cleared && outboxFor('alice', 'room').length === 0;
+      await vi.waitFor(async () => expect(await outboxFor('alice', 'room')).toEqual([]));
+      cleanedAtAck = cleared;
       throw { status: 504 };
     });
     await page.submit();
@@ -1171,7 +1223,7 @@ describe('draft isolation', () => {
     send.mockImplementationOnce(() => new Promise(() => {}));
     void page.submit();
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    expect(outboxFor('alice', 'room')).toHaveLength(1);
+    expect(await outboxFor('alice', 'room')).toHaveLength(1);
     fixture.destroy();
     send.mockImplementationOnce(async (row) => ({ ...row, id: 'acknowledged', pending: false }));
     const second = TestBed.createComponent(ChannelPage);
@@ -1180,7 +1232,7 @@ describe('draft isolation', () => {
     await second.whenStable();
     const opened = second.componentInstance;
     await vi.waitFor(() => expect(opened['messages']()[0]?.id).toBe('acknowledged'));
-    expect(outboxFor('alice', 'room')).toHaveLength(0);
+    expect(await outboxFor('alice', 'room')).toHaveLength(0);
     expect(opened['form'].controls.body.value).toBe('');
   });
 });

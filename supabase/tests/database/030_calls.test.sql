@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(31);
+select plan(38);
 
 -- A admin, B and C members, P paused, E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -111,7 +111,11 @@ select is((select title from public.notifications where dedupe_key = 'call-misse
 -- Group call in a channel; silent participants are dropped and the empty call ends.
 select pg_temp.login('00000000-0000-4000-8000-0000000030a1');
 insert into t select 'ch', id from public.create_channel('00000000-0000-4000-8000-0000000030f1', 'Hangout', null, null, null);
-insert into t select 'g', id from public.start_call((select id from t where k = 'ch'));
+insert into t select 'g', id from public.start_call((select id from t where k = 'ch'),
+  p_admission_id => '00000000-0000-4000-8000-0000000030f0');
+select is((select admission_id from public.call_participants
+    where call_id = (select id from t where k = 'g') and user_id = auth.uid()),
+  '00000000-0000-4000-8000-0000000030f0'::uuid, 'the creator receives a scoped admission');
 select pg_temp.login('00000000-0000-4000-8000-0000000030c1');
 select lives_ok($$ select public.join_call((select id from t where k = 'g')) $$, 'members join a channel call');
 select pg_temp.login('00000000-0000-4000-8000-0000000030b1');
@@ -119,6 +123,28 @@ select lives_ok($$ select public.join_call((select id from t where k = 'g')) $$,
 select public.leave_call((select id from t where k = 'g'));
 select ok((select ended_at from public.calls where id = (select id from t where k = 'g')) is null,
   'a group call goes on when one person leaves');
+select public.join_call((select id from t where k = 'g'), '00000000-0000-4000-8000-0000000030f2');
+select is((select id from public.start_call((select id from t where k = 'ch'),
+    p_admission_id => '00000000-0000-4000-8000-0000000030f3')),
+  (select id from t where k = 'g'), 'starting a call can rejoin the existing group');
+select public.leave_call((select id from t where k = 'g'),
+  p_admission_id => '00000000-0000-4000-8000-0000000030f2', p_notify_peers => true);
+select ok(public.call_heartbeat((select id from t where k = 'g')), 'an old hang-up leaves the new admission intact');
+select public.leave_call((select id from t where k = 'g'));
+select ok(public.call_heartbeat((select id from t where k = 'g')), 'an old client cannot leave a scoped admission');
+select public.send_call_signal((select id from t where k = 'g'), '{"type":"bye"}');
+reset role;
+select is((select count(*)::int from realtime.messages
+    where topic = 'call-signal:' || (select id from t where k = 'g') || ':00000000-0000-4000-8000-0000000030a1'
+      and payload->>'type' = 'bye'), 0, 'neither stale hang-up path signals a departure to peers');
+select pg_temp.login('00000000-0000-4000-8000-0000000030b1');
+select public.leave_call((select id from t where k = 'g'),
+  p_admission_id => '00000000-0000-4000-8000-0000000030f3', p_notify_peers => true);
+select ok(not public.call_heartbeat((select id from t where k = 'g')), 'the current admission can leave');
+reset role;
+select is((select count(*)::int from realtime.messages
+    where topic = 'call-signal:' || (select id from t where k = 'g') || ':00000000-0000-4000-8000-0000000030a1'
+      and payload->>'type' = 'bye'), 1, 'the current hang-up notifies peers once');
 select pg_temp.login('00000000-0000-4000-8000-0000000030d1');
 select throws_ok($$ select public.join_call((select id from t where k = 'g')) $$,
   '42501', 'Only active members can call', 'paused members can''t join');

@@ -23,6 +23,7 @@ async function setup() {
   });
   const choices = new Map<string, boolean>();
   const stopPushForCurrentSession = vi.fn().mockResolvedValue(true);
+  const ensurePushSession = vi.fn().mockResolvedValue(true);
   Object.assign(environment, { vapidPublicKey: 'test' });
   const store = {
     get: (key: string[]) => ({ result: choices.get(JSON.stringify(key)) }),
@@ -79,6 +80,7 @@ async function setup() {
           user,
           generation,
           stopPushForCurrentSession,
+          ensurePushSession,
           session: () => ({ user: user(), access_token: 'fixture' }),
         },
       },
@@ -92,7 +94,7 @@ async function setup() {
   const service = TestBed.inject(NotificationService);
   TestBed.tick();
   await vi.waitFor(() => expect(service.previews()).toBe(true));
-  return { service, sw, data, user, choices, stopPushForCurrentSession, sub };
+  return { service, sw, data, user, choices, stopPushForCurrentSession, sub, ensurePushSession };
 }
 afterEach(() => {
   Object.assign(environment, { vapidPublicKey: originalKey });
@@ -135,6 +137,34 @@ it('still unsubscribes and warns when the browser cannot remember the pause', as
   expect(service.pushState()).toBe('off');
 });
 
+it('reports degraded push until a subscribed device can read browser storage again', async () => {
+  const { service, ensurePushSession } = await setup();
+  ensurePushSession.mockClear();
+  const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    throw new Error('storage unavailable');
+  });
+  try {
+    await service.refreshPushState();
+    expect(service.pushState()).toBe('degraded');
+    expect(ensurePushSession).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
+  await service.refreshPushState();
+  expect(service.pushState()).toBe('on');
+});
+
+it('does not report push on when the browser subscription has no matching session mirror', async () => {
+  const { service, ensurePushSession } = await setup();
+  ensurePushSession.mockResolvedValue(false);
+  await service.refreshPushState();
+  expect(service.pushState()).toBe('degraded');
+  await expect(service.enablePush()).rejects.toThrow('Push needs attention');
+  ensurePushSession.mockResolvedValue(true);
+  await service.refreshPushState();
+  expect(service.pushState()).toBe('on');
+});
+
 it('finishes sign-out if worker registration never provides a subscription', async () => {
   const { service, sw, data } = await setup();
   Object.assign(sw, { subscription: NEVER });
@@ -143,6 +173,25 @@ it('finishes sign-out if worker registration never provides a subscription', asy
     const done = service.forgetDevice();
     await vi.advanceTimersByTimeAsync(2001);
     await expect(done).resolves.toBe(true);
+    expect(data.deleteSubscription).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('ends automatic repair and pauses push when the worker never supplies a subscription', async () => {
+  const { service, sw, data } = await setup();
+  Object.assign(sw, { subscription: NEVER });
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const repair = service.syncDevice();
+    await vi.advanceTimersByTimeAsync(5001);
+    await repair;
+    expect(service.pushState()).toBe('degraded');
+    const disable = expect(service.disablePush()).rejects.toThrow('Push is paused');
+    await vi.advanceTimersByTimeAsync(5001);
+    await disable;
+    expect(service.pushState()).toBe('off');
     expect(data.deleteSubscription).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
