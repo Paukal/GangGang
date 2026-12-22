@@ -45,6 +45,29 @@ describe('chat send identity', () => {
     expect(requests).toHaveLength(0);
   });
 
+  it('keeps keys, envelopes and another account’s drafts out of scheduling', async () => {
+    const { chat, requests } = setup();
+    const time = new Date(Date.now() + 60000);
+    await expect(chat.schedule('alice', 'room', 'draft', time, [])).rejects.toBeInstanceOf(
+      ChatSessionChanged,
+    );
+    await expect(
+      chat.schedule('bob', 'room', 'ggkey1.' + 'a'.repeat(43), time, []),
+    ).rejects.toThrow('Cannot schedule');
+    await expect(
+      chat.schedule(
+        'bob',
+        'room',
+        'ggenc1.a..' + 'b'.repeat(16) + '.a.' + 'c'.repeat(22),
+        time,
+        [],
+      ),
+    ).rejects.toThrow('Cannot schedule');
+    expect(requests).toHaveLength(0);
+    await chat.schedule('bob', 'room', 'later', time, []);
+    expect(requests[0].get('Authorization')).toBe('Bearer bob-test-token');
+  });
+
   it('keeps the original sender when auth changes between the check and fetch', async () => {
     const { chat, requests, getSession, session } = setup();
     getSession.mockResolvedValueOnce(session('alice'));

@@ -1,3 +1,4 @@
+import { RotationData } from '../rotation/rotation.data';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { EMPTY } from 'rxjs';
@@ -34,6 +35,9 @@ async function setup() {
   const chat = {
     channelBySlug: async () => ({ id: 'room', club_id: 'club', slug: 'general' }),
     messages: empty,
+    myReadAt: async () => null,
+    voicePlays: async () => new Map(),
+    scheduled: empty,
     reactions: empty,
     readStates: empty,
     pinned: empty,
@@ -48,6 +52,7 @@ async function setup() {
   };
   TestBed.configureTestingModule({
     providers: [
+      { provide: RotationData, useValue: {} },
       { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
       { provide: LiveLocationService, useValue: { start } },
       { provide: AuthService, useValue: { user } },

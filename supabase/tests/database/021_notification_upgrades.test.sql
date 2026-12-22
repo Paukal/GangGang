@@ -53,7 +53,8 @@ select is((select count(*)::int from public.notification_deliveries
             where user_id = '00000000-0000-4000-8000-0000000021b1' and status = 'held'), 2,
   'chat pushes wait during quiet hours');
 select is((select status from public.notification_deliveries
-            where user_id = '00000000-0000-4000-8000-0000000021b1' and collapse_key = 'mention'), 'pending',
+            where user_id = '00000000-0000-4000-8000-0000000021b1'
+              and notification_id in (select id from public.notifications where category = 'mention')), 'pending',
   'mentions still come through');
 select is((select count(*)::int from public.notification_deliveries
             where user_id = '00000000-0000-4000-8000-0000000021c1' and status = 'pending'), 3,
@@ -79,23 +80,21 @@ select is((select auth.uid()), null::uuid, 'counting leaves no member identity b
 
 -- ---------------------------------------------------------------- notification buttons
 create temp table act on commit drop as
-  select x ->> 'action' as action, x ->> 'token' as token
+  select x ->> 'action' as action, x ->> 'token' as token, x ->> 'url' as url
     from public.notification_deliveries d,
          jsonb_array_elements(public.push_actions_for(d)) x
    where d.user_id = '00000000-0000-4000-8000-0000000021c1' and d.chat_message_id is not null
      and d.body = 'one';
-select is((select array_agg(action order by action) from act), array['react', 'read'],
-  'chat pushes get 👍 and Mark read');
+select is((select array_agg(action order by action) from act), array['react', 'reply'],
+  'chat pushes get 👍 and Reply');
 select lives_ok($$ select public.run_push_action((select token from act where action = 'react')) $$,
   '👍 button runs');
 select is((select emoji from public.chat_reactions r join public.chat_messages m on m.id = r.message_id
             where r.user_id = '00000000-0000-4000-8000-0000000021c1' and m.body = 'one'), '👍',
   'it reacts 👍 as that member');
-select public.run_push_action((select token from act where action = 'read'));
-select ok((select last_read_at from public.chat_read_states
-            where user_id = '00000000-0000-4000-8000-0000000021c1' and channel_id = pg_temp.general())
-          >= (select created_at from public.chat_messages where body = 'one'),
-  'Mark read marks the channel read up to that message');
+select is((select url from act where action = 'reply'),
+  '/chat/general?reply=' || (select id from public.chat_messages where body = 'one'),
+  'Reply opens the chat replying to that message');
 select throws_ok($$ select public.run_push_action('not-a-token') $$, 'P0001', null, 'unknown buttons do nothing');
 select is((select auth.uid()), null::uuid, 'buttons leave no member identity behind');
 

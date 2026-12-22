@@ -61,10 +61,12 @@ ok(okReq?.headers['content-encoding'] === 'aes128gcm' && /^vapid t=.+, k=.+/.tes
 ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `topic header set (${okReq?.headers.topic})`);
 let msg; try { msg = JSON.parse(decrypt(okReq.body)); } catch (e) { console.log(e); }
 // Tomas has older unread messages in General, so the notification stacks: count + latest sender.
-ok(/^General · \d+ new messages$/.test(msg?.notification?.title ?? '') && msg.notification.body === 'Aistė: Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)} / ${JSON.stringify(msg?.notification?.body)}`);
+ok(/^General · \d+ new messages$/.test(msg?.notification?.title ?? '') && msg.notification.body.split('\n').pop() === 'Aistė: Pizza tonight? 🍕' && msg.notification.data?.chat?.latest === 'Aistė: Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)} / ${JSON.stringify(msg?.notification?.body)}`);
 ok(msg?.notification?.data?.onActionClick?.default?.url === '/chat/general', 'click opens the channel');
 ok(typeof msg?.notification?.data?.badge === 'number' && msg.notification.data.badge >= 1, `push carries the app-icon count (${msg?.notification?.data?.badge})`);
-ok(JSON.stringify(msg?.notification?.actions?.map((a) => a.action)) === '["react","read"]', 'chat push has 👍 and Mark read buttons');
+ok(JSON.stringify(msg?.notification?.actions?.map((a) => a.action)) === '["react","reply"]', 'chat push has 👍 and Reply buttons');
+ok(/\/functions\/v1\/push-action\?t=[0-9a-f]{48}$/.test(msg?.notification?.data?.dismiss ?? ''), 'push carries the "swiped away" link');
+ok(/^\/chat\/general\?reply=[0-9a-f-]{36}$/.test(msg?.notification?.data?.onActionClick?.reply?.url ?? ''), 'Reply opens the chat replying to that message');
 // Press 👍 the way the service worker does (a plain GET of the button's URL).
 const local = (u) => u.replace(/^https?:\/\/[^/]+/, URL_);
 const reactUrl = msg?.notification?.data?.onActionClick?.react;

@@ -138,6 +138,7 @@ export class OutService {
     minutes: number,
     photo: ChatPhoto | null,
     tipsy: number | null = null,
+    hype: number | null = null,
   ): Promise<OutStatus> {
     const { data, error } = await this.supabase.rpc('start_out', {
       p_club_id: clubId,
@@ -146,6 +147,7 @@ export class OutService {
       p_minutes: minutes,
       p_photo: (photo as unknown as Json) ?? undefined,
       p_tipsy: tipsy ?? undefined,
+      p_hype: hype ?? undefined,
     });
     if (error) throw error;
     await this.load(clubId);
@@ -160,6 +162,17 @@ export class OutService {
       p_status_id: id,
       p_tipsy: tipsy,
     });
+    if (error) {
+      this.all.set(before);
+      throw error;
+    }
+  }
+
+  /** Change my hype meter (0–100). Updates the screen straight away. */
+  async setHype(id: string, hype: number): Promise<void> {
+    const before = this.all();
+    this.all.update((list) => list.map((s) => (s.id === id ? { ...s, hype } : s)));
+    const { error } = await this.supabase.rpc('set_out_hype', { p_status_id: id, p_hype: hype });
     if (error) {
       this.all.set(before);
       throw error;

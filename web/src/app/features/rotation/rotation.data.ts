@@ -19,6 +19,12 @@ export interface OrganizerOffer {
   /** Who can't organize. */
   from_user_id: string | null;
 }
+/** Home: am I falling behind, can I volunteer, and my offer's status this week. */
+export interface VolunteerState {
+  behind: boolean;
+  can_volunteer: boolean;
+  request: 'pending' | 'approved' | 'declined' | 'expired' | null;
+}
 export interface PreviewEntry {
   week_start: string;
   user_id: string;
@@ -114,6 +120,26 @@ export class RotationData {
     const { error } = await this.supabase.rpc('respond_organizer_offer', {
       p_week_id: weekId,
       p_accept: accept,
+    });
+    if (error) throw error;
+  }
+
+  async volunteerState(weekId: string): Promise<VolunteerState | null> {
+    const { data, error } = await this.supabase.rpc('volunteer_state', { p_week_id: weekId });
+    if (error) throw error;
+    return (data as unknown as VolunteerState | null) ?? null;
+  }
+
+  /** Asks this week's organizer (in a private chat) to let me organize instead. */
+  async volunteer(weekId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('volunteer_to_organize', { p_week_id: weekId });
+    if (error) throw error;
+  }
+
+  async respondVolunteer(requestId: string, approve: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('respond_volunteer_request', {
+      p_request_id: requestId,
+      p_approve: approve,
     });
     if (error) throw error;
   }

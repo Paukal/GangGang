@@ -30,15 +30,18 @@ export type EventView = ClubEvent & {
   organizer: ProfileBits | null;
   attendance: Attendance[];
   checkins: CheckIn[];
+  /** How many photos the event has ([{ count }]). */
+  photos?: { count: number }[];
 };
 
 /** Categories offered when creating events ('monthly_table' is retired). */
-export const CATEGORIES: EventCategory[] = ['weekly', 'trip', 'other'];
+export const CATEGORIES: EventCategory[] = ['weekly', 'tournament', 'trip', 'other'];
 
 export const CATEGORY_META: Record<EventCategory, { label: string; icon: string }> = {
   weekly: { label: 'Weekly meet', icon: 'celebration' },
   monthly_table: { label: 'Other', icon: 'event' },
   trip: { label: 'Trip or activity', icon: 'hiking' },
+  tournament: { label: 'Tournament or competition', icon: 'emoji_events' },
   other: { label: 'Other', icon: 'event' },
 };
 

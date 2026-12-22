@@ -89,7 +89,7 @@ interface Slice {
               </li>
               <li>
                 <span class="dot failed"></span>
-                <span class="grow">Failed to organize</span>
+                <span class="grow">Failed</span>
                 <strong>{{ s.failed }}</strong>
               </li>
             </ul>
@@ -126,17 +126,17 @@ interface Slice {
       justify-content: space-between;
       padding-block-end: 4px;
     }
+    // Ring on the left, numbers on the right, even on narrow phones.
     .body {
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 16px 24px;
+      gap: 16px;
     }
     .ring {
       position: relative;
       flex: none;
-      inline-size: 136px;
-      block-size: 136px;
+      inline-size: 104px;
+      block-size: 104px;
     }
     svg {
       display: block;
@@ -174,7 +174,7 @@ interface Slice {
       text-align: center;
 
       strong {
-        font: var(--mat-sys-headline-medium);
+        font: var(--mat-sys-headline-small);
         font-weight: 700;
         line-height: 1;
       }
@@ -184,7 +184,7 @@ interface Slice {
       }
     }
     .legend {
-      flex: 1 1 160px;
+      flex: 1;
       min-inline-size: 0;
       margin: 0;
       padding: 0;
@@ -223,7 +223,7 @@ interface Slice {
       color: var(--mat-sys-tertiary);
     }
     .rule {
-      margin: 16px 0 0;
+      margin: 12px 0 0;
       font: var(--mat-sys-body-small);
       color: var(--mat-sys-on-surface-variant);
       text-align: center;

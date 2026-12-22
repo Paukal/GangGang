@@ -36,6 +36,11 @@ interface Delivery {
   collapse_key: string | null;
   /** Unread count for the app-icon badge. */
   badge: number | null;
+  /** Chat pushes: the chat's name and unread count (the phone merges 3+ chats into one). */
+  group_count?: number | null;
+  group_label?: string | null;
+  /** One-time token: the service worker opens it when the notification is swiped away. */
+  dismiss?: string | null;
   actions: Action[] | null;
   subscriptions: Subscription[];
 }
@@ -106,6 +111,16 @@ function payload(d: Delivery): string {
         url,
         // Read by our service worker (sw.js) to set the number on the app icon.
         badge: d.badge ?? null,
+        dismiss: d.dismiss ? `${functionsBase}/push-action?t=${d.dismiss}` : null,
+        chat: d.collapse_key?.startsWith('chat:')
+          ? {
+              label: plainEmoji(d.group_label ?? ''),
+              count: d.group_count ?? 1,
+              url,
+              // The newest line, for the "N new messages in K chats" summary.
+              latest: plainEmoji(d.body.split('\n').pop() ?? '').slice(0, 120),
+            }
+          : null,
         onActionClick,
       },
     },

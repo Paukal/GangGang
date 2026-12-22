@@ -102,6 +102,33 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
       }
     </div>
 
+    <div class="tipsy">
+      @if (hype() === null) {
+        <button type="button" class="chip" (click)="hype.set(50)">🔥 Add a hype meter</button>
+      } @else {
+        <app-drunk-meter kind="hype" [value]="hype()!" [surprise]="true" />
+        <div class="tipsy-row">
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            aria-label="How hyped are you, in percent"
+            [value]="hype()"
+            (input)="hype.set(+$any($event.target).value)"
+          />
+          <button
+            type="button"
+            class="chip"
+            aria-label="Remove the hype meter"
+            (click)="hype.set(null)"
+          >
+            ✕
+          </button>
+        </div>
+      }
+    </div>
+
     <div class="photo-row">
       @if (preview(); as url) {
         <span class="thumb">
@@ -299,6 +326,7 @@ export class OutStartSheet {
   protected readonly minutes = signal(120);
   /** Drunk-o-meter 0–100, or null = none. */
   protected readonly tipsy = signal<number | null>(null);
+  protected readonly hype = signal<number | null>(null);
   protected readonly preview = signal<string | null>(null);
   protected readonly posting = signal(false);
   protected note = '';
@@ -355,6 +383,7 @@ export class OutStartSheet {
         this.minutes(),
         photo,
         this.tipsy(),
+        this.hype(),
       );
       this.notify.success(
         status.pushed

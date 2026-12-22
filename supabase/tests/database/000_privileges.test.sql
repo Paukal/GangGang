@@ -49,11 +49,11 @@ select is(
   ),
   -- Keep comparison independent of how the database locale sorts '(' and '_'.
   array(select unnest(array[
-    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text,uuid)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)',
+    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text,uuid)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)','can_access_event_photo(text,boolean)',
     'can_access_week(uuid)','can_manage_channel(uuid)',
     'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
-    'chat_overview(uuid)','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
+    'cancel_scheduled_message(uuid)','chat_overview(uuid)','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
     'club_scores(uuid)','club_week_start(uuid,timestamp with time zone)',
     'confirm_attendance(uuid,uuid[])',
     'create_channel(uuid,text,text,uuid[],integer)',
@@ -67,25 +67,26 @@ select is(
     'get_invitation(text)','home_week(uuid)',
     'is_club_admin(uuid)',
     'is_club_member(uuid)','join_call(uuid)','leave_call(uuid,boolean)',
-    'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','open_direct_chat(uuid,uuid)',
+    'mark_channel_read(uuid,timestamp with time zone)','mark_channel_unread(uuid)','mark_voice_played(uuid)','open_direct_chat(uuid,uuid)',
     'override_organizer(uuid,uuid)',
     'preview_rotation(uuid,integer)','reopen_out(uuid)','repeat_last_week(uuid)',
     
-    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_organizer_offer(uuid,boolean)','respond_out(uuid,text)',
+    'request_organizer_replacement(uuid,text)','resolve_poll(uuid)','respond_organizer_offer(uuid,boolean)','respond_out(uuid,text)','respond_volunteer_request(uuid,boolean)',
     'revoke_invitation(uuid)',
-    'save_push_subscription(text,text,text,text)','search_messages(uuid,text,uuid)',
+    'save_push_subscription(text,text,text,text)','schedule_message(uuid,text,timestamp with time zone,uuid[])','search_messages(uuid,text,uuid)',
     
     'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_message_before(timestamp with time zone,uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_test_push()',
     'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_member_score(uuid,uuid,integer,integer,integer,text)','set_message_pin(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_my_day(uuid,date,availability_state)','set_nickname(uuid,text)',
-    'set_notification_preference(text,boolean,boolean)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
+    'set_notification_preference(text,boolean,boolean)','set_out_hype(uuid,smallint)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)',
     
-    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb,smallint)','stop_live_location(uuid)',
+    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb,smallint,smallint)','stop_live_location(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',
     'update_event(uuid,event_category,text,text,timestamp with time zone,timestamp with time zone,text,text,uuid)','update_live_location(uuid,double precision,double precision,double precision)',
+    'volunteer_state(uuid)','volunteer_to_organize(uuid)',
     'week_summary(uuid)'
   ]) order by 1),
   'only allow-listed functions are executable by authenticated'

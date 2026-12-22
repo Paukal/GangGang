@@ -133,7 +133,7 @@ interface Chip {
 }
 
 interface Item {
-  type: 'day' | 'message';
+  type: 'day' | 'message' | 'unread';
   key: string;
   label?: string;
   msg?: Row;
@@ -169,6 +169,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
   return out.length ? out : [{ text }];
 }
 
+import { RotationData } from '../rotation/rotation.data';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -461,6 +462,8 @@ export function linkParts(text: string): { text: string; href?: string }[] {
               <div class="day" role="separator">
                 <span>{{ it.label }}</span>
               </div>
+            } @else if (it.type === 'unread') {
+              <div class="chat-unread-line" role="separator"><span>New messages</span></div>
             } @else {
               @let m = it.msg!;
               @if (m.kind === 'system') {
@@ -483,6 +486,32 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                       <button type="button" class="link" (click)="viewPoll(pollId)">
                         View poll
                       </button>
+                    }
+                    @if (volunteerOf(m); as v) {
+                      @if (v.status === 'pending' && m.sender_id !== myId()) {
+                        <span class="chat-volunteer-acts">
+                          <button
+                            mat-stroked-button
+                            type="button"
+                            [disabled]="answering()"
+                            (click)="answerVolunteer(v.id, false)"
+                          >
+                            Decline
+                          </button>
+                          <button
+                            mat-flat-button
+                            type="button"
+                            [disabled]="answering()"
+                            (click)="answerVolunteer(v.id, true)"
+                          >
+                            Approve
+                          </button>
+                        </span>
+                      } @else {
+                        <strong class="chat-volunteer-status">
+                          {{ volunteerLabel(v.status) }}
+                        </strong>
+                      }
                     }
                   </span>
                   <time class="muted">{{ time(m.created_at) }}</time>
@@ -581,6 +610,9 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                               [localUrl]="v.localUrl"
                               [duration]="v.duration"
                               [peaks]="v.peaks"
+                              [unplayed]="voiceUnplayed(m)"
+                              [playedLabel]="voicePlayedLabel(m)"
+                              (played)="voicePlayed(m)"
                             />
                           } @else {
                             <app-chat-photos
@@ -621,7 +653,10 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                           </span>
                         }
                         @if (m.edited_at && !m.deleted_at) {
-                          <span>edited ·</span>
+                          <button type="button" class="chat-edited" (click)="showEdits($event, m)">
+                            edited
+                          </button>
+                          ·
                         }
                         @if (m.waiting) {
                           <span class="chat-waiting">
@@ -660,9 +695,14 @@ export function linkParts(text: string): { text: string; href?: string }[] {
                 </div>
               }
               @if (seenBy().get(m.id); as seen) {
-                <div class="chat-seen">
+                <button
+                  type="button"
+                  class="chat-seen"
+                  aria-label="Who has seen this"
+                  (click)="showSeen(m)"
+                >
                   <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
-                </div>
+                </button>
               }
             }
           }
@@ -821,6 +861,12 @@ export function linkParts(text: string): { text: string; href?: string }[] {
               </button>
             </div>
           }
+          @if (scheduledCount(); as n) {
+            <button type="button" class="chat-scheduled" (click)="openScheduled(true)">
+              <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
+              {{ n }} scheduled {{ n === 1 ? 'message' : 'messages' }} · View
+            </button>
+          }
           @if (editing(); as e) {
             <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
@@ -881,7 +927,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
               class="plus-btn"
               [matMenuTriggerFor]="plusMenu"
               [disabled]="!!editing() || sharingLocation()"
-              aria-label="More: encrypted text, polls and location"
+              aria-label="More: encrypted text, polls, location and scheduling"
             >
               <mat-icon>add_circle</mat-icon>
             </button>
@@ -915,6 +961,10 @@ export function linkParts(text: string): { text: string; href?: string }[] {
               <button mat-menu-item type="button" [matMenuTriggerFor]="timerMenu">
                 <mat-icon>timer</mat-icon>
                 <span>Self-destructing message</span>
+              </button>
+              <button mat-menu-item type="button" (click)="openScheduled(false)">
+                <mat-icon>schedule_send</mat-icon>
+                <span>Schedule message</span>
               </button>
             </mat-menu>
             <mat-menu #timerMenu="matMenu">
@@ -973,6 +1023,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
             maxlength="4000"
             [attr.aria-label]="'Message ' + c.name + (hasEncryptedText() ? ' (unencrypted)' : '')"
             [placeholder]="hasEncryptedText() ? 'Unencrypted message' : 'Message'"
+            [attr.enterkeyhint]="touchKeyboard ? 'enter' : 'send'"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
             (input)="
@@ -1422,6 +1473,8 @@ export class ChannelPage {
   readonly slug = input.required<string>();
   /** ?m=<message id>: open the chat at that message (from search). */
   readonly m = input<string | undefined>();
+  /** From a notification's Reply button: reply to this message. */
+  readonly reply = input<string | undefined>();
 
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
@@ -1955,7 +2008,16 @@ export class ChannelPage {
         m.kind === 'user' &&
         prev.sender_id === m.sender_id &&
         Date.parse(m.created_at) - Date.parse(prev.created_at) < 5 * 60_000;
-      out.push({ type: 'message', key: m.client_id ?? m.id, msg: m, grouped });
+      if (m.id === this.unreadFrom()) {
+        out.push({ type: 'unread', key: 'unread' });
+        prev = null;
+      }
+      out.push({
+        type: 'message',
+        key: m.client_id ?? m.id,
+        msg: m,
+        grouped: grouped && m.id !== this.unreadFrom(),
+      });
       prev = m;
     }
     return out;
@@ -2049,6 +2111,14 @@ export class ChannelPage {
             void this.router.navigate([], { queryParams: { m: null }, replaceUrl: true });
             void this.jumpToMessage(target);
           }
+          const replyTo = untracked(() => this.reply());
+          if (replyTo) {
+            void this.router.navigate([], { queryParams: { reply: null }, replaceUrl: true });
+            void this.jumpToMessage(replyTo).then(() => {
+              const row = this.messages().find((x) => x.id === replyTo);
+              if (row && !row.deleted_at) this.startReply(row);
+            });
+          }
           pollSub = this.pollsData
             .changes(clubId, `chat:${channel.id}`)
             .pipe(debounceTime(250))
@@ -2127,6 +2197,8 @@ export class ChannelPage {
     this.form.reset();
     this.lastSeen = null;
     this.stickToBottom = true;
+    this.unreadFrom.set(null);
+    this.scheduledCount.set(0);
   }
 
   protected reload(): void {
@@ -2162,8 +2234,21 @@ export class ChannelPage {
         this.notFound.set(true);
         return null;
       }
-      const page = await this.data.messages(channel.id);
+      const me = this.myId();
+      const [page, readAt, plays] = await Promise.all([
+        this.data.messages(channel.id),
+        me ? this.data.myReadAt(channel.id, me) : Promise.resolve(null),
+        this.data.voicePlays(channel.id).catch(() => new Map<string, Set<string>>()),
+      ]);
       if (!current()) return null;
+      this.voicePlays.set(plays);
+      // "New messages" line above the first message from others I haven't read.
+      const firstNew = readAt
+        ? [...page]
+            .reverse()
+            .find((x) => x.kind === 'user' && x.sender_id !== me && x.created_at > readAt)
+        : undefined;
+      this.unreadFrom.set(firstNew?.id ?? null);
       this.channel.set(channel);
       this.openedSession = this.chatSession();
       this.restoreDraft();
@@ -2174,7 +2259,9 @@ export class ChannelPage {
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
+      if (firstNew) this.scrollToUnread();
       this.readRequests.next();
+      void this.loadScheduled(channel.id);
       return channel;
     } catch (e) {
       if (!current()) return null;
@@ -2235,6 +2322,13 @@ export class ChannelPage {
   private upsert(m: Message): void {
     if (m.channel_id !== this.channel()?.id) return;
     this.syncPin(m);
+    // One of my scheduled messages went out: update "N scheduled".
+    if (
+      this.scheduledCount() &&
+      m.sender_id === this.myId() &&
+      !this.messages().some((x) => x.id === m.id)
+    )
+      void this.loadScheduled(m.channel_id);
     // A change to an old message that isn't loaded (e.g. someone pinned it): nothing to show.
     const oldest = this.messages().find((x) => !x.pending && !x.failed);
     if (
@@ -2332,15 +2426,21 @@ export class ChannelPage {
 
   // ------------------------------------------------------------- composing
 
+  /** Phones and tablets: the keyboard's Enter adds a new line; the send button sends. */
+  protected readonly touchKeyboard =
+    typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+
   protected onEnter(e: Event): void {
     const ke = e as KeyboardEvent;
     if (ke.shiftKey || ke.isComposing) return;
-    e.preventDefault();
     const first = this.mentionOptions()[0];
     if (first) {
+      e.preventDefault();
       this.pickMention(first);
       return;
     }
+    if (this.touchKeyboard) return;
+    e.preventDefault();
     void this.submit();
   }
 
@@ -3317,6 +3417,124 @@ export class ChannelPage {
     );
   }
 
+  // ------------------------------------------------------------- unread line, voice, edits, seen, scheduled
+
+  /** First message from others I hadn't read when the chat opened (the "New messages" line). */
+  protected readonly unreadFrom = signal<string | null>(null);
+
+  /** Opens at the "New messages" line when it's above the screen. */
+  private scrollToUnread(): void {
+    afterNextRender(
+      () => {
+        const line = this.host.nativeElement.querySelector<HTMLElement>('.chat-unread-line');
+        const box = this.scroller()?.nativeElement;
+        if (!line || !box) return;
+        if (line.getBoundingClientRect().top >= box.getBoundingClientRect().top) return;
+        this.stickToBottom = false;
+        line.scrollIntoView({ block: 'start' });
+      },
+      { injector: this.injector },
+    );
+  }
+
+  protected readonly voicePlays = signal(new Map<string, Set<string>>());
+
+  protected voiceUnplayed(m: Row): boolean {
+    const me = this.myId();
+    return !!me && m.sender_id !== me && !this.voicePlays().get(m.id)?.has(me);
+  }
+
+  protected voicePlayedLabel(m: Row): string | null {
+    if (m.sender_id !== this.myId()) return null;
+    const n = this.voicePlays().get(m.id)?.size ?? 0;
+    if (!n) return null;
+    return this.channel()?.kind === 'direct' ? 'Played' : `Played by ${n}`;
+  }
+
+  protected voicePlayed(m: Row): void {
+    const me = this.myId();
+    if (!me) return;
+    this.voicePlays.update((map) => {
+      const next = new Map(map);
+      next.set(m.id, new Set([...(map.get(m.id) ?? []), me]));
+      return next;
+    });
+    void this.data.markVoicePlayed(m.id).catch((e) => console.warn(e));
+  }
+
+  protected async showEdits(e: Event, m: Row): Promise<void> {
+    e.stopPropagation();
+    const { openEditHistory } = await import('./edit-history.dialog');
+    openEditHistory(this.dialog, {
+      messageId: m.id,
+      body: m.body,
+      editedAt: m.edited_at ?? m.created_at,
+    });
+  }
+
+  /** Everyone who has read up to this message or later, with when they read the chat. */
+  protected async showSeen(m: Row): Promise<void> {
+    const at = Date.parse(m.created_at);
+    const me = this.myId();
+    const people = [...this.readStates()]
+      .filter(([uid, t]) => uid !== me && uid !== m.sender_id && t >= at && this.inChannel(uid))
+      .map(([uid, t]) => {
+        const p = this.person(uid);
+        return p ? { ...p, at: t } : null;
+      })
+      .filter((p) => !!p);
+    const { openSeenBy } = await import('./seen-by.sheet');
+    openSeenBy(this.sheet, people);
+  }
+
+  protected readonly scheduledCount = signal(0);
+
+  private async loadScheduled(channelId: string): Promise<void> {
+    try {
+      const list = await this.data.scheduled(channelId);
+      if (this.channel()?.id === channelId) this.scheduledCount.set(list.length);
+    } catch {
+      this.scheduledCount.set(0);
+    }
+  }
+
+  /** ＋ → Schedule message (the text in the box), or the list of scheduled messages. */
+  protected async openScheduled(listOnly: boolean): Promise<void> {
+    const channel = this.channel();
+    const senderId = this.composerOwner();
+    const session = this.chatSession();
+    if (!channel || !senderId) return;
+    const original = this.form.controls.body.value;
+    const body = listOnly ? '' : original.trim();
+    if (!listOnly && (this.timer() || this.editing() || this.replyingTo())) {
+      this.notify.error(null, 'Scheduling only supports plain text without a timer or reply.');
+      return;
+    }
+    if (containsChatKey(body) || isEncryptedText(body)) {
+      this.notify.error(null, 'Cannot schedule keys or encrypted text.');
+      return;
+    }
+    if (!listOnly && !body) {
+      this.notify.success('Type your message first, then choose Schedule message.');
+      this.box()?.nativeElement.focus();
+      return;
+    }
+    const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
+    const { openSchedule } = await import('./schedule.dialog');
+    if (this.chatSession() !== session || this.channel()?.id !== channel.id) return;
+    const done = await firstValueFrom(
+      openSchedule(this.dialog, { senderId, channelId: channel.id, body, mentions }).afterClosed(),
+    );
+    if (this.chatSession() !== session || this.channel()?.id !== channel.id) return;
+    if (done && !listOnly && original === this.form.controls.body.value) {
+      this.form.reset();
+      this.clearDraft();
+      this.mentionIds.clear();
+      afterNextRender(() => this.autosize(), { injector: this.injector });
+    }
+    void this.loadScheduled(channel.id);
+  }
+
   // ------------------------------------------------------------- replies
 
   protected startReply(m: Row): void {
@@ -3622,6 +3840,36 @@ export class ChannelPage {
 
   protected viewPoll(pollId: string): void {
     openPollView(this.dialog, { pollId, members: this.members() });
+  }
+
+  /** "Volunteer to organize" request card (private chat with the organizer). */
+  protected volunteerOf(m: Row): { id: string; status: string } | null {
+    const p = m.payload as { volunteer_request?: unknown; status?: unknown } | null;
+    return typeof p?.volunteer_request === 'string'
+      ? { id: p.volunteer_request, status: typeof p.status === 'string' ? p.status : 'pending' }
+      : null;
+  }
+
+  protected volunteerLabel(status: string): string {
+    return (
+      { pending: 'Waiting for an answer', approved: '✅ Approved', declined: 'Declined' }[status] ??
+      'Expired'
+    );
+  }
+
+  protected readonly answering = signal(false);
+  private readonly rotationData = inject(RotationData);
+
+  protected async answerVolunteer(id: string, approve: boolean): Promise<void> {
+    this.answering.set(true);
+    try {
+      await this.rotationData.respondVolunteer(id, approve);
+      this.notify.success(approve ? 'Approved: they organize this week' : 'Declined');
+    } catch (e) {
+      this.notify.error(e, 'Could not save your answer.');
+    } finally {
+      this.answering.set(false);
+    }
   }
 
   protected linkOf(m: Row): string | null {

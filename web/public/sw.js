@@ -54,3 +54,73 @@ self.addEventListener('push', (event) => {
   const done = count > 0 ? self.navigator.setAppBadge(count) : self.navigator.clearAppBadge();
   event.waitUntil(done.catch(() => {}));
 });
+
+// Chats: each has one notification (tag "chat:<id>"). With 3 or more chats waiting, they're
+// merged into one "N new messages in K chats" notification. The app removes a chat from it
+// when you read the chat (shared/push/chat-notifications.ts, which uses the same wording).
+self.addEventListener('push', (event) => {
+  let chat = null;
+  try {
+    chat = event.data ? event.data.json()?.notification?.data?.chat : null;
+  } catch {
+    return;
+  }
+  if (!chat) return;
+  // Angular's worker shows the notification itself; give it a moment.
+  event.waitUntil(
+    new Promise((resolve) => setTimeout(resolve, 500)).then(mergeChats).catch(() => {}),
+  );
+});
+
+async function mergeChats() {
+  const all = await self.registration.getNotifications();
+  const summary = all.find((n) => n.tag === 'chat-summary');
+  const chats = { ...(summary?.data?.chats ?? {}) };
+  const singles = all.filter((n) => n.tag?.startsWith('chat:') && n.data?.chat);
+  // Keep each chat's "swiped away" link so dismissing the summary marks them all read.
+  for (const n of singles) chats[n.tag] = { ...n.data.chat, dismiss: n.data.dismiss ?? null };
+  const list = Object.values(chats);
+  if (list.length < 3) return;
+  for (const n of singles) {
+    closing.add(n.tag);
+    n.close();
+  }
+  const total = list.reduce((s, c) => s + (c.count || 1), 0);
+  const count = total >= 100 ? '99+' : String(total);
+  await self.registration.showNotification(
+    `${count} new ${total === 1 ? 'message' : 'messages'} in ${list.length} chats`,
+    {
+      tag: 'chat-summary',
+      // One line per chat; the down arrow on Android shows them all.
+      body: list
+        .map(
+          (c) =>
+            `${c.label} (${c.count >= 100 ? '99+' : c.count})${c.latest ? ': ' + c.latest : ''}`,
+        )
+        .join('\n'),
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/badge-96.png',
+      // The message that just came in already buzzed.
+      silent: true,
+      data: {
+        chats,
+        onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: '/chat' } },
+      },
+    },
+  );
+}
+
+// Swiped away (or "Clear all"): mark it read in the app. Each push carries a one-time link for
+// that (data.dismiss); the chat summary carries one per chat. Notifications we close ourselves
+// (merging into the summary) are skipped.
+const closing = new Set();
+self.addEventListener('notificationclose', (event) => {
+  const n = event.notification;
+  if (closing.delete(n.tag)) return;
+  const links = [
+    n.data?.dismiss,
+    ...Object.values(n.data?.chats ?? {}).map((c) => c?.dismiss),
+  ].filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
+  if (!links.length) return;
+  event.waitUntil(Promise.all(links.map((u) => fetch(u, { method: 'POST' }).catch(() => {}))));
+});

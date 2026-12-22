@@ -187,6 +187,26 @@
             </span>
           </li>
         }
+        @if (canVolunteer()) {
+          <li class="warn">
+            <span class="row">
+              <mat-icon aria-hidden="true">trending_up</mat-icon>
+              <span class="grow">
+                <strong>You're falling behind on points</strong>
+                <span class="muted">Volunteer to organize this week's meet: +20</span>
+              </span>
+            </span>
+            <button
+              mat-flat-button
+              type="button"
+              class="act"
+              [disabled]="busy()"
+              (click)="volunteer()"
+            >
+              Volunteer to organize
+            </button>
+          </li>
+        }
         @if (needsReplacement()) {
           <li class="warn">
             <a class="row" routerLink="/rotation">
@@ -328,9 +348,17 @@
         } @else {
           <p class="muted">Not assigned yet</p>
         }
+        @if (volunteerState()?.request === 'pending') {
+          <p class="muted">You offered to organize. Waiting for an answer.</p>
+        }
       </mat-card-content>
       <mat-card-actions>
         <a mat-button routerLink="/rotation">Rotation</a>
+        @if (mayVolunteer() && !canVolunteer()) {
+          <button mat-button type="button" [disabled]="busy()" (click)="volunteer()">
+            Volunteer to organize
+          </button>
+        }
         @if (canSkip()) {
           <button mat-button type="button" [disabled]="busy()" (click)="cantOrganize()">
             Can't organize

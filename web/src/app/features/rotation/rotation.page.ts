@@ -32,6 +32,7 @@ import {
   type Assignment,
   type PreviewEntry,
   type RotationEntry,
+  type VolunteerState,
 } from './rotation.data';
 
 @Component({
@@ -70,6 +71,7 @@ export class RotationPage {
   protected readonly busy = signal(false);
   protected readonly week = signal<Week | null>(null);
   protected readonly current = signal<Assignment | null>(null);
+  protected readonly volunteer = signal<VolunteerState | null>(null);
   protected readonly preview = signal<PreviewEntry[]>([]);
   protected readonly history = signal<Assignment[]>([]);
   protected readonly rotation = signal<RotationEntry[]>([]);
@@ -114,7 +116,8 @@ export class RotationPage {
     if (a.source === 'override') return 'set by admin';
     if (a.kept_turn) return 'kept the turn from last week';
     if (a.source === 'swap') {
-      return a.rotation_user_id && a.rotation_user_id !== a.user_id ? 'swapped turns' : 'took over';
+      if (a.note === 'Volunteered') return 'volunteered';
+      return a.note === 'Swapped turns' ? 'swapped turns' : 'took over';
     }
     return '';
   }
@@ -140,6 +143,7 @@ export class RotationPage {
       this.rotation.set(rotation);
       this.members.set(members);
       this.orderChanged.set(false);
+      this.volunteer.set(await this.data.volunteerState(week.id).catch(() => null));
     } catch (e) {
       console.error(e);
       this.loadError.set(true);
@@ -171,6 +175,22 @@ export class RotationPage {
     await this.run(
       () => this.data.takeOver(week.id),
       "You're now this week's organizer. Thank you!",
+    );
+  }
+
+  async volunteerToOrganize(): Promise<void> {
+    const week = this.week();
+    const org = this.current();
+    if (!week || !org) return;
+    const ok = await confirmAction(this.dialog, {
+      title: 'Volunteer to organize?',
+      message: `${this.name(org.profile)} gets your offer in a private chat and can say yes or no. If they say yes, you organize this week's meet: +20 when at least 2 others come.`,
+      confirmLabel: 'Send offer',
+    });
+    if (!ok) return;
+    await this.run(
+      () => this.data.volunteer(week.id),
+      "Offer sent. You'll get a notification with the answer.",
     );
   }
 

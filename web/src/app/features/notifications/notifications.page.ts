@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   inject,
   signal,
@@ -16,6 +17,19 @@ import { NotificationService } from './notification.service';
 import { CATEGORY_ICON, NotificationsData, type AppNotification } from './notifications.data';
 
 import { EmojiText } from '../emoji/emoji-text';
+interface ChatGroup {
+  url: string;
+  latest: AppNotification;
+  items: AppNotification[];
+}
+
+/** "/chat/<slug>" for notifications about a chat (not calls), else null. */
+function chatUrl(n: AppNotification): string | null {
+  if (n.category === 'call') return null;
+  const m = /^\/chat\/[^/?#]+/.exec(n.url ?? '');
+  return m ? m[0] : null;
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, MatButtonModule, MatIconModule, PageState, EmojiText],
@@ -23,9 +37,6 @@ import { EmojiText } from '../emoji/emoji-text';
     <header class="page-header row">
       <h1>Notifications</h1>
       <span class="actions">
-        @if (service.unread()) {
-          <button mat-button type="button" (click)="markAll()">Mark all read</button>
-        }
         <a mat-icon-button routerLink="/settings" aria-label="Notification settings">
           <mat-icon>settings</mat-icon>
         </a>
@@ -40,10 +51,44 @@ import { EmojiText } from '../emoji/emoji-text';
           Reminders and club news will show up here.
         </app-page-state>
       } @else {
+        @if (chatGroups().length) {
+          <h2 class="section">Chats</h2>
+          <ul class="list" role="list">
+            @for (g of chatGroups(); track g.url) {
+              <li>
+                <button type="button" class="item unread" (click)="openGroup(g)">
+                  <mat-icon class="icon" aria-hidden="true">{{ icon(g.latest.category) }}</mat-icon>
+                  <span class="text">
+                    <strong><app-emoji-text [value]="g.latest.title" /></strong>
+                    @if (g.latest.body) {
+                      <span class="body"><app-emoji-text [value]="g.latest.body" /></span>
+                    }
+                    <time class="muted">
+                      {{ when(g.latest.created_at) }}
+                      @if (g.items.length > 1) {
+                        · {{ g.items.length - 1 }} more
+                      }
+                    </time>
+                  </span>
+                  @if (g.items.length > 1) {
+                    <span class="count" [attr.aria-label]="g.items.length + ' unread'">
+                      {{ g.items.length > 99 ? '99+' : g.items.length }}
+                    </span>
+                  } @else {
+                    <span class="dot" aria-label="Unread"></span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+          @if (others().length) {
+            <h2 class="section">Everything else</h2>
+          }
+        }
         <ul class="list" role="list">
-          @for (n of list; track n.id) {
+          @for (n of others(); track n.id) {
             <li>
-              <button type="button" class="item" [class.unread]="!n.read_at" (click)="open(n)">
+              <button type="button" class="item" [class.unread]="isNew(n)" (click)="open(n)">
                 <mat-icon class="icon" aria-hidden="true">{{ icon(n.category) }}</mat-icon>
                 <span class="text">
                   <strong><app-emoji-text [value]="n.title" /></strong>
@@ -52,8 +97,8 @@ import { EmojiText } from '../emoji/emoji-text';
                   }
                   <time class="muted">{{ when(n.created_at) }}</time>
                 </span>
-                @if (!n.read_at) {
-                  <span class="dot" aria-label="Unread"></span>
+                @if (isNew(n)) {
+                  <span class="dot" aria-label="New"></span>
                 }
               </button>
             </li>
@@ -141,6 +186,24 @@ import { EmojiText } from '../emoji/emoji-text';
       background: var(--mat-sys-primary);
       flex: none;
     }
+    .section {
+      margin: 16px 4px 8px;
+      font: var(--mat-sys-title-small);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .section:first-of-type {
+      margin-block-start: 0;
+    }
+    .count {
+      flex: none;
+      min-inline-size: 22px;
+      padding: 2px 6px;
+      border-radius: 11px;
+      background: var(--mat-sys-primary);
+      color: var(--mat-sys-on-primary);
+      font: var(--mat-sys-label-small);
+      text-align: center;
+    }
     .more {
       text-align: center;
       margin-block-start: 8px;
@@ -157,6 +220,23 @@ export class NotificationsPage {
   protected readonly error = signal(false);
   protected readonly hasMore = signal(false);
 
+  /** Unread notifications about chats, one row per chat, newest first: shown on top. */
+  protected readonly chatGroups = computed((): ChatGroup[] => {
+    const groups = new Map<string, ChatGroup>();
+    for (const n of this.items() ?? []) {
+      const url = chatUrl(n);
+      if (!url || !this.isNew(n)) continue;
+      const g = groups.get(url);
+      if (g) g.items.push(n);
+      else groups.set(url, { url, latest: n, items: [n] });
+    }
+    return [...groups.values()];
+  });
+  protected readonly others = computed(() => {
+    const grouped = new Set(this.chatGroups().flatMap((g) => g.items.map((n) => n.id)));
+    return (this.items() ?? []).filter((n) => !grouped.has(n.id));
+  });
+
   constructor() {
     // Reload when something changes server-side (new notification, read elsewhere).
     effect(() => {
@@ -165,9 +245,22 @@ export class NotificationsPage {
     });
   }
 
+  /** Unread when you opened the page: they stay highlighted for this visit. */
+  private readonly fresh = signal<ReadonlySet<string>>(new Set());
+  protected isNew(n: AppNotification): boolean {
+    return !n.read_at || this.fresh().has(n.id);
+  }
+
   async load(): Promise<void> {
     try {
       const list = await this.data.list();
+      // Opening Notifications marks everything read.
+      const unread = list.filter((n) => !n.read_at).map((n) => n.id);
+      if (unread.length) {
+        this.fresh.update((s) => new Set([...s, ...unread]));
+        this.service.unread.set(0);
+        void this.data.markRead().catch((e) => console.warn(e));
+      }
       this.items.set(list);
       this.hasMore.set(list.length === 50);
       this.error.set(false);
@@ -190,22 +283,11 @@ export class NotificationsPage {
   }
 
   async open(n: AppNotification): Promise<void> {
-    if (!n.read_at) {
-      this.items.update((l) => l?.map((x) => (x.id === n.id ? { ...x, read_at: 'now' } : x)) ?? l);
-      this.service.unread.update((c) => Math.max(0, c - 1));
-      void this.data.markRead([n.id]).catch((e) => console.warn(e));
-    }
     if (n.url?.startsWith('/')) await this.router.navigateByUrl(n.url);
   }
 
-  async markAll(): Promise<void> {
-    try {
-      await this.data.markRead();
-      this.items.update((l) => l?.map((x) => ({ ...x, read_at: x.read_at ?? 'now' })) ?? l);
-      this.service.unread.set(0);
-    } catch (e) {
-      this.notify.error(e);
-    }
+  async openGroup(g: ChatGroup): Promise<void> {
+    await this.router.navigateByUrl(g.url);
   }
 
   protected icon(category: string): string {

@@ -151,10 +151,11 @@ select matches((select title from public.notification_deliveries d
                   join public.chat_messages m on m.id = d.chat_message_id
                  where m.body = 'stack me' and d.user_id = '00000000-0000-4000-8000-0000000035a1'),
   '^General · [0-9]+ new messages$', 'more unread: the push says how many');
-select is((select d.body from public.notification_deliveries d
+select ok((select d.body from public.notification_deliveries d
              join public.chat_messages m on m.id = d.chat_message_id
-            where m.body = 'stack me' and d.user_id = '00000000-0000-4000-8000-0000000035a1'),
-  'Bob: stack me', 'and who wrote the latest');
+            where m.body = 'stack me' and d.user_id = '00000000-0000-4000-8000-0000000035a1')
+          like '%
+Bob: stack me', 'and lists the unread messages, the latest last');
 
 -- ------------------------------------------------------------------ notification buttons
 select is(public.count_label(150), '99+', 'big counts are capped');
