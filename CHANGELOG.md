@@ -7,7 +7,7 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
-## 8.2.0 · 2026-12-22
+## 8.4.0 · 2026-12-22
 
 - New chat messages, photos, videos, voice notes and locations are encrypted on your device.
 - Your first chat key is set up automatically. Save your recovery code from Home or Chat keys before switching phones or clearing browser data.
@@ -17,6 +17,19 @@ minor for new features, major for big changes people must notice. New lines go u
 - For live location, keep the tab that started sharing open. Forwarding shares just one spot.
 - Group admins can require encryption. Older apps can still send unencrypted messages where it’s optional.
 - Club statuses are visible to the club. You can also send an encrypted copy to chat.
+
+## 8.3.0 · 2026-12-22
+
+- Swipe left or right on Home, Availability, Events, Chat and Profile to move between them.
+- The chat bubble now opens General on top of the page you're on. Back or the arrow closes it, and you're exactly where you left off: same scroll position, half-filled forms kept.
+- Hiding the chat bubble shows Undo, and a small tab on the screen edge brings it back any time.
+
+## 8.2.0 · 2026-12-22
+
+- A General chat bubble floats at the bottom right on every screen except Chat, with your unread count. Tap it to jump into General. Drag it anywhere (it snaps to the nearest side), or drop it on the × to hide it until you next open the app.
+- Event photos earn points: +5 for adding a photo of an event you were at, within 48 hours after it ends (once per event). The event page shows how long you have left.
+- The morning after an event, the organizer and everyone who was there get a reminder to add photos.
+- Fixed: chats you started typing in didn't show as "Draft:" in the chat list.
 
 ## 8.1.0 · 2026-12-22
 

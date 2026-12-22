@@ -1,6 +1,6 @@
 # Encrypted chat
 
-Starting with 8.2, the chat composer encrypts new text, photos, short videos, voice notes and shared locations on the device. This applies to direct messages and group channels. There is no plaintext send option in this composer. Existing messages keep their original protection. To read a 7.9 encrypted text, open it with its original shared key.
+Starting with 8.4, the chat composer encrypts new text, photos, short videos, voice notes and shared locations on the device. This applies to direct messages and group channels. There is no plaintext send option in this composer. Existing messages keep their original protection. To read a 7.9 encrypted text, open it with its original shared key.
 
 ## Getting started
 
@@ -58,6 +58,6 @@ Startup clears earlier plaintext drafts that have no account identifier. If you 
 
 ## Release checklist
 
-1. Start with an 8.1 staging database and apply the four new migrations in order. They are `20261222220000_sealed_chat.sql`, `20261222230000_club_status_photos.sql`, `20261223010000_encrypted_schedules.sql` and `20261223113000_push_preview.sql`. Use a fresh staging copy if it has an earlier unpublished version of these migrations. Deploy the updated `push-action` and `dispatch-push` functions before the 8.2 web build. Confirm both private buckets, scheduled delivery, cleanup, grants and notifications.
+1. Start with an 8.3 staging database and apply the four new migrations in order. They are `20261222225000_sealed_chat.sql`, `20261222230000_club_status_photos.sql`, `20261223010000_encrypted_schedules.sql` and `20261223113000_push_preview.sql`. Use a fresh staging copy if it has an earlier unpublished version of these migrations. Deploy the updated `push-action` and `dispatch-push` functions before the 8.4 web build. Confirm both private buckets, scheduled delivery, cleanup, grants and notifications.
 2. Use disposable accounts and never capture real recovery codes or messages in logs. Exercise setup, recovery, history, rotation, two tabs, member changes, retries, expiry, live sharing and attachments with real Supabase Auth, Storage, Realtime and push on supported phones. Check previews with the app closed, permissions off and keys forgotten. Confirm that encrypted messages reach the backend as ciphertext and generic previews. Have the design reviewed independently before production.
 3. Discuss key setup, missed messages for members without keys and device previews with the club. Keep unencrypted posts allowed while older clients still need to post. Decide which groups should require encryption after members have enrolled.

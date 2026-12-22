@@ -21,7 +21,8 @@ import { LiveLocationService } from './live-location.service';
 import { outboxAdd, outboxFor, outboxRemove } from './chat-storage';
 import { SealedChatService } from './sealed-chat.service';
 
-async function setup(shared = false) {
+async function setup(shared = false, overlay = false) {
+  const take = vi.fn(() => (shared ? { text: 'shared link', files: [] } : null));
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => values.get(k) ?? null,
@@ -78,6 +79,7 @@ async function setup(shared = false) {
     readStates: empty,
     pinned: empty,
     markRead: vi.fn(),
+    markUnread: vi.fn().mockResolvedValue(undefined),
     touchChatView: vi.fn(async () => undefined),
     clearChannel: vi.fn().mockResolvedValue(1),
     setChannelWallpaper: vi.fn().mockResolvedValue('photo'),
@@ -90,7 +92,7 @@ async function setup(shared = false) {
     providers: [
       {
         provide: ShareService,
-        useValue: { take: () => (shared ? { text: 'shared link', files: [] } : null) },
+        useValue: { take },
       },
       { provide: RotationData, useValue: {} },
       { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
@@ -106,7 +108,10 @@ async function setup(shared = false) {
         },
       },
       { provide: ChatData, useValue: chat },
-      { provide: ChatService, useValue: { openChannelId: signal(null), clearUnread: vi.fn() } },
+      {
+        provide: ChatService,
+        useValue: { openChannelId: signal(null), clearUnread: vi.fn(), refresh: vi.fn() },
+      },
       { provide: MembersData, useValue: { list: empty } },
       { provide: PollsData, useValue: { changes: () => EMPTY, openForChannel: empty } },
       ...[CallService, PresenceService, ThemeService, AvatarUrlService, ClubEmojiService].map(
@@ -116,12 +121,14 @@ async function setup(shared = false) {
   }).overrideComponent(ChannelPage, { set: { template: '', imports: [] } });
   const fixture = TestBed.createComponent(ChannelPage);
   fixture.componentRef.setInput('slug', 'general');
+  fixture.componentRef.setInput('overlay', overlay);
   fixture.detectChanges();
   await fixture.whenStable();
   const page = fixture.componentInstance;
   await vi.waitFor(() => expect(page['keysReady']()).toBe(true));
   return {
     fixture,
+    take,
     page,
     user,
     send,
@@ -574,6 +581,17 @@ describe('encrypted chat composer', () => {
     page['resendWaiting']();
     await vi.waitFor(() => expect(page['messages']()[0].deliveryUnknown).toBe(true));
     expect(outboxFor('alice', 'room')[0]).toMatchObject({ blocked: true, deliveryUnknown: true });
+  });
+
+  it('restores a draft in the bubble without taking a share intended for the full page', async () => {
+    const { page, take, chat } = await setup(true, true);
+    expect(page['form'].controls.body.value).toBe('previous draft');
+    expect(take).not.toHaveBeenCalled();
+    const closed = vi.fn();
+    page.closed.subscribe(closed);
+    await page['markUnread']();
+    expect(chat.markUnread).toHaveBeenCalledWith('room');
+    expect(closed).toHaveBeenCalledOnce();
   });
 
   it('waits for draft restoration before appending shared text', async () => {
