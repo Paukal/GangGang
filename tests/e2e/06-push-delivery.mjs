@@ -31,7 +31,8 @@ const received = [];
 const server = http.createServer((req, res) => {
   const chunks = []; req.on('data', (c) => chunks.push(c)).on('end', () => {
     received.push({ path: req.url, headers: req.headers, body: Buffer.concat(chunks) });
-    res.writeHead(req.url.startsWith('/gone') ? 410 : 201).end();
+    const retry = req.url.startsWith('/retry') && received.filter((r) => r.path.startsWith('/retry')).length === 1;
+    res.writeHead(req.url.startsWith('/gone') ? 410 : retry ? 503 : 201).end();
   });
 }).listen(54399, '0.0.0.0');
 
@@ -47,6 +48,7 @@ await db.query(`alter table push_subscriptions drop constraint if exists push_su
 const b64 = (b) => Buffer.from(b).toString('base64url');
 await db.query(`insert into push_subscriptions (user_id, endpoint, p256dh, auth) values
   ($1, 'http://${MOCK_HOST}:54399/ok/1', $2, $3),
+  ($1, 'http://${MOCK_HOST}:54399/retry/3', $2, $3),
   ($1, 'http://${MOCK_HOST}:54399/gone/2', $2, $3)`, [TOMAS, b64(ua.getPublicKey()), b64(authSecret)]);
 
 const aiste = mk(); await aiste.auth.signInWithPassword({ email: 'aiste@ganggang.local', password: 'password123' });
@@ -54,8 +56,8 @@ const ch = (await aiste.from('chat_channels').select('id').eq('club_id', CLUB).e
 const sent = await aiste.rpc('send_message', { p_channel_id: ch.id, p_body: 'Pizza tonight? 🍕', p_client_id: crypto.randomUUID() });
 ok(!sent.error, 'Aistė sends a chat message');
 
-for (let i = 0; i < 30 && received.length < 2; i++) await new Promise((r) => setTimeout(r, 500));
-ok(received.length === 2, `push service received ${received.length} requests (expected 2: ok + gone)`);
+for (let i = 0; i < 30 && received.length < 3; i++) await new Promise((r) => setTimeout(r, 500));
+ok(received.length === 3, `push service received ${received.length} requests (expected 3: ok + gone + transient)`);
 const okReq = received.find((r) => r.path.startsWith('/ok'));
 ok(okReq?.headers['content-encoding'] === 'aes128gcm' && /^vapid t=.+, k=.+/.test(okReq.headers.authorization ?? ''), 'encrypted with VAPID auth');
 ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `topic header set (${okReq?.headers.topic})`);
@@ -68,6 +70,17 @@ ok(typeof msg?.notification?.data?.badge === 'number' && msg.notification.data.b
 ok(JSON.stringify(msg?.notification?.actions?.map((a) => a.action)) === '["react","reply"]', 'chat push has 👍 and Reply buttons');
 ok(/\/functions\/v1\/push-action\?t=[0-9a-f]{48}$/.test(msg?.notification?.data?.dismiss ?? ''), 'push carries the "swiped away" link');
 ok(/^\/chat\/general\?reply=[0-9a-f-]{36}$/.test(msg?.notification?.data?.onActionClick?.reply?.url ?? ''), 'Reply opens the chat replying to that message');
+// Move the retry time forward after completion and simulate the next cron tick.
+let due = false;
+for (let i = 0; i < 30 && !due; i++) {
+  due = (await db.query(`update notification_deliveries set next_attempt_at = now()
+    where user_id = $1 and status = 'pending' and sent_at is not null and attempts = 1`, [TOMAS])).rowCount === 1;
+  if (!due) await new Promise((r) => setTimeout(r, 200));
+}
+ok(due, 'partial success preserves the retry');
+await db.query('select public.kick_push_dispatch()');
+for (let i = 0; i < 30 && received.length < 4; i++) await new Promise((r) => setTimeout(r, 500));
+ok(received.length === 4 && received[3].path === '/retry/3', 'only the 503 endpoint was retried');
 // Press 👍 the way the service worker does (a plain GET of the button's URL).
 const local = (u) => u.replace(/^https?:\/\/[^/]+/, URL_);
 const reactUrl = msg?.notification?.data?.onActionClick?.react;
@@ -81,7 +94,8 @@ await new Promise((r) => setTimeout(r, 1000));
 const st = (await db.query(`select status, sent_at is not null as s from notification_deliveries where user_id = $1`, [TOMAS])).rows;
 ok(st.length === 1 && st[0].status === 'sent', `delivery marked sent (${JSON.stringify(st)})`);
 const subs = (await db.query(`select endpoint from push_subscriptions where user_id = $1`, [TOMAS])).rows;
-ok(subs.length === 1 && subs[0].endpoint.includes('/ok/'), 'gone subscription was removed');
+ok(subs.length === 2 && !subs.some(s => s.endpoint.includes('/gone/')), 'gone subscription was removed');
+await db.query("delete from push_subscriptions where user_id=$1 and endpoint like '%/retry/3'", [TOMAS]);
 
 // Notification push (event created by admin → Tomas)
 received.length = 0;

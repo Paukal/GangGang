@@ -87,10 +87,11 @@ export const CATEGORY_ICON: Record<string, string> = {
 export class NotificationsData {
   private readonly supabase = inject(SUPABASE);
 
-  async list(limit = 50, before?: string): Promise<AppNotification[]> {
+  async list(user: string, limit = 50, before?: string): Promise<AppNotification[]> {
     let q = this.supabase
       .from('notifications')
       .select('*')
+      .eq('user_id', user)
       .order('created_at', { ascending: false })
       .limit(limit);
     if (before) q = q.lt('created_at', before);
@@ -99,23 +100,23 @@ export class NotificationsData {
     return data;
   }
 
-  async unreadCount(): Promise<number> {
+  async unreadCount(user: string): Promise<number> {
     const { count, error } = await this.supabase
       .from('notifications')
       .select('id', { count: 'exact', head: true })
+      .eq('user_id', user)
       .is('read_at', null);
     if (error) throw error;
     return count ?? 0;
   }
 
-  /** Marks the given notifications (or all, when omitted) as read. */
-  async markRead(ids?: string[]): Promise<void> {
-    let q = this.supabase
+  /** Opening the inbox clears unread status for that account, including unloaded pages. */
+  async markAllRead(user: string): Promise<void> {
+    const { error } = await this.supabase
       .from('notifications')
       .update({ read_at: new Date().toISOString() })
+      .eq('user_id', user)
       .is('read_at', null);
-    if (ids) q = q.in('id', ids);
-    const { error } = await q;
     if (error) throw error;
   }
 

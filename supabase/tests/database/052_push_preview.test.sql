@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(14);
+select plan(16);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000052' || suffix)::uuid
@@ -85,5 +85,36 @@ update public.push_subscriptions set user_id = pg_temp.ident('b1') where id = pg
 select set_config('test.preview_token', pg_temp.issue(), true);
 delete from public.chat_messages where id = current_setting('test.message')::uuid;
 select is(public.claim_chat_preview(current_setting('test.preview_token')), null::jsonb, 'cleared before claim');
+-- A private chat uses a generic server body even for grouped messages.
+-- A valid local preview ticket must survive both ordinary pushes and replies.
+select set_config('request.jwt.claims',json_build_object('sub',pg_temp.ident('b1'),'role','authenticated')::text,true);
+set local role authenticated;
+select public.chat_key_set(jsonb_build_object(
+    'enc', jsonb_build_object('kty','EC','crv','P-256','x',repeat('b',43),'y',repeat('y',43)),
+    'sig', jsonb_build_object('kty','EC','crv','P-256','x',repeat('b',43),'y',repeat('z',43))),
+  'header..abcdefghijklmnop.ciphertext.abcdefghijklmnopqrstuv',repeat('b',64));
+select set_config('test.dm',(public.open_direct_chat(pg_temp.ident('c1'),pg_temp.ident('a1'))).id::text,true);
+select set_config('test.dm_source',(public.send_message(current_setting('test.dm')::uuid,'Question')).id::text,true);
+select set_config('request.jwt.claims',json_build_object('sub',pg_temp.ident('a1'),'role','authenticated')::text,true);
+-- B is now away. Sending a question normally suppresses chat pushes for 30 seconds.
+reset role;
+update public.chat_read_states set last_read_at=now()-interval '1 minute'
+  where channel_id=current_setting('test.dm')::uuid and user_id=pg_temp.ident('b1');
+set local role authenticated;
+select public.send_sealed_message(current_setting('test.dm')::uuid,pg_temp.ident('f1'),'first.ciphertext.signature',
+  public.chat_key_roster(current_setting('test.dm')::uuid),clock_timestamp()+interval '1 minute');
+select public.send_sealed_message(current_setting('test.dm')::uuid,pg_temp.ident('f2'),'reply.ciphertext.signature',
+  public.chat_key_roster(current_setting('test.dm')::uuid),clock_timestamp()+interval '1 minute',
+  p_reply_to => current_setting('test.dm_source')::uuid);
+reset role;
+create temp table dm_previews as
+  select distinct d->>'body' as body,public.claim_chat_preview(d->'subscriptions'->0->'preview'->>'token')->>'sealed' as wire
+  from jsonb_array_elements(public.claim_push_deliveries(
+    (select decrypted_secret from vault.decrypted_secrets where name='push_dispatch_secret'))) d
+  where d->>'url' like '/chat/dm-%' and d->>'user_id'=pg_temp.ident('b1')::text;
+select is((select array_agg(distinct body) from dm_previews),array['Open the private chat to view the message.'],
+  'the direct push placeholder matches the local reader');
+select is((select array_agg(wire order by wire) from dm_previews),array['first.ciphertext.signature','reply.ciphertext.signature'],
+  'direct messages and replies both get working local preview tickets');
 select * from finish();
 rollback;

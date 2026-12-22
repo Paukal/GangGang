@@ -2,6 +2,7 @@ import { DeliveryService } from '../../features/chat/delivery.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
@@ -23,6 +24,8 @@ import { LiveLocationService } from '../../features/chat/live-location.service';
 import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
 import { ClubService, shortName } from '../club.service';
 import { MatDialog } from '@angular/material/dialog';
+import { MatBottomSheet } from '@angular/material/bottom-sheet';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 import { ThemeService } from '../theme.service';
 import { ChatService } from '../../features/chat/chat.service';
@@ -76,10 +79,16 @@ interface NavItem {
 export class Shell {
   private readonly clubService = inject(ClubService);
   private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  protected readonly accountIsCurrent = () =>
+    this.auth.isAuthenticated() && this.auth.generation() === this.generation;
   private readonly secure = inject(SealedChatService);
   private readonly member = computed(() => {
     const user = this.auth.user()?.id;
-    return user && this.clubService.hasAccess() && this.clubService.membership()?.user_id === user
+    return this.accountIsCurrent() &&
+      user &&
+      this.clubService.hasAccess() &&
+      this.clubService.membership()?.user_id === user
       ? user
       : null;
   });
@@ -142,13 +151,15 @@ export class Shell {
   /** Once per phone, for members who joined in the last 2 weeks. Resolves true if shown. */
   private async welcomeIfNew(): Promise<boolean> {
     if (localStorage.getItem(WELCOME_KEY)) return false;
-    for (let i = 0; i < 40 && !this.clubService.membership(); i++)
+    for (let i = 0; i < 40 && this.accountIsCurrent() && !this.clubService.membership(); i++)
       await new Promise((r) => setTimeout(r, 250));
+    if (!this.accountIsCurrent()) return false;
     const since = this.clubService.membership()?.member_since;
     if (!since || Date.now() - Date.parse(since) > 14 * 86_400_000) return false;
-    localStorage.setItem(WELCOME_KEY, '1');
     await this.notifications.refreshPushState().catch(() => undefined);
     const { WelcomeDialog } = await import('../../shared/ui/welcome.dialog');
+    if (!this.accountIsCurrent()) return false;
+    localStorage.setItem(WELCOME_KEY, '1');
     const ref = this.dialog.open(WelcomeDialog, {
       data: { firstName: shortName(this.profile()) },
       maxWidth: '420px',
@@ -159,6 +170,18 @@ export class Shell {
   }
 
   constructor() {
+    const sheet = inject(MatBottomSheet);
+    const snackbar = inject(MatSnackBar);
+    const dismissOnAccountChange = () => {
+      if (this.accountIsCurrent()) return;
+      this.dialog.closeAll();
+      sheet.dismiss();
+      snackbar.dismiss();
+    };
+    effect(() => {
+      if (!this.accountIsCurrent()) untracked(dismissOnAccountChange);
+    });
+    inject(DestroyRef).onDestroy(dismissOnAccountChange);
     // Starts online status for the signed-in member.
     inject(PresenceService);
     // Keeps the browser's install offer for Home's "Install GangGang" button.
@@ -236,7 +259,7 @@ export class Shell {
     });
     const router = inject(Router);
     router.events.pipe(takeUntilDestroyed()).subscribe((e) => {
-      if (!(e instanceof NavigationEnd)) return;
+      if (!(e instanceof NavigationEnd) || !this.accountIsCurrent()) return;
       this.inChat.set(/^\/chat\/(?!members\/)[^/?#]+/.test(e.urlAfterRedirects));
       const tree = router.parseUrl(e.urlAfterRedirects);
       const callId = tree.queryParams['call'];
@@ -253,9 +276,10 @@ export class Shell {
     // After an update: "What's new" once; then ask for notifications (every open until on).
     // A new member gets the welcome instead (it ends with turning notifications on).
     void inject(VersionService)
-      .whatsNewOnOpen()
+      .whatsNewOnOpen(this.accountIsCurrent)
       .finally(async () => {
-        if (!(await this.welcomeIfNew())) void this.notifications.promptOnOpen();
+        if (this.accountIsCurrent() && !(await this.welcomeIfNew()) && this.accountIsCurrent())
+          void this.notifications.promptOnOpen();
       });
   }
 }

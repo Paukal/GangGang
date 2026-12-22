@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { environment } from '../../environments/environment';
+import { AuthService } from './auth.service';
 
 export interface ChangelogEntry {
   version: string;
@@ -29,6 +30,7 @@ export function isNewer(a: string, b: string): boolean {
 @Injectable({ providedIn: 'root' })
 export class VersionService {
   private readonly dialog = inject(MatDialog);
+  private readonly auth = inject(AuthService);
 
   readonly version = environment.appVersion;
   readonly commit = environment.commit;
@@ -48,7 +50,7 @@ export class VersionService {
    * After an update, show once what changed since the version this phone last ran.
    * Resolves when the pop-up is closed (or right away when there's nothing to show).
    */
-  async whatsNewOnOpen(): Promise<void> {
+  async whatsNewOnOpen(active = () => true): Promise<void> {
     const seen = localStorage.getItem(SEEN_KEY);
     // First time on this phone: nothing to compare with.
     if (!seen) {
@@ -63,18 +65,25 @@ export class VersionService {
       (e) => e.items.length && isNewer(e.version, seen) && !isNewer(e.version, this.version),
     );
     if (!entries.length) return;
-    await this.showWhatsNew(entries, seen);
+    await this.showWhatsNew(entries, active, seen);
   }
 
   /** Recent changes, newest first (Profile → What's new). */
   async showRecent(count = 3): Promise<void> {
+    const generation = this.auth.generation();
     const info = await this.fetchInfo();
     const entries = (info?.changelog ?? []).filter((e) => e.items.length).slice(0, count);
-    if (entries.length) await this.showWhatsNew(entries);
+    if (entries.length)
+      await this.showWhatsNew(entries, () => generation === this.auth.generation());
   }
 
-  private async showWhatsNew(entries: ChangelogEntry[], since?: string): Promise<void> {
+  private async showWhatsNew(
+    entries: ChangelogEntry[],
+    active: () => boolean,
+    since?: string,
+  ): Promise<void> {
     const { WhatsNewDialog } = await import('../shared/ui/whats-new.dialog');
+    if (!active()) return;
     // Another tab may already have shown these notes while we loaded the dialog.
     if (since && localStorage.getItem(SEEN_KEY) !== since) return;
     const ref = this.dialog.open(WhatsNewDialog, { data: entries, maxWidth: '440px' });

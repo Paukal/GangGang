@@ -102,11 +102,27 @@ describe('chat storage', () => {
     expect(readDraft('alice', 'chat')).toBe('new edit');
     clearMatchingLegacyDraft('alice', 'chat', 'new edit');
     expect(readDraft('alice', 'chat')).toBe('');
-    purgeAccountLegacyDrafts('alice');
+    expect(purgeAccountLegacyDrafts('alice')).toBe(true);
     expect(readDraft('alice', 'other')).toBe('');
     expect(readDraft('bob', 'chat')).toBe('different account');
     expect(localStorage.getItem(sealed)).toBe('[]');
   });
+
+  it.each(['throw', 'ignore'])(
+    'reports %s on a draft removal and still clears the others',
+    (mode) => {
+      writeDraft('alice', 'one', 'first');
+      writeDraft('alice', 'two', 'second');
+      writeDraft('bob', 'one', 'other');
+      vi.spyOn(localStorage, 'removeItem').mockImplementationOnce(() => {
+        if (mode === 'throw') throw new Error('storage disabled');
+      });
+      expect(purgeAccountLegacyDrafts('alice')).toBe(false);
+      expect(readDraft('alice', 'one')).toBe('first');
+      expect(readDraft('alice', 'two')).toBe('');
+      expect(readDraft('bob', 'one')).toBe('other');
+    },
+  );
 
   it('deduplicates within one account and does not persist local state', () => {
     const alice = message('alice');

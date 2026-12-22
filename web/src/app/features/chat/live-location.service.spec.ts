@@ -48,6 +48,7 @@ function setup(row = pin()) {
   vi.stubGlobal('navigator', { geolocation });
 
   const user = signal<{ id: string } | null>({ id: owner });
+  const generation = signal(0);
   const revision = signal(0);
   const revise = vi.fn(
     async (_user: string, previous: Message, _position: Position, _current: () => boolean) =>
@@ -60,7 +61,7 @@ function setup(row = pin()) {
   };
   TestBed.configureTestingModule({
     providers: [
-      { provide: AuthService, useValue: { user } },
+      { provide: AuthService, useValue: { user, generation } },
       { provide: ChatData, useValue: data },
       { provide: SealedChatService, useValue: { revision, revise } },
     ],
@@ -75,7 +76,19 @@ function setup(row = pin()) {
     await vi.advanceTimersByTimeAsync(0);
   }
 
-  return { service, row, user, revision, revise, data, geolocation, reportPosition };
+  return { service, row, user, generation, revision, revise, data, geolocation, reportPosition };
+}
+
+function legacyPin(): Message {
+  const row = pin('legacy-pin');
+  return {
+    ...row,
+    body: '',
+    payload: {},
+    location,
+    live_until: row.sealed_live_until,
+    sealed_live_until: null,
+  };
 }
 
 beforeEach(() => {
@@ -88,6 +101,67 @@ afterEach(() => {
   sessionStorage.removeItem(resumeKey);
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('legacy live location', () => {
+  it.each([undefined, 'different-share'])(
+    'does not move the pin in a tab without consent for this share (%s)',
+    async (rememberedShare) => {
+      if (rememberedShare) sessionStorage.setItem(resumeKey, rememberedShare);
+      const { service, geolocation, data } = setup(legacyPin());
+      await service.resume(owner);
+      TestBed.tick();
+
+      expect(service.active()).toBeNull();
+      expect(geolocation.watchPosition).not.toHaveBeenCalled();
+      expect(data.updateLiveLocation).not.toHaveBeenCalled();
+    },
+  );
+
+  it('resumes when the tab remembers the legacy share it chose to transmit', async () => {
+    const { service, row, data, reportPosition, geolocation } = setup(legacyPin());
+    sessionStorage.setItem(resumeKey, row.id);
+    await service.resume(owner);
+    TestBed.tick();
+
+    expect(geolocation.watchPosition).toHaveBeenCalledOnce();
+    await reportPosition();
+    expect(data.updateLiveLocation).toHaveBeenCalledExactlyOnceWith(
+      owner,
+      row.id,
+      location,
+      expect.any(Function),
+    );
+  });
+
+  it('discards pending resumption if the same account has since started a different session', async () => {
+    const { service, row, generation, data, geolocation } = setup(legacyPin());
+    sessionStorage.setItem(resumeKey, row.id);
+    let resolve!: (rows: Message[]) => void;
+    data.myLiveShares.mockReturnValueOnce(new Promise<Message[]>((done) => (resolve = done)));
+    const resume = service.resume(owner);
+    generation.update((value) => value + 1);
+    resolve([row]);
+    await resume;
+
+    expect(geolocation.watchPosition).not.toHaveBeenCalled();
+  });
+
+  it('remembers explicit continuation and stops on a permanent server rejection', async () => {
+    const { service, row, data, reportPosition, geolocation } = setup(legacyPin());
+    TestBed.tick();
+    service.start(row);
+    expect(sessionStorage.getItem(resumeKey)).toBe(row.id);
+
+    data.updateLiveLocation.mockRejectedValueOnce({ code: 'P0001' });
+    await reportPosition();
+
+    expect(service.active()).toBeNull();
+    expect(sessionStorage.getItem(resumeKey)).toBeNull();
+    expect(geolocation.clearWatch).toHaveBeenCalledExactlyOnceWith(1);
+    await reportPosition();
+    expect(data.updateLiveLocation).toHaveBeenCalledOnce();
+  });
 });
 
 describe('encrypted live location', () => {

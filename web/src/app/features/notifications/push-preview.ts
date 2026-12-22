@@ -134,6 +134,9 @@ export async function readPreview(
 // Only substitute the final complete placeholder. A body at the cutoff can
 // end with a different sender's complete line, so leave it generic too.
 export function previewBody(original: string, snippet: string): string | null {
+  // A direct-chat delivery never stores a prior line or a sender prefix.
+  // sw.js calls this only after opening the ticketed message locally.
+  if (original === 'Open the private chat to view the message.') return snippet;
   const marker = 'Encrypted message';
   if (!original || Array.from(original).length >= 650) return null;
   if (original !== marker && !original.endsWith('\n' + marker) && !original.endsWith(': ' + marker))

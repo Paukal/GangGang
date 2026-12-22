@@ -163,6 +163,7 @@ export class DeliveryService {
     binding: Binding,
     content: unknown,
     timer: number | null = null,
+    beforeClaim?: () => Promise<void>,
   ) {
     const user = binding.sender_id;
     const device = await this.ensure(user, identity);
@@ -182,6 +183,7 @@ export class DeliveryService {
         })
         .abortSignal(AbortSignal.timeout(15000))
         .setHeader('Authorization', token);
+    await beforeClaim?.();
     let response = await claim();
     this.check(user);
     if (

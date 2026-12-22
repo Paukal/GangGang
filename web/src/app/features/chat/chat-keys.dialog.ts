@@ -22,6 +22,7 @@ import {
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
+import { hasLegacyOutbox } from './chat-storage';
 import type { Channel } from './chat.data';
 import { ChannelEncryptionSettings } from './channel-encryption-settings';
 import { RecoveryKeyChanged, SealedChatService, type KeyStatus } from './sealed-chat.service';
@@ -479,6 +480,9 @@ export class ChatKeysDialog {
         title: 'Forget chat keys on this device?',
         message:
           'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You may lose access to unread messages on this device. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.' +
+          (hasLegacyOutbox(this.data.user)
+            ? ' Unsent messages from older versions stay unencrypted on this browser until you send or discard them.'
+            : '') +
           (this.status()?.recoveryPending || this.status()?.setupPending || !this.status()
             ? ' Your recovery code is still unsaved on this browser. Forgetting the keys also erases this copy of the code.'
             : ''),
@@ -491,7 +495,7 @@ export class ChatKeysDialog {
         this.hasLocalKeys.set(false);
         await this.loadStatus();
       }
-    }, 'Could not forget the chat keys on this device. Try again.');
+    }, 'Some keys or unencrypted drafts may remain. Clear site data in your browser settings.');
   }
 
   private async loadStatus(): Promise<void> {

@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(23);
+select plan(28);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000044' || suffix)::uuid
@@ -106,5 +106,23 @@ select lives_ok($$ select public.start_out(pg_temp.ident('f1'), 'out', 'locked G
 reset role;
 select is((select count(*) from public.chat_messages where club_id = pg_temp.ident('f1') and kind = 'user'),
           0::bigint, 'no status here wrote to chat, including the unlocked fallback');
+select pg_temp.login('a1');
+select public.end_out((select id from public.out_statuses where note='locked General'));
+select public.start_out(pg_temp.ident('f1'),'free','replacement',60,p_mirror => false);
+select throws_ok($$ select public.reopen_out((select id from public.out_statuses where note='locked General')) $$,
+  'P0001',null,'stale undo cannot restore replaced status');
+select is((select count(*) from public.out_statuses where user_id=auth.uid() and ended_at is null),
+  1::bigint,'only one status remains open');
+select set_config('test.replacement',(select id from public.out_statuses where note='replacement')::text,true);
+select public.end_out(current_setting('test.replacement')::uuid);
+select throws_ok($$ select public.reopen_out((select id from public.out_statuses where note='locked General')) $$,
+  'P0001',null,'ending its replacement does not make an older status eligible');
+select lives_ok($$ select public.reopen_out(current_setting('test.replacement')::uuid) $$,'latest explicit end is reversible');
+select public.end_out(current_setting('test.replacement')::uuid);
+reset role;
+update public.club_members set status='former' where user_id=pg_temp.ident('a1');
+select pg_temp.login('a1');
+select throws_ok($$ select public.reopen_out(current_setting('test.replacement')::uuid) $$,
+  'P0001',null,'former member cannot restore a status');
 select * from finish();
 rollback;

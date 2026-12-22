@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(18);
+select plan(19);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000058' || suffix)::uuid
@@ -112,6 +112,10 @@ select lives_ok($$ select public.chat_claim_keys(pg_temp.ch(),public.chat_key_ro
 select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(),public.chat_key_roster(pg_temp.ch()),
   array[auth.uid()],gen_random_uuid(),gen_random_uuid()) $$,
   'P7507',null,'the sender budget also bounds claims with varying recipients');
+select public.cancel_scheduled_message(current_setting('test.schedule')::uuid);
+select throws_ok($$ select public.schedule_sealed_message(pg_temp.ch(),pg_temp.ident('32'),
+  pg_temp.envelope('14'),public.chat_key_roster(pg_temp.ch()),now()+interval '2 hours') $$,
+  'P0001',null,'retry with a real settled reservation cannot revive a cancelled schedule');
 reset role;
 update chat_private.delivery_claims set created_at = now() - interval '6 minutes';
 select chat_private.cleanup_delivery_claims();

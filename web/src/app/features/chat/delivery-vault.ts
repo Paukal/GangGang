@@ -115,7 +115,7 @@ export function pruneDeliveries(user: string) {
       row.delete();
       row.continue();
     };
-    for (const kind of ['private', 'queued']) {
+    for (const kind of ['private', 'queued', 'preparing']) {
       const prefix = ['delivery', user, kind];
       const cursor = store.openCursor(IDBKeyRange.bound(prefix, [...prefix, []]));
       cursor.onsuccess = () => {

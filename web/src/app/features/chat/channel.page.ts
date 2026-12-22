@@ -663,6 +663,8 @@ interface BodyPart {
                               [at]="loc.at"
                               [liveUntil]="m.live_until"
                               [mine]="m.sender_id === myId()"
+                              [canContinue]="live.active()?.messageId !== m.id"
+                              (continueSharing)="continueLegacyLive(m)"
                               (stop)="stopLive(m)"
                             />
                           }
@@ -1711,7 +1713,7 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
-  private readonly live = inject(LiveLocationService);
+  protected readonly live = inject(LiveLocationService);
   private readonly clubEmoji = inject(ClubEmojiService);
 
   /** Voice message recorder (one at a time). */
@@ -4470,6 +4472,31 @@ export class ChannelPage {
     }
   }
 
+  protected async continueLegacyLive(m: Row): Promise<void> {
+    const user = this.composerOwner();
+    const session = this.chatSession();
+    if (
+      !user ||
+      m.sender_id !== user ||
+      m.channel_id !== this.channelId() ||
+      this.sharingLocation()
+    )
+      return;
+    const active = () => session === this.chatSession() && this.composerOwner() === user;
+    this.sharingLocation.set(true);
+    try {
+      await currentPosition();
+      if (active()) {
+        const latest = this.messages().find((row) => row.id === m.id);
+        if (latest && !latest.deleted_at && !isSealed(latest)) this.live.start(latest);
+      }
+    } catch (e) {
+      if (active()) this.notify.error(null, locationError(e));
+    } finally {
+      this.sharingLocation.set(false);
+    }
+  }
+
   protected async stopLive(m: Row): Promise<void> {
     try {
       if (this.live.active()?.messageId === m.id) await this.live.stop();
@@ -5050,9 +5077,6 @@ export class ChannelPage {
         } catch (e) {
           throw new Error(errorMessage(e, 'Could not delete the message.'));
         }
-        const paths = photosOf(m).map((p) => p.path);
-        if (paths.length && m.sender_id === this.myId())
-          void this.data.removePhotos(paths).catch((e) => console.warn('Photo cleanup failed', e));
       },
       restore,
     );

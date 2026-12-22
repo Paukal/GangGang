@@ -72,8 +72,8 @@ export function clearMatchingLegacyDraft(userId: string, channelId: string, text
   if (text && readDraft(userId, channelId) === text) clearDraft(userId, channelId);
 }
 
-export function purgeAccountLegacyDrafts(userId: string): void {
-  if (!userId) return;
+export function purgeAccountLegacyDrafts(userId: string): boolean {
+  if (!userId) return false;
   try {
     const prefix = `gg-draft:${userId}:`;
     const keys: string[] = [];
@@ -81,9 +81,19 @@ export function purgeAccountLegacyDrafts(userId: string): void {
       const key = localStorage.key(index);
       if (key?.startsWith(prefix)) keys.push(key);
     }
-    for (const key of keys) localStorage.removeItem(key);
+    let cleared = true;
+    for (const key of keys) {
+      try {
+        localStorage.removeItem(key);
+        if (localStorage.getItem(key) !== null) cleared = false;
+      } catch {
+        // Keep trying the remaining drafts after a partial failure.
+        cleared = false;
+      }
+    }
+    return cleared;
   } catch {
-    // Local storage can be unavailable.
+    return false;
   }
 }
 
@@ -125,6 +135,14 @@ function belongsTo(row: unknown, userId: string): row is QueuedMessage {
     typeof m.channel_id === 'string' &&
     typeof m.created_at === 'string' &&
     typeof m.body === 'string'
+  );
+}
+
+// Earlier clients stored pending messages as plaintext. Keep them available
+// for explicit review by their author, and disclose that before signing out.
+export function hasLegacyOutbox(userId: string): boolean {
+  return [LEGACY_OUTBOX_KEY, `${LEGACY_OUTBOX_KEY}:${userId}`].some((key) =>
+    readOutbox(key).some((row) => belongsTo(row, userId)),
   );
 }
 

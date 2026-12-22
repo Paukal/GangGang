@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { linkedSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Router } from '@angular/router';
@@ -17,6 +17,10 @@ const originalKey = environment.vapidPublicKey;
 async function setup() {
   vi.stubGlobal('Notification', { permission: 'granted' });
   const user = signal({ id: 'alice' });
+  const generation = linkedSignal<string, number>({
+    source: () => user().id,
+    computation: (_, prior) => (prior?.value ?? 0) + 1,
+  });
   const choices = new Map<string, boolean>();
   const stopPushForCurrentSession = vi.fn().mockResolvedValue(true);
   Object.assign(environment, { vapidPublicKey: 'test' });
@@ -73,6 +77,7 @@ async function setup() {
         provide: AuthService,
         useValue: {
           user,
+          generation,
           stopPushForCurrentSession,
           session: () => ({ user: user(), access_token: 'fixture' }),
         },

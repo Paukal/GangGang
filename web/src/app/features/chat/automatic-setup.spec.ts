@@ -30,6 +30,7 @@ afterEach(() => {
 
 function fixture(initial: Backup | null = null) {
   vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('localStorage', { length: 0 });
   vi.stubGlobal('BroadcastChannel', undefined);
   const local = new Map<string, unknown>();
   const user = vi.fn<() => { id: string } | null>().mockReturnValue({ id: alice });

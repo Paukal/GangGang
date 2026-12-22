@@ -31,6 +31,7 @@ interface Action {
 }
 interface Delivery {
   id: string;
+  attempt: number;
   user_id: string;
   title: string;
   body: string;
@@ -50,6 +51,8 @@ interface Delivery {
 }
 interface Result {
   id: string;
+  attempt: number;
+  failed: string[];
   sent: string[];
   gone: string[];
   error: string | null;
@@ -151,7 +154,7 @@ function payload(d: Delivery, preview?: Subscription['preview']): string {
 }
 
 async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result> {
-  const result: Result = { id: d.id, sent: [], gone: [], error: null };
+  const result: Result = { id: d.id, attempt: d.attempt, sent: [], gone: [], failed: [], error: null };
   const errors: string[] = [];
   await Promise.all(
     d.subscriptions.map(async (s) => {
@@ -171,9 +174,12 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
       } catch (e) {
         if (e instanceof webpush.PushMessageError) {
           const status = e.response.status;
-          // 404/410: the browser dropped this subscription. 400/403: unusable keys.
+          // Retire gone endpoints only. Retry network failures, timeouts, throttling and 5xx.
           if (status === 404 || status === 410) result.gone.push(s.endpoint);
-          errors.push(`${status} ${await e.response.text().catch(() => '')}`.slice(0, 200));
+          else if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
+            result.failed.push(s.endpoint);
+          }
+          errors.push(`HTTP ${status}`);
         } else {
           errors.push(String(e).slice(0, 200));
         }

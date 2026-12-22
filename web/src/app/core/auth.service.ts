@@ -16,6 +16,12 @@ export class AuthService {
   readonly lastEvent = signal<AuthChangeEvent | null>(null);
   readonly user = computed(() => this.session()?.user ?? null);
   readonly isAuthenticated = computed(() => this.session() !== null);
+  private readonly accountGeneration = signal(0);
+  /** Changes when the signed-in identity changes. Ordinary token refresh keeps the generation. */
+  readonly generation = this.accountGeneration.asReadonly();
+  private readonly reloadNeeded = signal(false);
+  readonly reloadRequired = this.reloadNeeded.asReadonly();
+  private signingOutHere = false;
 
   /** Resolves once the stored session (or one returned from Google) is known. */
   readonly ready: Promise<void>;
@@ -26,10 +32,11 @@ export class AuthService {
       const previous = this.sessionId(before);
       const id = this.sessionId(session);
       this.lastEvent.set(event);
-      this.session.set(session);
+      this.applySession(session);
       const user = session?.user.id;
       const expires = (session?.expires_at ?? 0) * 1000;
-      const ended = event === 'SIGNED_OUT' || (previous && id && previous !== id);
+      const ended =
+        event === 'SIGNED_OUT' || before?.user.id !== user || (previous && id && previous !== id);
       if (user && id) {
         const endedId = ended ? (previous ?? undefined) : undefined;
         void rememberPreviewSession({ user, expires, id }, endedId).catch(() => {
@@ -41,8 +48,23 @@ export class AuthService {
       if (previous !== id || !id) void closeOtherNotifications(id ?? undefined);
     });
     this.ready = this.supabase.auth.getSession().then(({ data }) => {
-      this.session.set(data.session);
+      // An auth callback can already have supplied a newer session.
+      if (this.lastEvent() === null) this.applySession(data.session);
     });
+  }
+
+  private applySession(session: Session | null): void {
+    const before = this.session();
+    if (
+      before?.user.id !== session?.user.id ||
+      this.sessionId(before) !== this.sessionId(session)
+    ) {
+      this.accountGeneration.update((value) => value + 1);
+      // Explicit local sign-out has already removed local keys and owns its next navigation
+      // (including the invitation page's redirect to Google).
+      if (before && (session || !this.signingOutHere)) this.reloadNeeded.set(true);
+    }
+    this.session.set(session);
   }
 
   /** Redirects to Google; comes back to `returnPath` (same origin) signed in. */
@@ -90,15 +112,16 @@ export class AuthService {
 
   async signOut(scope: 'global' | 'local' = 'global'): Promise<void> {
     // An account switch can immediately navigate away after sign-out.
-    const session = this.session();
+    const generation = this.generation();
     await this.stopPushForCurrentSession();
-    if (
-      session?.user.id !== this.session()?.user.id ||
-      this.sessionId(session) !== this.sessionId(this.session())
-    )
-      return;
-    const { error } = await this.supabase.auth.signOut({ scope });
-    // The local SDK path removes the browser session before revoking it remotely.
-    if (error && (scope !== 'local' || this.session())) throw error;
+    if (this.generation() !== generation) return;
+    this.signingOutHere = true;
+    try {
+      const { error } = await this.supabase.auth.signOut({ scope });
+      // The local SDK path removes the browser session before revoking it remotely.
+      if (error && (scope !== 'local' || this.session())) throw error;
+    } finally {
+      this.signingOutHere = false;
+    }
   }
 }

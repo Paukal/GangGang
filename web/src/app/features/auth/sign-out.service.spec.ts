@@ -40,7 +40,10 @@ function setup() {
     providers: [
       SignOutService,
       { provide: CallService, useValue: { stopForSignOut } },
-      { provide: AuthService, useValue: { user, ready: Promise.resolve(), signOut } },
+      {
+        provide: AuthService,
+        useValue: { user, generation: () => (user() ? 1 : 2), ready: Promise.resolve(), signOut },
+      },
       { provide: MatDialog, useValue: { open } },
       { provide: SealedChatService, useValue: { localKeyState: state, forget } },
       { provide: NotificationService, useValue: { forgetDevice: dropPush } },
@@ -127,4 +130,31 @@ it('warns without trapping a signed-in user if the browser cannot disable notifi
     expect.stringContaining('Notifications may still arrive'),
   );
   expect(signOut).toHaveBeenCalledOnce();
+});
+
+it('warns about unsent legacy messages even without a key and allows review before sign-out', async () => {
+  const { service, state, open, signOut, forget } = setup();
+  state.mockResolvedValue({ ...saved, hasKeys: false });
+  localStorage.setItem(
+    'gg-outbox:alice',
+    JSON.stringify([
+      {
+        sender_id: 'alice',
+        client_id: 'one',
+        channel_id: 'room',
+        created_at: new Date().toISOString(),
+        body: 'pending',
+      },
+    ]),
+  );
+  try {
+    open.mockReturnValueOnce({ afterClosed: () => of(false) });
+    expect(await service.signOut()).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+    expect(localStorage.getItem('gg-outbox:alice')).toContain('pending');
+  } finally {
+    localStorage.removeItem('gg-outbox:alice');
+  }
 });

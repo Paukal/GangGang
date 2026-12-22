@@ -7,7 +7,7 @@ import { AuthService } from '../../core/auth.service';
 import { previewStorage } from '../../core/preview-settings';
 import { SUPABASE } from '../../core/supabase';
 import { readPreview } from '../notifications/push-preview';
-import { ChatData, type Message } from './chat.data';
+import { ChatData, ChatRetryExpired, type Message } from './chat.data';
 import { ChatKeyStore, SealedChatService } from './sealed-chat.service';
 import {
   createIdentity,
@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.stubGlobal('IDBKeyRange', IDBKeyRange);
   vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('localStorage', { length: 0 });
   vi.stubGlobal('BroadcastChannel', undefined);
 });
 afterEach(() => {
@@ -313,6 +314,20 @@ it('uses real enrollment and device delivery through the composer, and clears on
   await expect(service.open(user, row)).rejects.toThrow('Restore');
 });
 
+it('finishes key cleanup but reports a local draft erasure failure', async () => {
+  const { service, store } = await integration();
+  vi.stubGlobal('localStorage', {
+    length: 1,
+    key: () => 'gg-draft:alice:room',
+    removeItem: () => {
+      throw new Error('disabled');
+    },
+  });
+  await expect(service.forget(user, await service.localKeyState(user))).rejects.toThrow('drafts');
+  expect(await currentDevice(user)).toBeUndefined();
+  expect(await store.get(['identity', user])).toBeUndefined();
+});
+
 it('protects offline drafts locally and retries the same forward-secret ciphertext', async () => {
   const { service, a, b, send, wire, setOffline } = await integration();
   setOffline(true);
@@ -329,6 +344,70 @@ it('protects offline drafts locally and retries the same forward-secret cipherte
   expect(await openDelivery(b, peer, a.keys, binding, wire[0], deliveryVault)).toMatchObject(
     content,
   );
+});
+
+it.each([true, false])('allocates only once across two tabs with Web Locks = %s', async (locks) => {
+  const { service, request, send, wire, setOffline } = await integration();
+  setOffline(true);
+  const payload = await send();
+  const row = { ...binding, kind: 'user', payload } as unknown as Message;
+  setOffline(false);
+  let tail = Promise.resolve<unknown>(undefined);
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    locks: locks
+      ? { request: (_key: string, run: () => Promise<unknown>) => (tail = tail.then(run)) }
+      : undefined,
+  });
+  // Two independent injectors share only the database and mocked server.
+  const second = Injector.create({
+    providers: [SealedChatService, ChatKeyStore],
+    parent: injectors[0],
+  });
+  injectors.push(second);
+  request.mockClear();
+  await Promise.all([service.deliver(row), second.get(SealedChatService).deliver(row)]);
+  expect(request.mock.calls.filter(([op]) => op === 'chat_claim_keys')).toHaveLength(1);
+  expect(wire).toHaveLength(2);
+  expect(wire[0]).toBe(wire[1]);
+});
+
+it('does not spend a package after the queued message expires waiting for a lock', async () => {
+  const { service, send, setOffline, request } = await integration();
+  setOffline(true);
+  const payload = await send();
+  const row = { ...binding, kind: 'user', payload } as unknown as Message;
+  setOffline(false);
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    locks: {
+      request: (_key: string, run: () => Promise<unknown>) => {
+        payload.deadline = 1;
+        return run();
+      },
+    },
+  });
+  request.mockClear();
+  await expect(service.deliver(row)).rejects.toBeInstanceOf(ChatRetryExpired);
+  expect(request.mock.calls.filter(([op]) => op === 'chat_claim_keys')).toHaveLength(0);
+});
+
+it('takes over an abandoned queue lease and fences its old owner', async () => {
+  const first = new ChatKeyStore(),
+    next = new ChatKeyStore();
+  expect(await first.preparationLease(user, 'client', 'first', 'acquire')).toBe(true);
+  expect(await next.preparationLease(user, 'client', 'next', 'acquire')).toBe(false);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61000);
+  try {
+    expect(await next.preparationLease(user, 'client', 'next', 'acquire')).toBe(true);
+    await expect(first.publishQueued(user, 'client', 0, 'stale', 'first')).rejects.toThrow();
+    expect(await next.publishQueued(user, 'client', 0, 'current', 'next')).toBe('current');
+    expect(await first.preparationLease(user, 'client', 'first', 'release')).toBe(false);
+    expect(await first.preparationLease(user, 'client', 'first', 'renew')).toBe(false);
+    expect(await next.preparationLease(user, 'client', 'next', 'release')).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('never silently downgrades on exhaustion and flags a member without a ready device', async () => {

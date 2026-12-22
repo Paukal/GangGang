@@ -295,6 +295,61 @@ export class ChatKeyStore {
     });
   }
 
+  // Read and change ownership in one cross-tab transaction. A tab that
+  // disappears leaves only a bounded lease, never reusable key material.
+  async preparationLease(
+    user: string,
+    client: string,
+    owner: string,
+    operation: 'acquire' | 'renew' | 'release',
+  ) {
+    const key = ['delivery', user, 'preparing', client];
+    let held = false;
+    await this.request('readwrite', (store) => {
+      const current = store.get(key);
+      current.onsuccess = () => {
+        if (
+          operation === 'acquire'
+            ? current.result?.expires > Date.now()
+            : current.result?.owner !== owner
+        )
+          return;
+        if (operation === 'release') store.delete(key);
+        else store.put({ owner, expires: Date.now() + 60_000 }, key);
+        held = true;
+      };
+      return current;
+    });
+    return held;
+  }
+
+  // Check the identity generation and fallback lease in the same transaction
+  // as publication. An interrupted tab cannot publish after another takes over.
+  async publishQueued(
+    user: string,
+    client: string,
+    generation: number,
+    sealed: string,
+    owner?: string,
+  ) {
+    const key = ['delivery', user, 'queued', client];
+    let winner: string | undefined;
+    await this.request('readwrite', (store) => {
+      const version = store.get(['generation', user]);
+      const lease = owner ? store.get(['delivery', user, 'preparing', client]) : null;
+      const current = store.get(key);
+      current.onsuccess = () => {
+        if ((version.result ?? 0) !== generation || (lease && lease.result?.owner !== owner))
+          return;
+        winner = current.result?.sealed ?? sealed;
+        if (!current.result) store.add({ sealed, expires: Date.now() + 3 * 86400000 }, key);
+      };
+      return current;
+    });
+    if (!winner) throw new ChatSessionChanged();
+    return winner;
+  }
+
   async putIfMissing(key: string[], value: unknown, canInsert?: () => boolean) {
     await this.request('readwrite', (store) => {
       const current = store.get(key);
@@ -669,7 +724,7 @@ export class SealedChatService {
     this.check(user);
     const cleared = await this.store.forgetIdentity(user, expected, sessionId);
     if (expected && !cleared) return false;
-    purgeAccountLegacyDrafts(user);
+    const draftsCleared = purgeAccountLegacyDrafts(user);
     try {
       sessionStorage.removeItem('gg-live:' + user);
     } catch {
@@ -679,6 +734,8 @@ export class SealedChatService {
     await closeOtherPreviews();
     // Always remove the private material, even if the device is offline.
     if (typeof indexedDB !== 'undefined') await this.delivery.removeRetired(user).catch(() => {});
+    if (!draftsCleared)
+      throw new Error('Could not clear earlier drafts. Clear site data in your browser settings.');
     return true;
   }
 
@@ -1106,13 +1163,57 @@ export class SealedChatService {
     throw new Error('Cannot open this draft');
   }
 
-  private async prepareQueued(row: Message, directory: Directory) {
+  private async prepareQueued(row: Message, directory: Directory, stillQueued?: () => boolean) {
     const user = row.sender_id!,
       client = row.client_id!;
-    const key = ['delivery', user, 'queued', client];
-    const current = await this.store.get<{ sealed: string }>(key);
-    if (current) return current.sealed;
     const { generation, checkCurrent } = await this.identityGuard(user);
+    const key = ['delivery', user, 'queued', client];
+    const checkDeadline = () => {
+      if (chatNow() >= (row.payload as unknown as SealedPayload).deadline)
+        throw new ChatRetryExpired();
+    };
+    const prepare = async (owner?: string) => {
+      checkDeadline();
+      checkCurrent();
+      if (stillQueued && !stillQueued()) return null;
+      const current = await this.store.get<{ sealed: string }>(key);
+      if (current) return current.sealed;
+      const sealed = await this.sealQueued(row, directory, async () => {
+        if (owner && !(await this.store.preparationLease(user, client, owner, 'renew')))
+          throw new ChatSessionChanged();
+        checkDeadline();
+        checkCurrent();
+        if (stillQueued && !stillQueued()) throw new ChatSessionChanged();
+      });
+      checkCurrent();
+      const winner = await this.store.publishQueued(user, client, generation, sealed, owner);
+      checkCurrent();
+      return winner;
+    };
+
+    // Hold ownership from the winner check through publication. A second tab
+    // must not spend another one-use allocation while the first is sealing.
+    if (navigator.locks)
+      return navigator.locks.request('gg-prepare:' + user + ':' + client, () => prepare());
+    const owner = crypto.randomUUID();
+    const lease = (op: 'acquire' | 'release') =>
+      this.store.preparationLease(user, client, owner, op);
+    while (!(await lease('acquire'))) {
+      checkCurrent();
+      if (stillQueued && !stillQueued()) return null;
+      checkDeadline();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    try {
+      return await prepare(owner);
+    } finally {
+      await lease('release').catch(() => false);
+    }
+  }
+
+  private async sealQueued(row: Message, directory: Directory, beforeClaim: () => Promise<void>) {
+    const user = row.sender_id!,
+      client = row.client_id!;
     const identity = await this.identity(user);
     if (!identity) throw new ChatSessionChanged();
     const content = await this.open(user, row);
@@ -1135,7 +1236,7 @@ export class SealedChatService {
       client_id: client,
       reply_to: row.reply_to,
     };
-    const sealed = await this.delivery.seal(
+    return this.delivery.seal(
       identity,
       roster,
       directory,
@@ -1144,22 +1245,8 @@ export class SealedChatService {
       row.expires_at
         ? Math.max(1, (Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000)
         : null,
+      beforeClaim,
     );
-    checkCurrent();
-    // Publish one winner across tabs before the first network send.
-    await this.store.putIfMissing(key, { sealed, expires: Date.now() + 3 * 86400000 }, () => {
-      try {
-        checkCurrent();
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    const winner = await this.store.get<{ sealed: string }>(key);
-    checkCurrent();
-    if (!winner || ((await this.store.get<number>(['generation', user])) ?? 0) !== generation)
-      throw new ChatSessionChanged();
-    return winner.sealed;
   }
 
   async deliver(row: Message, stillQueued?: () => boolean): Promise<Message | null> {
@@ -1167,7 +1254,10 @@ export class SealedChatService {
       throw new Error('Expected encrypted message');
     const { sealed, roster, paths, deadline } = row.payload as unknown as SealedPayload;
     if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
-    const wire = sealed.startsWith('local:') ? await this.prepareQueued(row, roster) : sealed;
+    const wire = sealed.startsWith('local:')
+      ? await this.prepareQueued(row, roster, stillQueued)
+      : sealed;
+    if (wire === null) return null;
     const token = await this.authorization(row.sender_id);
     if (stillQueued && !stillQueued()) return null;
     if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();

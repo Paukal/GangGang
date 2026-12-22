@@ -6,6 +6,7 @@ import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { CallService } from '../calls/call.service';
+import { hasLegacyOutbox } from '../chat/chat-storage';
 import { ChatKeysDialog, type ChatKeysData } from '../chat/chat-keys.dialog';
 import { SealedChatService, type LocalChatKeyState } from '../chat/sealed-chat.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -61,8 +62,18 @@ export class SignOutService {
       await this.auth.ready;
       const user = this.auth.user()?.id;
       if (!user) return true;
-      const active = () => this.auth.user()?.id === user;
+      const generation = this.auth.generation();
+      const active = () => this.auth.generation() === generation;
 
+      if (hasLegacyOutbox(user)) {
+        const proceed = await confirmAction(this.dialog, {
+          title: 'Unsent messages will stay on this browser',
+          message:
+            'Older versions saved some messages unencrypted. Cancel to review or discard them in their chats before signing out.',
+          confirmLabel: 'Continue signing out',
+        });
+        if (!proceed || !active()) return false;
+      }
       while (active()) {
         const state = await this.sealed.localKeyState(user).catch(() => null);
         if (!active()) return false;
@@ -97,9 +108,9 @@ export class SignOutService {
         if (cleared === false) continue;
         if (cleared === null) {
           const proceed = await confirmAction(this.dialog, {
-            title: 'This browser could not clear your chat keys',
+            title: 'This browser could not clear all chat data',
             message:
-              'Your keys may stay on this browser after signing out. You can cancel and try again, or sign out now and clear the site’s data in your browser settings.',
+              'Chat keys or earlier unencrypted drafts may stay on this browser after signing out. You can cancel and try again, or sign out now and clear the site’s data in your browser settings.',
             confirmLabel: 'Sign out anyway',
             destructive: true,
           });

@@ -27,6 +27,7 @@ function setup(
   initialIdentity?: Identity,
 ) {
   vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('localStorage', { length: 0 });
   let local = initialIdentity;
   const user = vi.fn<() => { id: string } | null>().mockReturnValue({ id: userId });
   const write = vi.fn().mockResolvedValue({ error: null });

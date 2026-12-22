@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
@@ -31,7 +31,11 @@ export class NotificationService {
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
 
-  readonly unread = signal(0);
+  private readonly unreadState = signal({ generation: this.auth.generation(), count: 0 });
+  readonly unread = computed(() => {
+    const state = this.unreadState();
+    return state.generation === this.auth.generation() && this.club.hasAccess() ? state.count : 0;
+  });
   /** Bumped on every server-side change, so open lists can reload. */
   readonly version = signal(0);
   readonly pushState = signal<PushState>('off');
@@ -43,17 +47,14 @@ export class NotificationService {
   private pushRevision = 0;
 
   constructor() {
-    effect((onCleanup) => {
+    effect(() => {
       const user = this.auth.user()?.id;
-      let active = true;
-      onCleanup(() => {
-        active = false;
-      });
+      const generation = this.auth.generation();
       this.previews.set(null);
       if (user)
         void previewPreference(user)
           .then((enabled) => {
-            if (active) this.previews.set(enabled);
+            if (generation === this.auth.generation()) this.previews.set(enabled);
           })
           .catch(() => {});
     });
@@ -67,17 +68,22 @@ export class NotificationService {
     }
     effect((onCleanup) => {
       const userId = this.club.hasAccess() ? (this.auth.user()?.id ?? null) : null;
+      const generation = this.auth.generation();
       this.sub?.unsubscribe();
-      this.unread.set(0);
+      this.clearUnread();
       if (!userId) return;
       this.sub = this.data
         .changes(userId)
         .pipe(debounceTime(300))
         .subscribe(() => {
+          if (generation !== this.auth.generation()) return;
           this.version.update((v) => v + 1);
           void this.refreshCount();
         });
-      const onVisible = () => document.visibilityState === 'visible' && void this.refreshCount();
+      const onVisible = () =>
+        generation === this.auth.generation() &&
+        document.visibilityState === 'visible' &&
+        void this.refreshCount();
       document.addEventListener('visibilitychange', onVisible);
       onCleanup(() => {
         this.sub?.unsubscribe();
@@ -91,17 +97,19 @@ export class NotificationService {
       const data = notification.data as
         { url?: string; pushOwner?: string; pushSession?: string } | undefined;
       const owner = this.auth.user()?.id;
+      const generation = this.auth.generation();
       if (!owner || data?.pushOwner !== owner || !data.pushSession || !data.url?.startsWith('/'))
         return;
       const { url, pushSession } = data;
       void activePushSession(owner).then((session) => {
-        if (session === pushSession && this.auth.user()?.id === owner)
+        if (session === pushSession && generation === this.auth.generation())
           void this.router.navigateByUrl(url);
       });
     });
     // Every app open (and sign-in): make sure this phone is still subscribed and the server
     // has it. iPhones sometimes drop subscriptions silently.
     effect(() => {
+      this.auth.generation();
       const signedIn = this.club.hasAccess() && !!this.auth.user();
       if (signedIn) untracked(() => void this.syncDevice());
     });
@@ -115,8 +123,9 @@ export class NotificationService {
     if (!this.swPush.isEnabled || !environment.vapidPublicKey) return;
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
     const revision = this.pushRevision;
-    const current = () => user === this.auth.user()?.id && revision === this.pushRevision;
+    const current = () => generation === this.auth.generation() && revision === this.pushRevision;
     try {
       if (!user || (await pushPaused(user)) || !current()) return;
       let sub = await firstValueFrom(this.swPush.subscription);
@@ -153,19 +162,23 @@ export class NotificationService {
     } catch (e) {
       console.warn('Could not refresh push subscription', e);
     }
-    await this.refreshPushState();
+    if (current()) await this.refreshPushState();
   }
 
   /** On app open: if notifications aren't on, ask (or explain how) in a pop-up. */
   async promptOnOpen(): Promise<void> {
-    if (this.prompted) return;
-    this.prompted = true;
-    // Wait for the signed-in member, then for the silent re-subscribe to finish.
-    await waitFor(() => this.club.hasAccess() && !!this.auth.user());
-    await this.syncDevice();
-    await this.refreshPushState();
     const user = this.auth.user()?.id;
-    if (!user || (await pushPaused(user).catch(() => false)) || user !== this.auth.user()?.id)
+    const generation = this.auth.generation();
+    if (this.prompted || !user || !this.club.hasAccess()) return;
+    this.prompted = true;
+    await this.syncDevice();
+    if (generation !== this.auth.generation()) return;
+    await this.refreshPushState();
+    if (
+      generation !== this.auth.generation() ||
+      (await pushPaused(user).catch(() => false)) ||
+      generation !== this.auth.generation()
+    )
       return;
     const kind = this.promptKind();
     if (!kind) return;
@@ -191,11 +204,20 @@ export class NotificationService {
   }
 
   async refreshCount(): Promise<void> {
+    const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
+    if (!user || !this.club.hasAccess()) return;
     try {
-      this.unread.set(await this.data.unreadCount());
+      const count = await this.data.unreadCount(user);
+      if (generation === this.auth.generation() && this.club.hasAccess())
+        this.unreadState.set({ generation, count });
     } catch (e) {
-      console.warn('Unread count failed', e);
+      if (generation === this.auth.generation()) console.warn('Unread count failed', e);
     }
+  }
+
+  clearUnread(): void {
+    this.unreadState.set({ generation: this.auth.generation(), count: 0 });
   }
 
   async refreshPushState(): Promise<void> {
@@ -216,47 +238,56 @@ export class NotificationService {
       return;
     }
     const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
     const sub = await firstValueFrom(this.swPush.subscription);
     const paused = user && (await pushPaused(user).catch(() => false));
-    if (user === this.auth.user()?.id) this.pushState.set(sub && !paused ? 'on' : 'off');
+    if (generation === this.auth.generation()) this.pushState.set(sub && !paused ? 'on' : 'off');
   }
 
   /** Asks for permission, subscribes this device and stores it server-side. */
   async enablePush(): Promise<void> {
     const user = this.auth.user()?.id;
     if (!user) return;
+    const generation = this.auth.generation();
     const revision = ++this.pushRevision;
     // Keep requestSubscription on the original user gesture for iOS.
     const sub = await this.swPush.requestSubscription({
       serverPublicKey: environment.vapidPublicKey,
     });
-    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
+    const current = () => generation === this.auth.generation() && revision === this.pushRevision;
+    if (!current()) return;
     await this.data.saveSubscription(sub.toJSON());
-    if (revision === this.pushRevision && user === this.auth.user()?.id)
+    if (current()) {
       await pushPaused(user, false);
-    await this.refreshPushState();
+      if (current()) await this.refreshPushState();
+    }
   }
 
   async setPreviews(value: boolean): Promise<void> {
     const user = this.auth.user()?.id;
     if (!user || this.previews() === null) return;
+    const generation = this.auth.generation();
     const enabled = await previewPreference(user, value);
-    if (user !== this.auth.user()?.id) return;
+    if (generation !== this.auth.generation()) return;
     this.previews.set(enabled);
     if (!enabled) await closeOtherPreviews();
   }
 
   async disablePush(): Promise<void> {
     const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
     const revision = ++this.pushRevision;
+    const current = () => generation === this.auth.generation() && revision === this.pushRevision;
     // A storage error must not prevent unsubscribing.
     const saved = user && (await pushPaused(user, true).catch(() => false));
+    if (!current()) return;
     await closeOtherNotifications();
-    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
+    if (!current()) return;
     const sub = await firstValueFrom(this.swPush.subscription);
-    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
+    if (!current()) return;
     if (sub) {
       await this.data.deleteSubscription(sub.endpoint).catch(() => {});
+      if (!current()) return;
       await this.swPush.unsubscribe();
     }
     await this.refreshPushState();
@@ -269,8 +300,9 @@ export class NotificationService {
   /** Call before signing out: suppress all pushes even if both cleanup calls fail. */
   async forgetDevice(): Promise<boolean> {
     const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
     const revision = ++this.pushRevision;
-    const current = () => user === this.auth.user()?.id && revision === this.pushRevision;
+    const current = () => generation === this.auth.generation() && revision === this.pushRevision;
     const cleared = await this.auth.stopPushForCurrentSession();
     if (!user || !current()) return true;
     if (!this.swPush.isEnabled) return cleared;
@@ -307,14 +339,6 @@ export class NotificationService {
     const removed = await firstValueFrom(from(sub.unsubscribe()).pipe(timeout(2000)));
     if (!removed) throw new Error('Could not unsubscribe this browser');
   }
-}
-
-/** Resolves once `ready()` is true (checked every 200 ms). */
-function waitFor(ready: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    const check = () => (ready() ? resolve() : setTimeout(check, 200));
-    check();
-  });
 }
 
 /** Does the subscription use this VAPID public key (base64url)? */

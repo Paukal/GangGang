@@ -37,6 +37,9 @@ select ok((select clears_each_turn from public.chat_channels where id = pg_temp.
   'Meet clears each turn');
 
 -- Last week's turn and messages; this week's turn starts now.
+insert into storage.objects (bucket_id, name) values
+  ('chat-photos', 'clubx/meet/old.jpg'),
+  ('chat-photos', 'clubx/ann/poster.jpg');
 insert into public.organizer_assignments (club_id, week_id, user_id, source)
 values ('00000000-0000-4000-8000-0000000046f1',
         (public.ensure_week('00000000-0000-4000-8000-0000000046f1',

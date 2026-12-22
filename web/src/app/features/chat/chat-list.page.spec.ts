@@ -42,7 +42,7 @@ function setup(read: SealedChatService['readDraft'], list = [dm]) {
 
   TestBed.configureTestingModule({
     providers: [
-      { provide: AuthService, useValue: { user } },
+      { provide: AuthService, useValue: { user, generation: () => 1 } },
       {
         provide: ClubService,
         useValue: { membership, clubId: () => membership().club_id, hasAccess: () => true },

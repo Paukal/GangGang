@@ -36,6 +36,9 @@ select is((select category::text from public.events where id = '00000000-0000-40
   'tournament is an event type');
 
 -- Photos.
+insert into storage.objects (bucket_id, name, owner_id) values
+  ('event-photos', '00000000-0000-4000-8000-0000000041f1/00000000-0000-4000-8000-0000000041e1/00000000-0000-4000-8000-0000000041b1/1.webp',
+   '00000000-0000-4000-8000-0000000041b1');
 select pg_temp.login('00000000-0000-4000-8000-0000000041b1');
 select lives_ok($$ insert into public.event_photos (club_id, event_id, user_id, path, w, h) values
   ('00000000-0000-4000-8000-0000000041f1', '00000000-0000-4000-8000-0000000041e1', '00000000-0000-4000-8000-0000000041b1',
