@@ -31,6 +31,7 @@ interface Action {
 }
 interface Delivery {
   id: string;
+  user_id: string;
   title: string;
   body: string;
   url: string | null;
@@ -93,6 +94,7 @@ function isCheckin(d: Delivery): boolean {
 function payload(d: Delivery, preview?: Subscription['preview']): string {
   if (isCheckin(d)) {
     return JSON.stringify({
+      owner: d.user_id,
       checkin: { reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null },
     });
   }
@@ -110,6 +112,7 @@ function payload(d: Delivery, preview?: Subscription['preview']): string {
   const body = JSON.stringify({
     // Keep the capability outside notification.data so it is never attached
     // to the displayed notification or reused in a grouped summary.
+    owner: d.user_id,
     preview: preview ?? undefined,
     notification: {
       title: plainEmoji(d.title),

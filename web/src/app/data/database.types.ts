@@ -2990,7 +2990,13 @@ export type Database = {
         };
       };
       chat_claim_keys: {
-        Args: { p_channel_id: string; p_roster: Json; p_users: string[] };
+        Args: {
+          p_channel_id: string;
+          p_roster: Json;
+          p_users: string[];
+          p_request_id: string;
+          p_client_id: string;
+        };
         Returns: Json;
       };
       chat_delivery_status: { Args: { p_channel_id: string }; Returns: Json };
@@ -3837,6 +3843,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
       send_message: {
         Args: {
           p_body: string;

@@ -32,7 +32,7 @@ create function pg_temp.ch() returns uuid language sql security definer as $$
 $$;
 create function pg_temp.claim() returns jsonb language sql as $$
   select public.chat_claim_keys(pg_temp.ch(), public.chat_key_roster(pg_temp.ch()),
-    array[pg_temp.ident('a1'),pg_temp.ident('b1')])
+    array[pg_temp.ident('a1'),pg_temp.ident('b1')], gen_random_uuid(), gen_random_uuid())
 $$;
 
 insert into auth.users (id, email, raw_user_meta_data)
@@ -97,13 +97,13 @@ select public.chat_device_keys(pg_temp.ident('02'), pg_temp.bundle('b'), pg_temp
 select pg_temp.login('a1');
 select public.chat_device_keys(pg_temp.ident('01'), pg_temp.bundle('a'), pg_temp.packages('16'));
 select pg_temp.login('b1');
-select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), '{}', array[pg_temp.ident('b1')]) $$,
+select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), '{}', array[pg_temp.ident('b1')], gen_random_uuid(), gen_random_uuid()) $$,
   'P7502', null, 'does not claim against a stale roster');
 select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), public.chat_key_roster(pg_temp.ch()),
-  array[pg_temp.ident('a1')]) $$, '22023', null, 'a claim must include its sender');
+  array[pg_temp.ident('a1')], gen_random_uuid(), gen_random_uuid()) $$, '22023', null, 'a claim must include its sender');
 
 select pg_temp.login('c1');
-select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), '{}', array[pg_temp.ident('c1')]) $$,
+select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), '{}', array[pg_temp.ident('c1')], gen_random_uuid(), gen_random_uuid()) $$,
   '42501', null, 'an administrator outside a private channel cannot claim');
 select throws_ok($$ select public.chat_delivery_status(pg_temp.ch()) $$,
   '42501', null, 'an administrator outside a private channel cannot check availability');
@@ -163,7 +163,7 @@ update chat_private.delivery_packages set expires_at = clock_timestamp() - inter
 where user_id = pg_temp.ident('a1') and id = pg_temp.ident('14');
 select pg_temp.login('a1');
 select throws_ok($$ select public.chat_claim_keys(pg_temp.ch(), public.chat_key_roster(pg_temp.ch()),
-  array[pg_temp.ident('a1')]) $$, 'P7505', null, 'an expired package cannot be claimed even before cleanup');
+  array[pg_temp.ident('a1')], gen_random_uuid(), gen_random_uuid()) $$, 'P7505', null, 'an expired package cannot be claimed even before cleanup');
 select is(public.chat_device_keys(pg_temp.ident('01'), pg_temp.bundle('x'), pg_temp.packages('14')),
   '{"remaining":0}'::jsonb, 'an expired package cannot be renewed by republishing it');
 select public.chat_device_keys(pg_temp.ident('01'), pg_temp.bundle('x'), jsonb_agg(

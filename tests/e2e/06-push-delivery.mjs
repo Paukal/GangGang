@@ -60,6 +60,7 @@ const okReq = received.find((r) => r.path.startsWith('/ok'));
 ok(okReq?.headers['content-encoding'] === 'aes128gcm' && /^vapid t=.+, k=.+/.test(okReq.headers.authorization ?? ''), 'encrypted with VAPID auth');
 ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `topic header set (${okReq?.headers.topic})`);
 let msg; try { msg = JSON.parse(decrypt(okReq.body)); } catch (e) { console.log(e); }
+ok(msg?.owner === TOMAS, 'the push names the account that owns this delivery');
 // Tomas has older unread messages in General, so the notification stacks: count + latest sender.
 ok(/^General · \d+ new messages$/.test(msg?.notification?.title ?? '') && msg.notification.body.split('\n').pop() === 'Aistė: Pizza tonight? 🍕' && msg.notification.data?.chat?.latest === 'Aistė: Pizza tonight? 🍕', `payload decrypts: ${JSON.stringify(msg?.notification?.title)} / ${JSON.stringify(msg?.notification?.body)}`);
 ok(msg?.notification?.data?.onActionClick?.default?.url === '/chat/general', 'click opens the channel');

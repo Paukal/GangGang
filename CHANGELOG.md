@@ -18,6 +18,8 @@ minor for new features, major for big changes people must notice. New lines go u
 - For live location, keep the tab that started sharing open. Forwarding shares just one spot.
 - Group admins can require encryption. Older apps can still send unencrypted messages where it’s optional.
 - Club statuses are visible to the club. You can also send an encrypted copy to chat.
+- Only people who joined a call can exchange call signals. Signing out stops your microphone and camera and clears this app’s notifications.
+- Removed members lose event controls. Rejoining by invitation gives member access. An admin can restore admin rights.
 
 ## 8.3.0 · 2026-12-22
 

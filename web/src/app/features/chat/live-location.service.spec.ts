@@ -187,15 +187,18 @@ describe('encrypted live location', () => {
     expect(data.updateLiveLocation).not.toHaveBeenCalled();
   });
 
-  it('keeps the original live share while a recipient replenishes one-use keys', async () => {
-    const { service, row, revise, data, reportPosition } = setup();
-    TestBed.tick();
-    service.start(row);
-    revise.mockRejectedValueOnce({ code: 'P7505' });
-    await reportPosition();
-    expect(service.active()?.row).toBe(row);
-    expect(data.updateLiveLocation).not.toHaveBeenCalled();
-  });
+  it.each(['P7505', 'P7507'])(
+    'keeps the live share and Stop control during key limits (%s)',
+    async (code) => {
+      const { service, row, revise, data, reportPosition } = setup();
+      TestBed.tick();
+      service.start(row);
+      revise.mockRejectedValueOnce({ code });
+      await reportPosition();
+      expect(service.active()?.row).toBe(row);
+      expect(data.updateLiveLocation).not.toHaveBeenCalled();
+    },
+  );
 
   it('stops a share when its encryption keys are no longer available', async () => {
     const { service, row, revise, data, reportPosition } = setup();

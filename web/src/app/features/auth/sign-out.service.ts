@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
+import { CallService } from '../calls/call.service';
 import { ChatKeysDialog, type ChatKeysData } from '../chat/chat-keys.dialog';
 import { SealedChatService, type LocalChatKeyState } from '../chat/sealed-chat.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -45,6 +46,7 @@ export class SignOutDialog {
 @Injectable({ providedIn: 'root' })
 export class SignOutService {
   private readonly auth = inject(AuthService);
+  private readonly calls = inject(CallService);
   private readonly dialog = inject(MatDialog);
   private readonly sealed = inject(SealedChatService);
   private readonly notifications = inject(NotificationService);
@@ -85,6 +87,8 @@ export class SignOutService {
           }
         }
 
+        // Stop capture before any asynchronous key or subscription cleanup.
+        if (state) this.calls.stopForSignOut();
         const cleared = await (state
           ? this.sealed.forget(user, state).catch(() => null)
           : Promise.resolve(null));
@@ -100,8 +104,14 @@ export class SignOutService {
             destructive: true,
           });
           if (!proceed || !active()) return false;
+          if (!state) this.calls.stopForSignOut();
         }
-        await this.notifications.forgetDevice();
+        const pushCleared = await this.notifications.forgetDevice();
+        if (pushCleared === false)
+          this.notify.error(
+            null,
+            'Notifications may still arrive. Turn them off for this site in your browser settings.',
+          );
         if (!active()) return false;
         try {
           await this.auth.signOut(navigator.onLine ? 'global' : 'local');

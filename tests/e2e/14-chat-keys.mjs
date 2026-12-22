@@ -107,13 +107,18 @@ const tablet = await publish(peer, peerId);
 const ready = async () =>
   (await sender.rpc('chat_delivery_status', { p_channel_id: dm.id }).throwOnError()).data;
 assert.deepEqual(await ready(), { [id]: true, [peerId]: true });
-const claim = () =>
+const claimClient = randomUUID();
+const claim = (request = randomUUID()) =>
   sender.rpc('chat_claim_keys', {
     p_channel_id: dm.id,
     p_roster: audience,
     p_users: [id, peerId],
+    p_client_id: claimClient,
+    p_request_id: request,
   });
-const { data: devices } = await claim().throwOnError();
+const requestId = randomUUID();
+const { data: devices } = await claim(requestId).throwOnError();
+assert.deepEqual((await claim(requestId).throwOnError()).data, devices);
 assert.equal(devices.length, 2);
 for (const [user, request] of [[id, phone], [peerId, tablet]]) {
   assert.deepEqual(devices.find((row) => row.user === user), {

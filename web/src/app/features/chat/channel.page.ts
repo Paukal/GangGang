@@ -3500,7 +3500,9 @@ export class ChannelPage {
             ? 'Recipients changed. Check chat keys before sending again.'
             : code === 'P7505'
               ? 'A member needs to reopen GG on a device with chat keys. Your message is still here.'
-              : 'Message not sent. Check your connection and chat keys.',
+              : code === 'P7507'
+                ? 'Too many unfinished sends. Your message is still here. Try again later.'
+                : 'Message not sent. Check your connection and chat keys.',
         );
     } finally {
       if (active()) this.sealing.set(false);

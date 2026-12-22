@@ -185,7 +185,8 @@ export class LiveLocationService {
       }
     } catch (e) {
       if (this.active() !== a) return;
-      if (isSealed(a.row) && (e as { code?: string })?.code === 'P7503') {
+      const code = (e as { code?: string })?.code;
+      if (isSealed(a.row) && code === 'P7503') {
         // A timed-out request may have committed. Refresh only the original share.
         this.lastSent = null;
         try {
@@ -207,7 +208,7 @@ export class LiveLocationService {
         }
         return;
       }
-      if (isSealed(a.row) && (e as { code?: string })?.code === 'P7505') {
+      if (isSealed(a.row) && (code === 'P7505' || code === 'P7507')) {
         // Wait for the next eligible position. Never skip a member of
         // the approved audience or switch to unencrypted updates.
         return;

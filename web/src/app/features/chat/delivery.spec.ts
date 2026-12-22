@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { Injector, type DestroyableInjector } from '@angular/core';
+import { decodeProtectedHeader } from 'jose';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
@@ -200,6 +201,8 @@ async function integration() {
   const { identity: b } = await createIdentity(peer);
   const directory: Roster = { [user]: a.keys, [peer]: b.keys };
   const packages: DeliveryPackage[] = [];
+  let loseNextResponse = false;
+  const claims = new Map<unknown, DeliveryPackage[]>();
   let offline = false,
     exhausted = false;
   const wire: string[] = [];
@@ -220,7 +223,10 @@ async function integration() {
     if (op === 'chat_claim_keys') {
       if (offline) return { error: { message: 'Offline' }, status: 0 };
       if (exhausted) return { error: { code: 'P7505' }, status: 400 };
-      return success(
+      const key = args['p_request_id'];
+      if (claims.has(key)) return success(claims.get(key));
+      claims.set(
+        key,
         (args['p_users'] as string[]).map(
           (id) =>
             packages.splice(
@@ -229,6 +235,11 @@ async function integration() {
             )[0],
         ),
       );
+      if (loseNextResponse) {
+        loseNextResponse = false;
+        return { error: { message: 'Response lost' }, status: 0 };
+      }
+      return success(claims.get(key));
     }
     if (op === 'send_sealed_message') {
       wire.push(String(args['p_envelope']));
@@ -278,6 +289,7 @@ async function integration() {
     send,
     request,
     wire,
+    loseResponse: () => (loseNextResponse = true),
     setOffline: (value: boolean) => (offline = value),
     exhaust: () => (exhausted = true),
   };
@@ -362,4 +374,21 @@ it('checks timed rows on their first open and shortens the sender’s provisiona
   } finally {
     clock.mockRestore();
   }
+});
+
+it('retries a lost claim response with one ID and signs it into this envelope only', async () => {
+  const { send, request, loseResponse } = await integration();
+  loseResponse();
+  const first = await send();
+  const second = await send();
+  const claims = request.mock.calls
+    .filter(([op]) => op === 'chat_claim_keys')
+    .map(([, args]) => args);
+  expect(claims).toHaveLength(3);
+  expect(claims[0]).toEqual(claims[1]);
+  expect(claims[0]['p_client_id']).toBe(binding.client_id);
+  expect(claims[0]['p_request_id']).toEqual(expect.any(String));
+  expect(decodeProtectedHeader(first.sealed)['request_id']).toBe(claims[0]['p_request_id']);
+  expect(claims[2]['p_request_id']).not.toBe(claims[0]['p_request_id']);
+  expect(decodeProtectedHeader(second.sealed)['request_id']).toBe(claims[2]['p_request_id']);
 });

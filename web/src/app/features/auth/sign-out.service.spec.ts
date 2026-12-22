@@ -3,6 +3,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
+import { CallService } from '../calls/call.service';
 import { ChatKeysDialog } from '../chat/chat-keys.dialog';
 import { SealedChatService } from '../chat/sealed-chat.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -32,36 +33,52 @@ function setup() {
   const open = vi.fn().mockReturnValue({ afterClosed: () => of(true) });
   const state = vi.fn().mockResolvedValue(unsaved);
   const forget = vi.fn().mockResolvedValue(true);
-  const dropPush = vi.fn().mockResolvedValue(undefined);
+  const stopForSignOut = vi.fn();
+  const dropPush = vi.fn().mockResolvedValue(true);
+  const warn = vi.fn();
   fixture = Injector.create({
     providers: [
       SignOutService,
+      { provide: CallService, useValue: { stopForSignOut } },
       { provide: AuthService, useValue: { user, ready: Promise.resolve(), signOut } },
       { provide: MatDialog, useValue: { open } },
       { provide: SealedChatService, useValue: { localKeyState: state, forget } },
       { provide: NotificationService, useValue: { forgetDevice: dropPush } },
-      { provide: NotifyService, useValue: { error: vi.fn() } },
+      { provide: NotifyService, useValue: { error: warn } },
     ],
   });
-  return { service: fixture.get(SignOutService), signOut, open, state, forget, dropPush, user };
+  return {
+    service: fixture.get(SignOutService),
+    signOut,
+    open,
+    state,
+    forget,
+    dropPush,
+    warn,
+    user,
+    stopForSignOut,
+  };
 }
 
 it('preserves unsaved keys and the session when the user cancels', async () => {
-  const { service, open, forget, signOut } = setup();
+  const { service, open, forget, signOut, stopForSignOut } = setup();
   open.mockReturnValueOnce({ afterClosed: () => of(false) });
   expect(await service.signOut()).toBe(false);
   expect(open).toHaveBeenCalledWith(SignOutDialog, expect.objectContaining({ data: unsaved }));
   expect(forget).not.toHaveBeenCalled();
+  expect(stopForSignOut).not.toHaveBeenCalled();
   expect(signOut).not.toHaveBeenCalled();
 });
 
 it('opens recovery first and clears keys only after the user confirms sign-out', async () => {
-  const { service, open, state, forget, signOut, dropPush } = setup();
+  const { service, open, state, forget, signOut, dropPush, stopForSignOut } = setup();
   open.mockReturnValueOnce({ afterClosed: () => of('save-code') });
   state.mockResolvedValueOnce(unsaved).mockResolvedValueOnce(saved);
   expect(await service.signOut()).toBe(true);
   expect(open).toHaveBeenNthCalledWith(2, ChatKeysDialog, expect.anything());
   expect(open).toHaveBeenNthCalledWith(3, SignOutDialog, expect.objectContaining({ data: saved }));
+  expect(stopForSignOut).toHaveBeenCalledOnce();
+  expect(stopForSignOut).toHaveBeenCalledBefore(forget);
   expect(forget).toHaveBeenCalledWith('alice', saved);
   expect(forget.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
   expect(dropPush.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
@@ -99,4 +116,15 @@ it('keeps the session if cleanup fails and emergency sign-out is declined', asyn
   expect(await service.signOut()).toBe(false);
   expect(open).toHaveBeenCalledTimes(2);
   expect(signOut).not.toHaveBeenCalled();
+});
+
+it('warns without trapping a signed-in user if the browser cannot disable notifications', async () => {
+  const { service, dropPush, warn, signOut } = setup();
+  dropPush.mockResolvedValue(false);
+  expect(await service.signOut()).toBe(true);
+  expect(warn).toHaveBeenCalledWith(
+    null,
+    expect.stringContaining('Notifications may still arrive'),
+  );
+  expect(signOut).toHaveBeenCalledOnce();
 });

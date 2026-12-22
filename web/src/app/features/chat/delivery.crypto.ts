@@ -149,6 +149,7 @@ export async function sealDelivery(
   recipients: Awaited<ReturnType<typeof checkDeliveryKeys>>,
   binding: Binding,
   content: unknown,
+  requestId: string = crypto.randomUUID(),
 ) {
   const secret = crypto.getRandomValues(new Uint8Array(32));
   const { channel_id, client_id, sender_id, reply_to } = binding;
@@ -174,7 +175,7 @@ export async function sealDelivery(
     }
     const bytes = utf8.encode(JSON.stringify({ body, boxes: await boxes.encrypt() }));
     return await new CompactSign(bytes)
-      .setProtectedHeader({ alg: sign, typ: messageType })
+      .setProtectedHeader({ alg: sign, typ: messageType, request_id: requestId })
       .sign(identity.sigPrivate);
   } finally {
     secret.fill(0);

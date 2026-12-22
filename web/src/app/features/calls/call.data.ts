@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { SUPABASE } from '../../core/supabase';
-import type { Tables } from '../../data/database.types';
+import type { Json, Tables } from '../../data/database.types';
 
 export type CallRow = Tables<'calls'>;
 export type CallParticipantRow = Tables<'call_participants'>;
@@ -15,6 +15,8 @@ export type Signal =
   | { type: 'media'; from: string; mic: boolean; cam: boolean }
   | { type: 'bye'; from: string }
   | { type: 'react'; from: string; emoji: string };
+
+type OutgoingSignal = Signal extends infer S ? (S extends Signal ? Omit<S, 'from'> : never) : never;
 
 /** Database side of calls: start/join/leave, relay servers, live changes. */
 @Injectable({ providedIn: 'root' })
@@ -37,16 +39,20 @@ export class CallData {
   }
 
   async leave(callId: string, decline = false): Promise<void> {
-    const { error } = await this.supabase.rpc('leave_call', {
-      p_call_id: callId,
-      p_decline: decline,
-    });
+    const { error } = await this.supabase
+      .rpc('leave_call', {
+        p_call_id: callId,
+        p_decline: decline,
+      })
+      .abortSignal(AbortSignal.timeout(8000));
     if (error) throw error;
   }
 
   /** False when the call has ended (or you're no longer in it). */
   async heartbeat(callId: string): Promise<boolean> {
-    const { data, error } = await this.supabase.rpc('call_heartbeat', { p_call_id: callId });
+    const { data, error } = await this.supabase
+      .rpc('call_heartbeat', { p_call_id: callId })
+      .abortSignal(AbortSignal.timeout(8000));
     if (error) throw error;
     return !!data;
   }
@@ -77,7 +83,8 @@ export class CallData {
       .from('call_participants')
       .select('*')
       .eq('call_id', callId)
-      .is('left_at', null);
+      .is('left_at', null)
+      .abortSignal(AbortSignal.timeout(8000));
     if (error) throw error;
     return data ?? [];
   }
@@ -114,20 +121,28 @@ export class CallData {
   }
 
   /** The call's private topic for connecting browsers. */
-  signals(callId: string, onSignal: (s: Signal) => void, onReady: () => void): RealtimeChannel {
-    const channel = this.supabase.channel(`call:${callId}`, {
-      config: { private: true, broadcast: { self: false, ack: false } },
+  signals(
+    callId: string,
+    user: string,
+    onSignal: (s: Signal) => void,
+    onStatus: (ready: boolean) => void,
+  ): RealtimeChannel {
+    const channel = this.supabase.channel(`call-signal:${callId}:${user}`, {
+      config: { private: true },
     });
     channel
-      .on('broadcast', { event: 'signal' }, ({ payload }) => onSignal(payload as Signal))
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') onReady();
-      });
+      .on('broadcast', { event: 'signal' }, ({ payload }) => {
+        if (payload && typeof payload.from === 'string') onSignal(payload as Signal);
+      })
+      .subscribe((status) => onStatus(status === 'SUBSCRIBED'));
     return channel;
   }
 
-  send(channel: RealtimeChannel, signal: Signal): void {
-    void channel.send({ type: 'broadcast', event: 'signal', payload: signal });
+  async send(callId: string, signal: OutgoingSignal): Promise<void> {
+    const { error } = await this.supabase
+      .rpc('send_call_signal', { p_call_id: callId, p_signal: signal as Json })
+      .abortSignal(AbortSignal.timeout(8000));
+    if (error) throw error;
   }
 
   close(channel: RealtimeChannel): void {

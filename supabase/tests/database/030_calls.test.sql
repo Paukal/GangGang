@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(22);
+select plan(31);
 
 -- A admin, B and C members, P paused, E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -64,8 +64,23 @@ select throws_ok($$ select public.start_call((select id from t where k = 'dm')) 
 
 -- C answers; the call is live. B hangs up: a private call ends.
 select pg_temp.login('00000000-0000-4000-8000-0000000030c1');
+select ok(not public.can_use_call_topic('call-signal:' || (select id from t where k = 'c1') || ':' || auth.uid()),
+  'participants need to finish admission before subscribing');
+select throws_ok($$ select public.send_call_signal((select id from t where k = 'c1'), '{"type":"join"}') $$,
+  '42501', 'You are not in this call', 'a recipient cannot publish before joining');
 select ok((select answered_at from public.join_call((select id from t where k = 'c1'))) is not null, 'C answers');
 select ok(public.call_heartbeat((select id from t where k = 'c1')), 'heartbeat keeps it going');
+select ok(public.can_use_call_topic('call-signal:' || (select id from t where k = 'c1') || ':' || auth.uid()),
+  'an admitted participant can subscribe to their own topic');
+select ok(not public.can_use_call_topic('call-signal:' || (select id from t where k = 'c1') || ':00000000-0000-4000-8000-0000000030b1'),
+  'an admitted participant cannot subscribe to another recipient topic');
+select lives_ok($$ select public.send_call_signal((select id from t where k = 'c1'), '{"type":"media","mic":true,"cam":false}') $$,
+  'an admitted participant can publish well-formed media state');
+reset role;
+select is((select payload->>'from' from realtime.messages
+    where topic = 'call-signal:' || (select id from t where k = 'c1') || ':00000000-0000-4000-8000-0000000030b1'
+      and event = 'signal'),
+  '00000000-0000-4000-8000-0000000030c1', 'the relay binds the signal sender to the session identity');
 select pg_temp.login('00000000-0000-4000-8000-0000000030b1');
 select public.leave_call((select id from t where k = 'c1'));
 select ok((select ended_at from public.calls where id = (select id from t where k = 'c1')) is not null,
@@ -108,6 +123,14 @@ select pg_temp.login('00000000-0000-4000-8000-0000000030d1');
 select throws_ok($$ select public.join_call((select id from t where k = 'g')) $$,
   '42501', 'Only active members can call', 'paused members can''t join');
 
+select ok(not public.can_use_call_topic('call-signal:' || (select id from t where k = 'g') || ':' || auth.uid()),
+  'paused members cannot subscribe to group signaling');
+reset role;
+update public.club_members set status = 'paused' where user_id = '00000000-0000-4000-8000-0000000030c1';
+select pg_temp.login('00000000-0000-4000-8000-0000000030c1');
+select ok(not public.call_heartbeat((select id from t where k = 'g')), 'an ineligible participant cannot extend their admission');
+select ok(not public.can_use_call_topic('call-signal:' || (select id from t where k = 'g') || ':' || auth.uid()),
+  'existing participant rows do not outlive an account membership change');
 reset role;
 update public.call_participants set heartbeat_at = now() - interval '2 minutes'
 where call_id = (select id from t where k = 'g');
@@ -115,7 +138,8 @@ select public.sweep_calls();
 select ok((select ended_at from public.calls where id = (select id from t where k = 'g')) is not null,
   'silent participants are dropped and the empty call ends');
 
--- Full: 8 people.
+-- Full: 8 people. The ninth member must be eligible to test the cap.
+update public.club_members set status = 'active' where user_id = '00000000-0000-4000-8000-0000000030c1';
 insert into public.calls (id, club_id, channel_id, started_by)
 values ('00000000-0000-4000-8000-0000000030aa', '00000000-0000-4000-8000-0000000030f1',
         (select id from t where k = 'ch'), '00000000-0000-4000-8000-0000000030a1');

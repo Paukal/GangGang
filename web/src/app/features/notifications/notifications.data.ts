@@ -184,10 +184,15 @@ export class NotificationsData {
     if (error) throw error;
   }
 
-  async deleteSubscription(endpoint: string, signal?: AbortSignal): Promise<void> {
+  async deleteSubscription(
+    endpoint: string,
+    signal?: AbortSignal,
+    authorization?: string,
+  ): Promise<void> {
     const query = this.supabase.rpc('delete_push_subscription', {
       p_endpoint: endpoint,
     });
+    if (authorization) query.setHeader('Authorization', authorization);
     const { error } = await (signal ? query.abortSignal(signal) : query);
     if (error) throw error;
   }

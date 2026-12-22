@@ -168,14 +168,31 @@ export class DeliveryService {
     const device = await this.ensure(user, identity);
     const token = await this.chat.senderAuthorization(user);
     this.check(user);
-    const { data, error, status } = await this.db
-      .rpc('chat_claim_keys', {
-        p_channel_id: binding.channel_id,
-        p_roster: directory as unknown as Json,
-        p_users: Object.keys(roster),
-      })
-      .abortSignal(AbortSignal.timeout(15000))
-      .setHeader('Authorization', token);
+    // A transport retry belongs to this single encryption attempt. A later
+    // edit or a second tab must never reuse its one-time packages.
+    const requestId = crypto.randomUUID();
+    const claim = () =>
+      this.db
+        .rpc('chat_claim_keys', {
+          p_channel_id: binding.channel_id,
+          p_roster: directory as unknown as Json,
+          p_users: Object.keys(roster),
+          p_request_id: requestId,
+          p_client_id: binding.client_id,
+        })
+        .abortSignal(AbortSignal.timeout(15000))
+        .setHeader('Authorization', token);
+    let response = await claim();
+    this.check(user);
+    if (
+      response.error &&
+      (response.status === 0 || response.status >= 500) &&
+      navigator.onLine !== false
+    ) {
+      response = await claim();
+      this.check(user);
+    }
+    const { data, error, status } = response;
     if (error) {
       if (error.code === 'P7505') this.ready = undefined;
       throw Object.assign(error, { status });
@@ -185,7 +202,7 @@ export class DeliveryService {
     const recipients = await checkDeliveryKeys(data as unknown as DeliveryPackage[], roster);
     if (!recipients.some((r) => r.user === user && r.device === device))
       throw new Error('Missing local device');
-    const envelope = await sealDelivery(identity, recipients, binding, content);
+    const envelope = await sealDelivery(identity, recipients, binding, content, requestId);
     const { deliveryVault } = await import('./delivery-vault');
     // Also archive the sender's key before handing the ciphertext to an
     // outbox, schedule or edit. Failure must leave the composer intact.

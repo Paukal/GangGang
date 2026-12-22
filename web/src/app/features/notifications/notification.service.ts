@@ -3,12 +3,20 @@ import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
 import { Router } from '@angular/router';
-import { Subscription, debounceTime, firstValueFrom, timeout } from 'rxjs';
+import { Subscription, debounceTime, firstValueFrom, from, timeout } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationsData } from './notifications.data';
-import { closeOtherPreviews, previewPreference, pushPaused } from '../../core/preview-settings';
+import {
+  activePushSession,
+  closeOtherNotifications,
+  closeOtherPreviews,
+  markPushEndpointRetired,
+  previewPreference,
+  pushPaused,
+  retiredPushEndpoints,
+} from '../../core/preview-settings';
 import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
 export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
@@ -80,8 +88,16 @@ export class NotificationService {
     void this.refreshPushState();
     // Clicks are handled by the service worker (onActionClick); this covers older workers.
     this.swPush.notificationClicks.subscribe(({ notification }) => {
-      const url = (notification.data as { url?: string } | undefined)?.url;
-      if (url?.startsWith('/')) void this.router.navigateByUrl(url);
+      const data = notification.data as
+        { url?: string; pushOwner?: string; pushSession?: string } | undefined;
+      const owner = this.auth.user()?.id;
+      if (!owner || data?.pushOwner !== owner || !data.pushSession || !data.url?.startsWith('/'))
+        return;
+      const { url, pushSession } = data;
+      void activePushSession(owner).then((session) => {
+        if (session === pushSession && this.auth.user()?.id === owner)
+          void this.router.navigateByUrl(url);
+      });
     });
     // Every app open (and sign-in): make sure this phone is still subscribed and the server
     // has it. iPhones sometimes drop subscriptions silently.
@@ -104,6 +120,12 @@ export class NotificationService {
     try {
       if (!user || (await pushPaused(user)) || !current()) return;
       let sub = await firstValueFrom(this.swPush.subscription);
+      const retired: string[] = await retiredPushEndpoints(user).catch(() => []);
+      if (!current()) return;
+      if (sub && retired.includes(sub.endpoint)) {
+        await this.unsubscribeBrowser(sub);
+        sub = null;
+      }
       if (!current()) return;
       if (sub && !sameKey(sub.options.applicationServerKey, environment.vapidPublicKey)) {
         await sub.unsubscribe();
@@ -115,6 +137,19 @@ export class NotificationService {
       });
       if ((await pushPaused(user)) || !current()) return;
       await this.data.saveSubscription(sub.toJSON());
+      if (!current()) return;
+      // Only remove dormant endpoints. A browser can reuse an endpoint when resubscribing.
+      await Promise.all(
+        retired.map(async (endpoint) => {
+          try {
+            if (!current()) return;
+            if (endpoint !== sub.endpoint) await this.deleteRetired(user, endpoint);
+            await markPushEndpointRetired(user, endpoint, false);
+          } catch {
+            // A later sign-in can retry a failed deletion.
+          }
+        }),
+      );
     } catch (e) {
       console.warn('Could not refresh push subscription', e);
     }
@@ -216,7 +251,7 @@ export class NotificationService {
     const revision = ++this.pushRevision;
     // A storage error must not prevent unsubscribing.
     const saved = user && (await pushPaused(user, true).catch(() => false));
-    await closeOtherPreviews();
+    await closeOtherNotifications();
     if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
     const sub = await firstValueFrom(this.swPush.subscription);
     if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
@@ -231,19 +266,46 @@ export class NotificationService {
       );
   }
 
-  /** Call before signing out: this device should stop receiving this user's pushes. */
-  async forgetDevice(): Promise<void> {
-    if (!this.swPush.isEnabled) return;
+  /** Call before signing out: suppress all pushes even if both cleanup calls fail. */
+  async forgetDevice(): Promise<boolean> {
+    const user = this.auth.user()?.id;
+    const revision = ++this.pushRevision;
+    const current = () => user === this.auth.user()?.id && revision === this.pushRevision;
+    const cleared = await this.auth.stopPushForCurrentSession();
+    if (!user || !current()) return true;
+    if (!this.swPush.isEnabled) return cleared;
     try {
       // A browser may advertise workers without ever registering one.
-      // Sign-out still needs to finish in that case.
-      const user = this.auth.user()?.id;
       const sub = await firstValueFrom(this.swPush.subscription.pipe(timeout(2000)));
-      if (sub && user && this.auth.user()?.id === user)
-        await this.data.deleteSubscription(sub.endpoint, AbortSignal.timeout(3000));
+      if (!sub || !current()) return true;
+      await markPushEndpointRetired(user, sub.endpoint).catch(() => {});
+      if (!current()) return true;
+      const [unsubscribed] = await Promise.allSettled([
+        this.unsubscribeBrowser(sub),
+        this.deleteRetired(user, sub.endpoint).then(() =>
+          markPushEndpointRetired(user, sub.endpoint, false),
+        ),
+      ]);
+      // Server removal cannot retract push deliveries already queued.
+      return cleared || unsubscribed.status === 'fulfilled';
     } catch {
-      // Signing out must not fail because of this.
+      return cleared;
     }
+  }
+
+  private async deleteRetired(user: string, endpoint: string) {
+    const session = this.auth.session();
+    if (!session?.access_token || session.user.id !== user) throw new Error('Push account changed');
+    await this.data.deleteSubscription(
+      endpoint,
+      AbortSignal.timeout(3000),
+      `Bearer ${session.access_token}`,
+    );
+  }
+
+  private async unsubscribeBrowser(sub: PushSubscription) {
+    const removed = await firstValueFrom(from(sub.unsubscribe()).pipe(timeout(2000)));
+    if (!removed) throw new Error('Could not unsubscribe this browser');
   }
 }
 
