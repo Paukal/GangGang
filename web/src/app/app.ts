@@ -3,6 +3,7 @@ import { MatIconRegistry } from '@angular/material/icon';
 import { RouterOutlet } from '@angular/router';
 import { AppUpdateService } from './core/app-update.service';
 import { ThemeService } from './core/theme.service';
+import { purgeLegacyDrafts } from './features/chat/chat-storage';
 
 @Component({
   selector: 'app-root',
@@ -15,6 +16,7 @@ export class App {
   private readonly theme = inject(ThemeService);
 
   constructor() {
+    purgeLegacyDrafts();
     inject(MatIconRegistry).setDefaultFontSetClass('material-symbols-outlined');
     inject(AppUpdateService).start();
   }

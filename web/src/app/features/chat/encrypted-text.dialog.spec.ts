@@ -25,17 +25,23 @@ class DialogHarness extends EncryptedTextDialog {
   failure() {
     return this.error();
   }
+  switchKey() {
+    this.switchReadKey();
+  }
 }
 
-function setup() {
+function setup(
+  channelId = crypto.randomUUID(),
+  session: EncryptedTextData['session'] = { key: null, label: '' },
+) {
   const close = vi.fn();
   const send = vi.fn();
   const data: EncryptedTextData = {
     userId: crypto.randomUUID(),
-    channelId: crypto.randomUUID(),
+    channelId,
     name: 'Friends',
     active: () => true,
-    session: { key: null, label: '' },
+    session,
     timer: 60,
   };
   const injector = Injector.create({
@@ -107,6 +113,32 @@ describe('encrypted text dialog', () => {
     await dialog.send();
     expect(dialog.result()).toBe('hello');
     expect(data.session.key).toBeNull();
+  });
+
+  it('lets the reader open an older message without replacing the saved send key', async () => {
+    const channelId = crypto.randomUUID();
+    const currentCode = await generateChatCode(channelId);
+    const currentKey = await importChatCode(channelId, currentCode);
+    const { dialog, data, send } = setup(channelId, { key: currentKey, label: 'current' });
+    const oldCode = await generateChatCode(data.channelId);
+    const oldKey = await importChatCode(data.channelId, oldCode);
+    const row = {
+      channel_id: data.channelId,
+      client_id: crypto.randomUUID(),
+      sender_id: crypto.randomUUID(),
+    };
+    data.message = { ...row, body: await encryptText(oldKey, row, 'older text') } as Message;
+
+    await dialog.send();
+    expect(dialog.failure()).toContain('Check the key');
+    dialog.switchKey();
+    expect(dialog.failure()).toBe('');
+    dialog.setInput(oldCode);
+    await dialog.send();
+
+    expect(dialog.result()).toBe('older text');
+    expect(data.session).toEqual({ key: currentKey, label: 'current' });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('blocks oversized pastes instead of sending a partial message', async () => {

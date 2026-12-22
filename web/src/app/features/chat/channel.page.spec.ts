@@ -14,7 +14,7 @@ import { ClubEmojiService } from '../emoji/club-emoji.service';
 import { MembersData } from '../members/members.data';
 import { PollsData } from '../polls/polls.data';
 import { ChannelPage } from './channel.page';
-import { ChatData } from './chat.data';
+import { ChatData, ChatRetryExpired } from './chat.data';
 import { ChatService } from './chat.service';
 import { LiveLocationService } from './live-location.service';
 import { outboxFor, readDraft } from './chat-storage';
@@ -143,6 +143,62 @@ describe('chat composer ownership', () => {
     await page.submit();
     expect(uploadPhoto).toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports an expired timer refused by the server and clears the retry', async () => {
+    const { page, send } = await setup();
+    page['setTimer'](60);
+    page['form'].controls.body.setValue('timed');
+    send.mockRejectedValueOnce(new ChatRetryExpired());
+    await page.submit();
+    expect(TestBed.inject(NotifyService).error).toHaveBeenCalledWith(
+      null,
+      expect.stringContaining('expired'),
+    );
+    expect(page['messages']()).toEqual([]);
+    expect(outboxFor('alice', 'room')).toEqual([]);
+  });
+
+  it('warns when an upload outlasts the timer and releases its preview', async () => {
+    const { page, send, uploadPhoto } = await setup();
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { revokeObjectURL });
+    page['setTimer'](60);
+    page['picked'].set([
+      { url: 'blob:timed', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+    ]);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      uploadPhoto.mockImplementationOnce(async () => {
+        clock.mockReturnValue(now + 61000);
+        return 'path';
+      });
+      await page.submit();
+      expect(send).not.toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:timed');
+      expect(TestBed.inject(NotifyService).error).toHaveBeenCalledWith(
+        null,
+        expect.stringContaining('expired'),
+      );
+      expect(page['messages']()).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('does not report a timeout after realtime already confirmed delivery', async () => {
+    const { page, send } = await setup();
+    page['setTimer'](60);
+    page['form'].controls.body.setValue('confirmed');
+    send.mockImplementationOnce(async () => {
+      const confirmed = { ...page['messages']()[0], id: 'confirmed', pending: false };
+      page['upsert'](confirmed);
+      throw new ChatRetryExpired();
+    });
+    await page.submit();
+    expect(TestBed.inject(NotifyService).error).not.toHaveBeenCalled();
+    expect(page['messages']()[0].id).toBe('confirmed');
   });
 
   it('keeps timed text queued while the new server function is unavailable', async () => {

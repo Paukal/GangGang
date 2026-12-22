@@ -35,7 +35,7 @@ interface ScheduleData {
     <h2 mat-dialog-title>{{ data.body ? 'Schedule message' : 'Scheduled messages' }}</h2>
     <mat-dialog-content>
       @if (data.body) {
-        <p>Scheduled messages are stored and sent without end-to-end encryption.</p>
+        <p>Scheduled messages aren’t encrypted.</p>
         <p class="quote">{{ data.body }}</p>
         <div class="quick">
           @for (q of quick(); track q.label) {

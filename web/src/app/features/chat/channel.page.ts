@@ -1,3 +1,4 @@
+import { chatNow } from './chat-clock';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -1937,7 +1938,7 @@ export class ChannelPage {
   /** Ticks so deadlines take polls out of the pinned bar without a reload. */
   protected readonly now = signal(Date.now());
   /** Ticks every second while a self-destructing message is on screen (its countdown). */
-  protected readonly tick = signal(Date.now());
+  protected readonly tick = signal(chatNow());
   private readonly hasTimed = computed(() =>
     this.messages().some((m) => !!m.expires_at && !m.deleted_at),
   );
@@ -2153,8 +2154,8 @@ export class ChannelPage {
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
     effect((onCleanup) => {
       if (!this.hasTimed()) return;
-      this.tick.set(Date.now());
-      const t = setInterval(() => this.tick.set(Date.now()), 1000);
+      this.tick.set(chatNow());
+      const t = setInterval(() => this.tick.set(chatNow()), 1000);
       onCleanup(() => clearInterval(t));
     });
     const onOnline = () => this.scheduleResend(1500);
@@ -2590,7 +2591,7 @@ export class ChannelPage {
     const replyTo = this.replyingTo()?.id ?? null;
     this.replyingTo.set(null);
     const clientId = crypto.randomUUID();
-    const now = new Date().toISOString();
+    const now = new Date(chatNow()).toISOString();
     const picked = this.picked();
     this.picked.set([]);
     if (picked.length) this.pendingPhotos.set(clientId, picked);
@@ -2663,6 +2664,10 @@ export class ChannelPage {
     const deadline = draft.expires_at ? Date.parse(draft.expires_at) : undefined;
     const discard = () => {
       outboxRemove(sender, draft.client_id!);
+      this.pendingPhotos.delete(draft.client_id!);
+      this.uploadedPaths.delete(draft.client_id!);
+      for (const photo of draft.localPhotos ?? []) URL.revokeObjectURL(photo.url);
+      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
       this.messages.update((list) =>
         list.filter((m) => m.client_id !== draft.client_id || !(m.pending || m.failed)),
       );
@@ -2672,9 +2677,10 @@ export class ChannelPage {
       this.notify.error(null, 'Queued text was not sent. Share chat keys outside GangGang.');
       return;
     }
-    if (deadline !== undefined && !(deadline > Date.now())) return discard();
     try {
+      if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
       const photos = await this.uploadPending(draft);
+      if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
       // Attachments only exist in memory. Navigation must not cancel an accepted
       // upload. ChatData also checks the persisted sender before dispatch.
       if (this.myId() !== sender) return;
@@ -2710,8 +2716,20 @@ export class ChannelPage {
       if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
       if (!this.destroyRef.destroyed && session === this.chatSession()) this.upsert(saved);
     } catch (e) {
+      if (e instanceof ChatRetryExpired) {
+        const confirmed = this.messages().some(
+          (m) =>
+            m.client_id === draft.client_id && m.sender_id === sender && !m.pending && !m.failed,
+        );
+        discard();
+        if (!confirmed && this.myId() === sender)
+          this.notify.error(
+            null,
+            'Timed message expired before delivery was confirmed. Check the chat before resending.',
+          );
+        return;
+      }
       if (this.destroyRef.destroyed || this.chatSession() !== session) return;
-      if (e instanceof ChatRetryExpired) return discard();
       // PostgREST may briefly lack the deadline RPC during a rolling update.
       const deploying = deadline !== undefined && (e as { code?: string })?.code === 'PGRST202';
       if (deploying || e instanceof ChatSessionChanged || isOffline(e)) {
@@ -2761,7 +2779,10 @@ export class ChannelPage {
     const have = new Set(this.messages().map((m) => m.client_id));
     const me = this.composerOwner();
     if (!me) return;
-    const left = outboxFor(me, channel.id).filter((o) => !have.has(o.client_id));
+    const left = outboxFor(me, channel.id, (ids) => {
+      if (ids.some((id) => !have.has(id)))
+        this.notify.error(null, 'A queued message expired without confirmation.');
+    }).filter((o) => !have.has(o.client_id));
     for (const o of left) {
       const row: Row = { ...o, pending: true };
       this.messages.update((list) => [...list, row]);

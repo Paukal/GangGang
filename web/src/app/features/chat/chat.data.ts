@@ -1,3 +1,4 @@
+import { chatNow, syncChatClock } from './chat-clock';
 import { containsChatKey, isEncryptedText, KEY_PREFIX } from './encrypted-text';
 import { Injectable, inject } from '@angular/core';
 import { resizeImage } from '../profile/resize-image';
@@ -150,12 +151,15 @@ export class ChatData {
   }
 
   async channelBySlug(clubId: string, slug: string): Promise<Channel | null> {
-    const { data, error } = await this.supabase
-      .from('chat_channels')
-      .select('*')
-      .eq('club_id', clubId)
-      .eq('slug', slug)
-      .maybeSingle();
+    const [{ data, error }] = await Promise.all([
+      this.supabase
+        .from('chat_channels')
+        .select('*')
+        .eq('club_id', clubId)
+        .eq('slug', slug)
+        .maybeSingle(),
+      syncChatClock(this.supabase),
+    ]);
     if (error) throw error;
     return data;
   }
@@ -360,7 +364,7 @@ export class ChatData {
     if (deadline === undefined && (expiresIn || isEncryptedText(body))) {
       throw new Error('Missing send deadline.');
     }
-    if (deadline !== undefined && !(deadline > Date.now())) throw new ChatRetryExpired();
+    if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
     const request =
       deadline === undefined
         ? this.supabase.rpc('send_message', args)

@@ -5,6 +5,7 @@ import {
   outboxAdd,
   outboxFor,
   outboxRemove,
+  purgeLegacyDrafts,
   readDraft,
   writeDraft,
 } from './chat-storage';
@@ -42,6 +43,10 @@ describe('chat storage', () => {
   beforeEach(() => {
     const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', {
+      get length() {
+        return stored.size;
+      },
+      key: (index: number) => [...stored.keys()][index] ?? null,
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
@@ -62,6 +67,25 @@ describe('chat storage', () => {
     expect(readDraft('alice', 'chat')).toBe('');
     expect(readDraft('bob', 'chat')).toBe('A different note');
     expect(localStorage.getItem('gg-draft:chat')).toBe('Old draft with no owner');
+  });
+
+  it('purges all legacy drafts without deleting other storage', () => {
+    const general = 'ea5c4252-53a1-4138-8ba0-0b0a60216c12';
+    const other = '006d1950-c103-43d2-8e06-e3b8531e0360';
+    localStorage.setItem(`gg-draft:${general}`, 'Old draft');
+    localStorage.setItem(`gg-draft:${other}`, 'Another old draft');
+    localStorage.setItem('gg-draft:settings', 'Other local value');
+    localStorage.setItem('gg-outbox', '[]');
+    writeDraft('alice', general, 'Current draft');
+
+    purgeLegacyDrafts();
+    purgeLegacyDrafts();
+
+    expect(localStorage.getItem(`gg-draft:${general}`)).toBeNull();
+    expect(localStorage.getItem(`gg-draft:${other}`)).toBeNull();
+    expect(localStorage.getItem('gg-draft:settings')).toBe('Other local value');
+    expect(localStorage.getItem('gg-outbox')).toBe('[]');
+    expect(readDraft('alice', general)).toBe('Current draft');
   });
 
   it('deduplicates within one account and does not persist local state', () => {
@@ -104,6 +128,9 @@ describe('chat storage', () => {
     localStorage.setItem('gg-outbox', '{"unexpected":true}');
     expect(outboxFor('alice', 'chat')).toEqual([]);
     vi.stubGlobal('localStorage', {
+      get length() {
+        throw new Error('Storage blocked');
+      },
       getItem: () => {
         throw new Error('Storage blocked');
       },
@@ -115,6 +142,7 @@ describe('chat storage', () => {
       },
     });
     expect(readDraft('alice', 'chat')).toBe('');
+    expect(() => purgeLegacyDrafts()).not.toThrow();
     expect(() => writeDraft('alice', 'chat', 'Hello')).not.toThrow();
     expect(() => clearDraft('alice', 'chat')).not.toThrow();
     expect(() => outboxAdd('alice', message('alice'))).not.toThrow();
@@ -126,7 +154,11 @@ describe('chat storage', () => {
     const elapsed = message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() });
     localStorage.setItem('gg-outbox', JSON.stringify([elapsed]));
     outboxAdd('alice', elapsed);
-    expect(outboxFor('alice', 'chat')).toEqual([]);
+    const expired = vi.fn();
+    expect(outboxFor('alice', 'chat', expired)).toEqual([]);
+    expect(expired).toHaveBeenCalledWith(['client-id']);
+    expect(outboxFor('alice', 'chat', expired)).toEqual([]);
+    expect(expired).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('gg-outbox')).toBeNull();
     expect(localStorage.getItem('gg-outbox:alice')).toBeNull();
   });

@@ -2807,6 +2807,7 @@ export type Database = {
         };
       };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
+      chat_server_time: { Args: Record<PropertyKey, never>; Returns: string };
       chat_unread_for: { Args: { p_channel_id: string; p_user_id: string }; Returns: number };
       chat_unread_lines: {
         Args: { p_channel_id: string; p_direct: boolean; p_latest: string; p_user_id: string };

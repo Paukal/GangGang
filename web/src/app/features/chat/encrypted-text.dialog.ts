@@ -1,3 +1,4 @@
+import { chatNow } from './chat-clock';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -57,11 +58,20 @@ export interface EncryptedTextData {
           <p>
             Using key
             <b>{{ data.session.label }}</b>
-            for this chat. Create a new key when membership changes.
+            for this chat.
+            @if (!data.message) {
+              Create a new key when membership changes.
+            }
           </p>
-          <button mat-button type="button" [disabled]="busy() || !!pending" (click)="forget()">
-            Forget key
-          </button>
+          @if (data.message) {
+            <button mat-button type="button" [disabled]="busy()" (click)="switchReadKey()">
+              Use a different key
+            </button>
+          } @else {
+            <button mat-button type="button" [disabled]="busy() || !!pending" (click)="forget()">
+              Forget key
+            </button>
+          }
         } @else {
           @if (generated()) {
             <p>
@@ -98,7 +108,11 @@ export interface EncryptedTextData {
                 (input)="changeCode($any($event.target).value)"
               />
             </mat-form-field>
-            @if (!data.message && !code()) {
+            @if (data.message && data.session.key) {
+              <button type="button" mat-button [disabled]="busy()" (click)="switchReadKey()">
+                Use saved key
+              </button>
+            } @else if (!data.message && !code()) {
               <button type="button" mat-button [disabled]="busy()" (click)="generate()">
                 Create a new key
               </button>
@@ -233,6 +247,13 @@ export class EncryptedTextDialog {
     this.error.set('');
   }
 
+  protected switchReadKey(): void {
+    if (!this.data.message || !this.data.session.key || this.busy()) return;
+    this.saved.update((saved) => !saved);
+    this.code.set('');
+    this.error.set('');
+  }
+
   protected async generate(): Promise<void> {
     this.busy.set(true);
     this.error.set('');
@@ -263,8 +284,8 @@ export class EncryptedTextDialog {
     const { channelId, userId, message, session, timer } = this.data;
     let sending = false;
     try {
-      const key =
-        this.pending?.key ?? session.key ?? (await importChatCode(channelId, this.code()));
+      const savedKey = this.saved() ? session.key : null;
+      const key = this.pending?.key ?? savedKey ?? (await importChatCode(channelId, this.code()));
       if (message) {
         const text = await decryptText(key, message);
         if (!this.data.active() || this.destroy.destroyed) return;
@@ -285,9 +306,9 @@ export class EncryptedTextDialog {
           );
           // After a timed row is deleted the server can no longer deduplicate a retry.
           // Bound retries by the timer or the 24-hour private chat lifetime.
-          const retryUntil = Date.now() + (timer ?? 86400) * 1000;
+          const retryUntil = chatNow() + (timer ?? 86400) * 1000;
           this.pending = { clientId, body, key, retryUntil };
-        } else if (Date.now() >= this.pending.retryUntil) {
+        } else if (chatNow() >= this.pending.retryUntil) {
           this.error.set('Retry expired. Close this dialog and start a new message to send again.');
           return;
         }

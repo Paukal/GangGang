@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(10);
+select plan(11);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values ('00000000-0000-4000-8000-0000000042a1', 'a@deadline.test', '{"given_name":"Ann"}');
@@ -21,6 +21,9 @@ grant execute on function pg_temp.channel_id(text) to authenticated;
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000042a1","role":"authenticated"}', true);
+
+select ok(abs(extract(epoch from (public.chat_server_time() - clock_timestamp()))) < 1,
+  'authenticated senders can sample the current database clock');
 
 select throws_ok($$ select public.send_message_before(null, pg_temp.channel_id('general'), 'late') $$,
   'P7501', null, 'a null deadline is rejected');

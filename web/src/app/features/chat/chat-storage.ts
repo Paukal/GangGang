@@ -1,3 +1,4 @@
+import { chatNow } from './chat-clock';
 import type { Message } from './chat.data';
 
 type PendingMessage = Message & {
@@ -11,6 +12,23 @@ type QueuedMessage = Message & { client_id: string; sender_id: string };
 
 const LEGACY_OUTBOX_KEY = 'gg-outbox';
 const OUTBOX_MAX_AGE = 3 * 24 * 60 * 60 * 1000;
+const LEGACY_DRAFT_KEY = /^gg-draft:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+/** Remove old drafts whose storage keys identify the chat alone. */
+export function purgeLegacyDrafts(): void {
+  try {
+    const storage = localStorage;
+    const legacyKeys: string[] = [];
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (key && LEGACY_DRAFT_KEY.test(key)) legacyKeys.push(key);
+    }
+    // Collect keys first because removing one can change the storage order.
+    for (const key of legacyKeys) storage.removeItem(key);
+  } catch {
+    // Browser settings can make storage unavailable.
+  }
+}
 
 function draftKey(userId: string, channelId: string): string {
   return `gg-draft:${userId}:${channelId}`;
@@ -99,20 +117,29 @@ export function outboxRemove(userId: string, clientId: string): void {
   }
 }
 
-export function outboxFor(userId: string, channelId: string): Message[] {
+export function outboxFor(
+  userId: string,
+  channelId: string,
+  onExpired?: (clientIds: string[]) => void,
+): Message[] {
   if (!userId || !channelId) return [];
-  const cutoff = Date.now() - OUTBOX_MAX_AGE;
+  const expired = new Set<string>();
+  const cutoff = chatNow() - OUTBOX_MAX_AGE;
   const messages = new Map<string, QueuedMessage>();
   for (const key of [LEGACY_OUTBOX_KEY, outboxKey(userId)]) {
     const rows = readOutbox(key);
     const kept = rows.filter((row) => {
       if (!belongsTo(row, userId)) return true;
+      if (row.expires_at && !(Date.parse(row.expires_at) > chatNow())) {
+        if (row.channel_id === channelId) expired.add(row.client_id);
+        return false;
+      }
       if (!(Date.parse(row.created_at) > cutoff)) return false;
-      if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) return false;
       if (row.channel_id === channelId) messages.set(row.client_id, row);
       return true;
     });
     if (kept.length !== rows.length) saveOutbox(key, kept);
   }
+  if (expired.size) onExpired?.([...expired]);
   return [...messages.values()];
 }

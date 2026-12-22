@@ -53,7 +53,7 @@ select is(
     'can_access_week(uuid)','can_manage_channel(uuid)',
     'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
-    'cancel_scheduled_message(uuid)','chat_overview(uuid)','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
+    'cancel_scheduled_message(uuid)','chat_overview(uuid)','chat_server_time()','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
     'club_scores(uuid)','club_week_start(uuid,timestamp with time zone)',
     'confirm_attendance(uuid,uuid[])',
     'create_channel(uuid,text,text,uuid[],integer)',
