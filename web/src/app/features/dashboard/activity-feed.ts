@@ -27,8 +27,10 @@ interface Line {
   targetId: string | null;
   targetName: string | null;
   emoji: string | null;
-  /** Photo reaction emoji (may be a club emoji code). */
+  /** Photo or mood reaction emoji (may be a club emoji code). */
   reaction: string | null;
+  /** What the comment or reaction was on. */
+  thing: 'photo' | 'mood';
   /** Meet they organized ("+20"). */
   organized: string | null;
   /** Points for it: 20, or 10 in a day turn. */
@@ -39,6 +41,9 @@ interface Line {
   /** What tapping the row opens. */
   goLabel: string;
 }
+
+/** Activity about someone else's photo or mood. */
+const ON_SOMEONE = new Set(['photo_comment', 'photo_reaction', 'mood_comment', 'mood_reaction']);
 
 /** "Latest activity" on Home: photo changes, comments and reactions, and shared moods. */
 import { Emoji } from '../emoji/emoji';
@@ -83,13 +88,13 @@ import { StoryTap } from '../out/story-tap';
                 <a [routerLink]="['/members', l.targetId]" (click)="$event.stopPropagation()">
                   {{ l.targetName }}'s
                 </a>
-                photo
+                {{ l.thing }}
               } @else if (l.targetId) {
                 commented on
                 <a [routerLink]="['/members', l.targetId]" (click)="$event.stopPropagation()">
                   {{ l.targetName }}'s
                 </a>
-                photo
+                {{ l.thing }}
               } @else if (l.organized) {
                 organized {{ l.organized }}
                 <a class="plus" routerLink="/leaderboard" (click)="$event.stopPropagation()">
@@ -203,8 +208,9 @@ export class ActivityFeed {
         actor,
         actorName: actor ? shortName(actor) : 'A former member',
         text: a.kind === 'photo_changed' ? 'changed their profile photo' : '',
-        targetId: a.kind === 'photo_comment' || a.kind === 'photo_reaction' ? a.target_id : null,
-        reaction: a.kind === 'photo_reaction' ? a.emoji : null,
+        targetId: ON_SOMEONE.has(a.kind) ? a.target_id : null,
+        reaction: a.kind === 'photo_reaction' || a.kind === 'mood_reaction' ? a.emoji : null,
+        thing: a.kind === 'mood_comment' || a.kind === 'mood_reaction' ? 'mood' : 'photo',
         targetName: target ? shortName(target) : 'someone',
         emoji: a.kind === 'mood' ? moodEmoji(a.score) : null,
         organized: a.kind === 'organized' ? (a.detail ?? 'a meet') : null,
@@ -213,7 +219,7 @@ export class ActivityFeed {
         kind: a.kind,
         weekId: a.week_id,
         goLabel:
-          a.kind === 'mood'
+          a.kind === 'mood' || a.kind === 'mood_comment' || a.kind === 'mood_reaction'
             ? 'Open mood comments'
             : a.kind === 'organized'
               ? 'Open the event'
@@ -227,6 +233,10 @@ export class ActivityFeed {
     switch (l.kind) {
       case 'mood':
         this.mood.emit(l.actorId);
+        return;
+      case 'mood_comment':
+      case 'mood_reaction':
+        if (l.targetId) this.mood.emit(l.targetId);
         return;
       case 'photo_changed':
         void this.router.navigate(['/members', l.actorId], { queryParams: { photo: 'open' } });

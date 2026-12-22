@@ -43,6 +43,7 @@ async function setup() {
     readStates: empty,
     pinned: empty,
     markRead: vi.fn(),
+    touchChatView: vi.fn(async () => undefined),
     channelChanges: () => EMPTY,
     reactionChanges: () => EMPTY,
     readStateChanges: () => EMPTY,

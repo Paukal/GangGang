@@ -9,7 +9,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
-import { ClubService } from '../../core/club.service';
+import { ClubService, displayName } from '../../core/club.service';
+import { MembersData } from '../members/members.data';
 import { NotifyService } from '../../core/notify.service';
 import {
   addDays,
@@ -103,11 +104,6 @@ interface Suggestion {
                   [max]="maxDate()"
                   required
                 />
-                @if (scope()?.admin === false && scope()?.organizerFrom) {
-                  <mat-hint>Within your organizing turn</mat-hint>
-                } @else if (inPast()) {
-                  <mat-hint>Already happened: no notifications or chat post</mat-hint>
-                }
               </mat-form-field>
               <mat-form-field>
                 <mat-label>Starts</mat-label>
@@ -118,6 +114,11 @@ interface Suggestion {
                 <input matInput type="time" formControlName="end" />
               </mat-form-field>
             </div>
+            @if (scope()?.admin === false && scope()?.organizerFrom) {
+              <p class="muted small field-note">Within your organizing turn</p>
+            } @else if (inPast()) {
+              <p class="muted small field-note">Already happened: no notifications or chat post</p>
+            }
             @if (form.hasError('range')) {
               <p class="form-error" role="alert">{{ form.getError('range') }}</p>
             }
@@ -139,6 +140,20 @@ interface Suggestion {
                 <mat-error>Start the link with https://</mat-error>
               }
             </mat-form-field>
+
+            @if (scope()?.admin && people().length) {
+              <mat-form-field subscriptSizing="dynamic" class="organizer">
+                <mat-label>Organizer</mat-label>
+                <mat-select formControlName="organizer">
+                  @for (m of people(); track m.user_id) {
+                    <mat-option [value]="m.user_id">{{ m.name }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint>
+                  Who organized it: they can manage the event and confirm who came.
+                </mat-hint>
+              </mat-form-field>
+            }
 
             @if (scope()?.admin) {
               <div class="pin">
@@ -164,6 +179,12 @@ interface Suggestion {
     .form {
       display: grid;
       gap: 4px;
+    }
+    .organizer {
+      margin-block-end: 12px;
+    }
+    .field-note {
+      margin: -12px 0 16px;
     }
     .row {
       display: grid;
@@ -228,6 +249,9 @@ export class EventFormPage {
   protected readonly scope = signal<CreateScope | null>(null);
   protected readonly suggestions = signal<Suggestion[]>([]);
   private readonly editing = signal<EventView | null>(null);
+  /** Admins: members to pick the organizer from. */
+  protected readonly people = signal<{ user_id: string; name: string }[]>([]);
+  private readonly membersData = inject(MembersData);
   // One idempotency key per form: a double tap or retried request creates one event.
   private readonly requestId = crypto.randomUUID();
 
@@ -243,6 +267,7 @@ export class EventFormPage {
       description: [''],
       externalUrl: ['', Validators.pattern(/^https?:\/\/\S+$/)],
       pinned: [false],
+      organizer: [''],
     },
     {
       validators: (g) => {
@@ -313,6 +338,7 @@ export class EventFormPage {
           description: event.description,
           externalUrl: event.external_url ?? '',
           pinned: event.pinned,
+          organizer: event.organizer_id ?? '',
         });
       } else {
         if (!scope.admin && !scope.organizerFrom) {
@@ -322,6 +348,12 @@ export class EventFormPage {
         const preset = this.category$();
         if (preset && (this.categories() as string[]).includes(preset))
           this.form.controls.category.setValue(preset as EventCategory);
+      }
+      if (scope.admin) {
+        const list = await this.membersData.list(clubId, ['active', 'paused']).catch(() => []);
+        this.people.set(list.map((m) => ({ user_id: m.user_id, name: displayName(m.profile) })));
+        if (!this.form.controls.organizer.value)
+          this.form.controls.organizer.setValue(this.club.profile()?.id ?? '');
       }
       await this.loadSuggestions(clubId);
       // New event: start on the best day, so the organizer only adds a title and place.
@@ -389,7 +421,10 @@ export class EventFormPage {
       const saved = id
         ? await this.data.update(id, input)
         : await this.data.create(clubId, this.requestId, input);
-      // Pinning is a separate admin-only call; skip it when nothing changed.
+      // Organizer and pinning are separate admin-only calls; skipped when nothing changed.
+      if (this.club.isAdmin() && v.organizer && v.organizer !== saved.organizer_id) {
+        await this.data.setOrganizer(saved.id, v.organizer);
+      }
       if (this.club.isAdmin() && v.pinned !== saved.pinned) {
         await this.data.setPinned(saved.id, v.pinned);
       }

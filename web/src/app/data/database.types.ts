@@ -3530,6 +3530,17 @@ export type Database = {
         Returns: boolean;
       };
       poll_winners: { Args: { p_poll_id: string }; Returns: string };
+      post_channel_change: {
+        Args: {
+          p_channel: Omit<
+            Database['public']['Tables']['chat_channels']['Row'],
+            Database['public']['Tables']['chat_channels']['ComputedFields']
+          >;
+          p_user_id: string;
+          p_what: string;
+        };
+        Returns: undefined;
+      };
       post_system_message: {
         Args: { p_body: string; p_club_id: string; p_payload?: Json; p_slug: string };
         Returns: undefined;
@@ -3935,6 +3946,7 @@ export type Database = {
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
       set_channel_photo: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
       set_channel_wallpaper: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
+      set_event_organizer: { Args: { p_event_id: string; p_user_id: string }; Returns: undefined };
       set_event_pinned: {
         Args: { p_event_id: string; p_pinned: boolean };
         Returns: {

@@ -179,6 +179,15 @@ export class EventsData {
   }
 
   /** Admins only (enforced by the database). */
+  /** Admins: who organized it (e.g. a past event someone else ran). */
+  async setOrganizer(id: string, userId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('set_event_organizer', {
+      p_event_id: id,
+      p_user_id: userId,
+    });
+    if (error) throw error;
+  }
+
   async setPinned(id: string, pinned: boolean): Promise<void> {
     const { error } = await this.supabase.rpc('set_event_pinned', {
       p_event_id: id,

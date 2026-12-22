@@ -257,5 +257,7 @@ export function openMoodThread(sheet: MatBottomSheet, data: MoodThreadData) {
   return sheet.open<MoodThreadSheet, MoodThreadData>(MoodThreadSheet, {
     data,
     ariaLabel: 'Comments',
+    // Focus the sheet itself, not the comment box: no keyboard popping up on open.
+    autoFocus: 'dialog',
   });
 }

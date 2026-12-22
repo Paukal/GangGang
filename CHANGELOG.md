@@ -7,6 +7,14 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.1.0 · 2026-12-22
+
+- Admins can pick who organized an event, for example a past event someone else ran (Organizer, when adding or editing an event).
+- Latest activity shows comments on and reactions to people's moods.
+- Chats show a line like "Oskaras changed the chat wallpaper" when someone changes a chat's wallpaper or photo.
+- Opening mood comments no longer pops up the keyboard straight away.
+- Fixed: on the event form, the "Already happened" note overlapped the Ends field.
+
 ## 8.0.0 · 2026-12-22
 
 - Online status works more like Messenger: you stay "Active now" for 5 minutes after leaving the app (a background tab on a computer keeps you online a bit longer).
