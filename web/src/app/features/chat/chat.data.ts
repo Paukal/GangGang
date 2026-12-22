@@ -227,13 +227,16 @@ export class ChatData {
   }
 
   /** My messages waiting to be sent in this chat, soonest first. */
-  async scheduled(channelId: string): Promise<ScheduledMessage[]> {
+  async scheduled(channelId: string, senderId: string): Promise<ScheduledMessage[]> {
+    const authorization = await this.senderAuthorization(senderId);
     const { data, error } = await this.supabase
       .from('chat_scheduled_messages')
       .select('id, body, send_at')
       .eq('channel_id', channelId)
+      .eq('user_id', senderId)
       .eq('status', 'pending')
-      .order('send_at');
+      .order('send_at')
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data;
   }
@@ -259,8 +262,11 @@ export class ChatData {
     if (error) throw error;
   }
 
-  async cancelScheduled(id: string): Promise<void> {
-    const { error } = await this.supabase.rpc('cancel_scheduled_message', { p_id: id });
+  async cancelScheduled(id: string, senderId: string): Promise<void> {
+    const authorization = await this.senderAuthorization(senderId);
+    const { error } = await this.supabase
+      .rpc('cancel_scheduled_message', { p_id: id })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
   }
 

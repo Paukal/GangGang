@@ -3490,11 +3490,14 @@ export class ChannelPage {
   protected readonly scheduledCount = signal(0);
 
   private async loadScheduled(channelId: string): Promise<void> {
+    const session = this.chatSession();
+    const me = this.composerOwner();
+    if (!me) return;
     try {
-      const list = await this.data.scheduled(channelId);
-      if (this.channel()?.id === channelId) this.scheduledCount.set(list.length);
-    } catch {
-      this.scheduledCount.set(0);
+      const list = await this.data.scheduled(channelId, me);
+      if (session === this.chatSession()) this.scheduledCount.set(list.length);
+    } catch (e) {
+      if (session === this.chatSession()) console.warn(e);
     }
   }
 
@@ -3521,11 +3524,19 @@ export class ChannelPage {
     }
     const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
     const { openSchedule } = await import('./schedule.dialog');
-    if (this.chatSession() !== session || this.channel()?.id !== channel.id) return;
-    const done = await firstValueFrom(
-      openSchedule(this.dialog, { senderId, channelId: channel.id, body, mentions }).afterClosed(),
+    if (!this.composerOwner() || session !== this.chatSession()) return;
+    const ref = openSchedule(this.dialog, { channelId: channel.id, senderId, body, mentions });
+    const guard = effect(
+      () => {
+        if (session !== this.chatSession()) ref.close();
+      },
+      { injector: this.injector },
     );
-    if (this.chatSession() !== session || this.channel()?.id !== channel.id) return;
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    const done = await firstValueFrom(ref.afterClosed());
+    guard.destroy();
+    unregister();
+    if (session !== this.chatSession() || !this.composerOwner()) return;
     if (done && !listOnly && original === this.form.controls.body.value) {
       this.form.reset();
       this.clearDraft();

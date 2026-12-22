@@ -203,7 +203,7 @@ export class ScheduleDialog {
 
   private async load(): Promise<void> {
     try {
-      this.list.set(await this.chat.scheduled(this.data.channelId));
+      this.list.set(await this.chat.scheduled(this.data.channelId, this.data.senderId));
     } catch (e) {
       console.warn(e);
     }
@@ -246,7 +246,7 @@ export class ScheduleDialog {
 
   protected async cancel(s: ScheduledMessage): Promise<void> {
     try {
-      await this.chat.cancelScheduled(s.id);
+      await this.chat.cancelScheduled(s.id, this.data.senderId);
       this.list.update((l) => l.filter((x) => x.id !== s.id));
     } catch (e) {
       this.notify.error(e, 'Could not cancel it.');

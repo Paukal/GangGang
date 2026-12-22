@@ -68,6 +68,17 @@ describe('chat send identity', () => {
     expect(requests[0].get('Authorization')).toBe('Bearer bob-test-token');
   });
 
+  it('keeps legacy scheduled messages with the original account', async () => {
+    const { chat, requests } = setup();
+    await expect(chat.scheduled('room', 'alice')).rejects.toBeInstanceOf(ChatSessionChanged);
+    await expect(chat.cancelScheduled('message', 'alice')).rejects.toBeInstanceOf(
+      ChatSessionChanged,
+    );
+    expect(requests).toHaveLength(0);
+    await chat.cancelScheduled('message', 'bob');
+    expect(requests[0].get('Authorization')).toBe('Bearer bob-test-token');
+  });
+
   it('keeps the original sender when auth changes between the check and fetch', async () => {
     const { chat, requests, getSession, session } = setup();
     getSession.mockResolvedValueOnce(session('alice'));

@@ -10,7 +10,7 @@ minor for new features, major for big changes people must notice. New lines go u
 ## 7.9.0 · 2026-12-22
 
 - Dismissing an older alert leaves newer notifications unread.
-- Tap + → Encrypted text for end-to-end encryption.
+- Added optional end-to-end encryption for text messages.
 - Chat previews hide timed messages.
 - Expired messages won’t send when you reconnect.
 - Drafts and queued messages stay with your account.
