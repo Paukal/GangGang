@@ -54,6 +54,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
     items: [
       { key: 'celebration', label: 'Birthdays and anniversaries' },
       { key: 'points', label: 'Points and leaderboard' },
+      { key: 'fund', label: 'Club fund payments' },
     ],
   },
 ];
@@ -82,6 +83,22 @@ export const CATEGORY_ICON: Record<string, string> = {
   call: 'call',
   spontaneous: 'local_bar',
 };
+
+export interface PushDelayStatus {
+  measured: number;
+  late: number;
+  last_late_at: string | null;
+  typical_late_minutes: number | null;
+  last_good_test_at: string | null;
+  test: {
+    id: string;
+    created_at: string;
+    due_at: string | null;
+    sent_at: string | null;
+    reached_at: string | null;
+    status: string;
+  } | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class NotificationsData {
@@ -168,6 +185,19 @@ export class NotificationsData {
       p_push: push,
     });
     if (error) throw error;
+  }
+
+  /** A test push in about a minute, to check it arrives on time while the phone is locked. */
+  async sendLockTest(): Promise<void> {
+    const { error } = await this.supabase.rpc('send_lock_test');
+    if (error) throw error;
+  }
+
+  /** How late my recent notifications reached this phone, and the latest lock-screen test. */
+  async pushDelayStatus(): Promise<PushDelayStatus> {
+    const { data, error } = await this.supabase.rpc('push_delay_status');
+    if (error) throw error;
+    return data as unknown as PushDelayStatus;
   }
 
   async sendTestPush(): Promise<void> {

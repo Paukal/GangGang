@@ -95,8 +95,10 @@ reset role;
 select is((select count(*)::int from public.notification_deliveries
             where user_id = '00000000-0000-4000-8000-0000000007c1' and status = 'skipped'
               and last_error = 'read in the app'), 2, 'reading the chat cancels its unsent pushes');
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 2,
-  'no push to someone who read the channel in the last 30 seconds');
+select ok((select d.next_attempt_at > now() + interval '30 seconds' from public.notification_deliveries d
+             join public.chat_messages m on m.id = d.chat_message_id
+            where d.user_id = '00000000-0000-4000-8000-0000000007c1' and m.body = 'You there?'),
+  'someone who read the channel in the last 30 seconds: the push waits (sent only if still unread)');
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 
 -- Edit / delete
@@ -126,7 +128,7 @@ select public.send_message(pg_temp.ch('announcements'), 'Dues are due!');
 reset role;
 select is((select count(*)::int from public.notifications where category = 'announcement'), 2,
   'announcements notify active members except the sender');
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'announcement is pushed (via its notification)');
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 4, 'announcement is pushed (via its notification)');
 
 -- ---------------------------------------------------------------- mute & preferences
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -134,7 +136,7 @@ select public.set_channel_muted(pg_temp.ch('weekly'), true);
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
 select public.send_message(pg_temp.ch('weekly'), 'Hike on Saturday?');
 reset role;
-select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'muted channels send no push');
+select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 4, 'muted channels send no push');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 select public.set_notification_preference('event_created', false, true);
@@ -184,7 +186,8 @@ select public.complete_push_deliveries(
    from claimed, jsonb_array_elements(j) with ordinality as x(e, n), lateral (select n - 1 as i) ii));
 select is((select array_agg(status order by status) from public.notification_deliveries
            where user_id = '00000000-0000-4000-8000-0000000007c1'),
-  array['sent', 'skipped', 'skipped', 'skipped'], 'sent and gone results are recorded');
+  array['pending', 'sent', 'skipped', 'skipped', 'skipped'],
+  'sent and gone results are recorded (the held one still waits)');
 select is((select count(*)::int from public.push_subscriptions where user_id = '00000000-0000-4000-8000-0000000007c1'), 0,
   'gone subscriptions are deleted');
 

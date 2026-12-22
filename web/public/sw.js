@@ -146,14 +146,15 @@ async function handlePush(event) {
         if (showing.get(tag) === ticket && n.data?.pushSession === session) closeNotification(n);
       }
     }
-    const { badge, reach, chat } = options.data ?? {};
+    const { badge, reach, forceReach, chat } = options.data ?? {};
     if (!(await stillOwned(owner, session))) return;
     if (typeof badge === 'number' && self.navigator.setAppBadge) {
       const done = badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge();
       await done.catch(() => {});
       if (!(await stillOwned(owner, session))) await self.navigator.clearAppBadge().catch(() => {});
     }
-    if (lastReach.session !== session || Date.now() - lastReach.at >= 120_000) {
+    // Lock-screen tests measure each arrival, including consecutive tests.
+    if (forceReach === true || lastReach.session !== session || Date.now() - lastReach.at >= 120_000) {
       lastReach = { session, at: Date.now() };
       await postAction(reach, owner, session);
     }

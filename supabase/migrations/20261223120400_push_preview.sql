@@ -73,6 +73,17 @@ declare
   v_ids uuid[];
 begin
   perform public.check_dispatch_secret(p_secret);
+  -- Chat messages already read in the app (or the chat is open right now): no push.
+  update public.notification_deliveries d
+     set status = 'skipped', last_error = 'read in the app'
+   where d.status in ('pending', 'sending') and d.next_attempt_at <= now()
+     and d.chat_message_id is not null
+     and exists (select 1 from public.chat_messages m
+                  where m.id = d.chat_message_id
+                    and (public.is_viewing_chat(m.channel_id, d.user_id)
+                         or exists (select 1 from public.chat_read_states rs
+                                     where rs.channel_id = m.channel_id and rs.user_id = d.user_id
+                                       and rs.last_read_at >= m.created_at)));
   update public.notification_deliveries d
      set status = 'skipped', last_error = 'no subscriptions'
    where d.status in ('pending', 'sending') and d.next_attempt_at <= now()
@@ -93,7 +104,7 @@ begin
       'group_count', d.group_count, 'group_label', d.group_label,
       -- Swiping the notification away on the phone marks it read in the app.
       -- Reaching the phone: its service worker reports back quietly ("phone connected").
-      'reach', public.new_push_action(d.user_id, 'reach', d.user_id),
+      'reach', public.new_push_action(d.user_id, 'reach', d.id),
       'dismiss', case when d.collapse_key in ('test', 'call', 'checkin') then null
                       else public.new_push_action(d.user_id, 'dismiss', d.id) end,
       'actions', public.push_actions_for(d),

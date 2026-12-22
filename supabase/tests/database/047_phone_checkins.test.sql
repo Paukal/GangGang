@@ -41,10 +41,12 @@ select public.set_phone_presence(false);
 reset role;
 
 select public.queue_phone_checkins();
-select is((select array_agg(user_id) from public.notification_deliveries where collapse_key = 'checkin'),
+select is((select array_agg(user_id) from public.notification_deliveries
+            where collapse_key = 'checkin' and user_id::text like '00000000-0000-4000-8000-000000004%'),
   array['00000000-0000-4000-8000-0000000047a1'::uuid],
   'only Android phones of people who share, aren''t quiet, in the app or recently heard from');
-select is((select count(*)::int from public.notifications), 0, 'check-ins aren''t in Notifications');
+select is((select count(*)::int from public.notifications
+            where user_id::text like '00000000-0000-4000-8000-000000004%'), 0, 'check-ins aren''t in Notifications');
 select is(public.queue_phone_checkins(), 0, 'no second check-in while one is waiting');
 
 create temp table claimed as

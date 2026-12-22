@@ -43,6 +43,11 @@ export const routes: Routes = [
           import('./features/availability/availability.page').then((m) => m.AvailabilityPage),
       },
       {
+        path: 'fund',
+        title: 'Club fund · GangGang',
+        loadComponent: () => import('./features/fund/fund.page').then((m) => m.FundPage),
+      },
+      {
         path: 'leaderboard',
         title: 'Leaderboard · GangGang',
         loadComponent: () =>

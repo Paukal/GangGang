@@ -1205,6 +1205,123 @@ export type Database = {
           },
         ];
       };
+      fund_entries: {
+        Row: {
+          amount_cents: number;
+          club_id: string;
+          confirmed_at: string | null;
+          confirmed_by: string | null;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          kind: string;
+          note: string | null;
+          period: string | null;
+          receipt_path: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_cents: number;
+          club_id: string;
+          confirmed_at?: string | null;
+          confirmed_by?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          kind: string;
+          note?: string | null;
+          period?: string | null;
+          receipt_path?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string | null;
+        };
+        Update: {
+          amount_cents?: number;
+          club_id?: string;
+          confirmed_at?: string | null;
+          confirmed_by?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          kind?: string;
+          note?: string | null;
+          period?: string | null;
+          receipt_path?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'fund_entries_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'fund_entries_confirmed_by_fkey';
+            columns: ['confirmed_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'fund_entries_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'fund_entries_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      fund_settings: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          iban: string | null;
+          monthly_cents: number | null;
+          recipient: string | null;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          iban?: string | null;
+          monthly_cents?: number | null;
+          recipient?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          iban?: string | null;
+          monthly_cents?: number | null;
+          recipient?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'fund_settings_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: true;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       invitations: {
         Row: {
           accepted_at: string | null;
@@ -1376,6 +1493,7 @@ export type Database = {
           last_error: string | null;
           next_attempt_at: string;
           notification_id: string | null;
+          reached_at: string | null;
           sent_at: string | null;
           status: string;
           title: string;
@@ -1398,6 +1516,7 @@ export type Database = {
           last_error?: string | null;
           next_attempt_at?: string;
           notification_id?: string | null;
+          reached_at?: string | null;
           sent_at?: string | null;
           status?: string;
           title: string;
@@ -1418,6 +1537,7 @@ export type Database = {
           last_error?: string | null;
           next_attempt_at?: string;
           notification_id?: string | null;
+          reached_at?: string | null;
           sent_at?: string | null;
           status?: string;
           title?: string;
@@ -2798,6 +2918,18 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      add_fund_entry: {
+        Args: {
+          p_amount_cents: number;
+          p_club_id: string;
+          p_kind: string;
+          p_note: string;
+          p_period: string;
+          p_receipt_path: string;
+          p_user_id: string;
+        };
+        Returns: string;
+      };
       add_mood_reply: {
         Args: { p_author_id: string; p_body: string; p_week_id: string };
         Returns: {
@@ -2899,6 +3031,7 @@ export type Database = {
       can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_chat_sealed: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_event_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
+      can_access_fund_receipt: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
       can_create_event: {
         Args: {
@@ -3282,6 +3415,7 @@ export type Database = {
       };
       day_name: { Args: { p_day: number }; Returns: string };
       delete_club_emoji: { Args: { p_id: string }; Returns: undefined };
+      delete_fund_entry: { Args: { p_entry_id: string }; Returns: string };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
       delete_mood_reply: { Args: { p_id: string }; Returns: undefined };
       delete_photo_comment: { Args: { p_comment_id: string }; Returns: undefined };
@@ -3455,8 +3589,10 @@ export type Database = {
         };
         Returns: string;
       };
+      fund_money: { Args: { p_cents: number }; Returns: string };
       get_invitation: { Args: { p_token: string }; Returns: Json };
       home_week: { Args: { p_club_id: string }; Returns: Json };
+      iban_valid: { Args: { p_iban: string }; Returns: boolean };
       in_quiet_hours: { Args: { p_at?: string; p_user_id: string }; Returns: boolean };
       is_anniversary: { Args: { p_date: string; p_today: string }; Returns: boolean };
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
@@ -3628,11 +3764,16 @@ export type Database = {
         };
         Returns: Json;
       };
+      push_delay_status: { Args: Record<PropertyKey, never>; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
       reopen_out: { Args: { p_status_id: string }; Returns: undefined };
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
+      report_fund_payment: {
+        Args: { p_amount_cents: number; p_club_id: string; p_note: string; p_period: string };
+        Returns: string;
+      };
       request_organizer_replacement: {
         Args: { p_note?: string; p_week_id: string };
         Returns: {
@@ -3723,6 +3864,7 @@ export type Database = {
         Args: { p_approve: boolean; p_request_id: string };
         Returns: undefined;
       };
+      review_fund_entry: { Args: { p_confirm: boolean; p_entry_id: string }; Returns: undefined };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
@@ -3855,6 +3997,7 @@ export type Database = {
         };
       };
       send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
+      send_lock_test: { Args: Record<PropertyKey, never>; Returns: string };
       send_message: {
         Args: {
           p_body: string;
@@ -4152,6 +4295,10 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      set_fund_settings: {
+        Args: { p_club_id: string; p_iban: string; p_monthly_cents: number; p_recipient: string };
+        Returns: undefined;
       };
       set_member_score: {
         Args: {

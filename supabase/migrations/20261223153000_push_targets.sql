@@ -28,6 +28,7 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   d public.notification_deliveries;
   v_subs jsonb;
+  v_limit integer := least(greatest(coalesce(p_limit,100),1),500);
   v_result jsonb := '[]';
 begin
   perform public.check_dispatch_secret(p_secret);
@@ -35,7 +36,6 @@ begin
     select * from public.notification_deliveries
      where status in ('pending','sending') and next_attempt_at <= now()
      order by (collapse_key like 'chat:%' or collapse_key = 'call') desc nulls last, created_at, id
-     limit least(greatest(coalesce(p_limit,100),1),500)
      for update skip locked
   loop
     -- Recheck access after quiet hours and on every retry.
@@ -51,6 +51,23 @@ begin
             and exists (select 1 from chat_private.recipients(m.channel_id) r where r.user_id=d.user_id)))
     then
       update public.notification_deliveries set status='skipped',last_error='recipient access changed' where id=d.id;
+      continue;
+    end if;
+    -- The hold window gives the app time to read the message before its
+    -- push becomes due. Recheck when claiming or retrying any remaining devices.
+    if d.chat_message_id is not null and exists (
+      select 1 from public.chat_messages m
+       where m.id=d.chat_message_id
+         and (public.is_viewing_chat(m.channel_id,d.user_id)
+           or exists (select 1 from public.chat_read_states rs
+                       where rs.channel_id=m.channel_id and rs.user_id=d.user_id
+                         and rs.last_read_at >= m.created_at))
+    ) then
+      update public.notification_deliveries set
+        status=case
+          when exists (select 1 from chat_private.push_targets t where t.delivery_id=d.id and t.outcome='failed') then 'failed'
+          when sent_at is null then 'skipped' else 'sent' end,
+        last_error=coalesce(last_error,'read in the app') where id=d.id;
       continue;
     end if;
     if d.attempts >= 5 then
@@ -84,10 +101,13 @@ begin
     v_result := v_result || jsonb_build_object(
       'id',d.id,'attempt',d.attempts,'user_id',d.user_id,'title',d.title,'body',d.body,'url',d.url,'collapse_key',d.collapse_key,
       'badge',public.badge_count(d.user_id),'group_count',d.group_count,'group_label',d.group_label,
-      'reach',public.new_push_action(d.user_id,'reach',d.user_id),
+      'reach',public.new_push_action(d.user_id,'reach',d.id),
       'dismiss',case when d.collapse_key in ('test','call','checkin') then null
                      else public.new_push_action(d.user_id,'dismiss',d.id) end,
       'actions',public.push_actions_for(d),'subscriptions',v_subs);
+    -- Empty batches end the dispatch loop. Suppressed rows must not consume
+    -- the batch limit while a later notification is ready for delivery.
+    exit when jsonb_array_length(v_result) >= v_limit;
   end loop;
   return v_result;
 end;

@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(106);
+select plan(107);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000043' || suffix)::uuid
@@ -253,9 +253,22 @@ select public.touch_chat_view(pg_temp.ch('private'));
 select pg_temp.login('b1');
 select pg_temp.send('55', current_setting('test.roster')::jsonb);
 reset role;
-select ok(not exists (select 1 from public.notification_deliveries d join public.chat_messages m on m.id = d.chat_message_id
+-- A push waits while the chat is open. If the member is still looking
+-- when the hold ends, the dispatcher must suppress it before issuing tickets.
+select ok((select d.status = 'pending' and d.next_attempt_at = now() + interval '40 seconds'
+             and d.body like '%Encrypted message%' and d.body not like '%header.envelope.signature%'
+           from public.notification_deliveries d join public.chat_messages m on m.id = d.chat_message_id
            where m.client_id = pg_temp.ident('55') and d.user_id = pg_temp.ident('c1')),
-  'an encrypted send does not push to a member currently viewing the chat');
+  'an encrypted send waits with a generic preview while the recipient is viewing the chat');
+update public.notification_deliveries set next_attempt_at = now()
+ where user_id = pg_temp.ident('c1') and chat_message_id =
+   (select id from public.chat_messages where client_id = pg_temp.ident('55'));
+select count(*) from jsonb_array_elements(public.claim_push_deliveries(
+  (select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret')));
+select ok((select d.status = 'skipped' and d.last_error = 'read in the app' and d.attempts = 0
+           from public.notification_deliveries d join public.chat_messages m on m.id = d.chat_message_id
+           where m.client_id = pg_temp.ident('55') and d.user_id = pg_temp.ident('c1')),
+  'the dispatcher skips the held encrypted message if the chat is still open');
 select pg_temp.login('c1');
 select public.touch_chat_view(pg_temp.ch('private'), false);
 

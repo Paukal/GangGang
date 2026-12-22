@@ -96,7 +96,7 @@ select public.chat_key_set(jsonb_build_object(
 select set_config('test.dm',(public.open_direct_chat(pg_temp.ident('c1'),pg_temp.ident('a1'))).id::text,true);
 select set_config('test.dm_source',(public.send_message(current_setting('test.dm')::uuid,'Question')).id::text,true);
 select set_config('request.jwt.claims',json_build_object('sub',pg_temp.ident('a1'),'role','authenticated')::text,true);
--- B is now away. Sending a question normally suppresses chat pushes for 30 seconds.
+-- B is now away. Backdate the read state to avoid the 40-second hold on replies to a recently viewed chat.
 reset role;
 update public.chat_read_states set last_read_at=now()-interval '1 minute'
   where channel_id=current_setting('test.dm')::uuid and user_id=pg_temp.ident('b1');

@@ -1,15 +1,27 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
+import { MatDialog } from '@angular/material/dialog';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule, type MatSlideToggleChange } from '@angular/material/slide-toggle';
+import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
 import { ChatService } from '../chat/chat.service';
 import { NotificationService } from './notification.service';
+import { LatePushDialog, type LatePushData, phoneKind } from './late-push.dialog';
 import { CATEGORY_GROUPS, NotificationsData, type QuietHours } from './notifications.data';
 
 interface Pref {
@@ -64,6 +76,12 @@ interface Pref {
                 Turn off
               </button>
             </div>
+            @if (phone()) {
+              <button mat-button type="button" class="late-help" (click)="openLateHelp()">
+                <mat-icon>schedule</mat-icon>
+                Notifications arrive late?
+              </button>
+            }
           }
           @case ('off') {
             <p>
@@ -257,6 +275,9 @@ interface Pref {
     }
   `,
   styles: `
+    .late-help {
+      margin-block-start: 8px;
+    }
     .quiet-times {
       display: grid;
       grid-template-columns: auto auto;
@@ -353,8 +374,25 @@ export class SettingsPage {
   protected readonly isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
   protected readonly quiet = signal<QuietHours | null>(null);
   protected readonly sharePhone = signal<boolean | null>(null);
+  /** A phone (Android or iPhone): it can hold notifications back while locked. */
+  protected readonly phone = signal(false);
+  /** ?locktest=1: opened from the lock-screen test notification, so show its result. */
+  readonly locktest = input<string | undefined>();
+  private readonly dialog = inject(MatDialog);
+  private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyRef = inject(DestroyRef);
+  private current(): boolean {
+    return !this.destroyRef.destroyed && this.auth.generation() === this.generation;
+  }
 
   constructor() {
+    void phoneKind().then((k) => {
+      if (this.current()) this.phone.set(!!k);
+    });
+    effect(() => {
+      if (this.phone() && this.locktest() === '1') this.openLateHelp();
+    });
     void this.load();
     void this.service.refreshPushState();
     void this.chat.refresh();
@@ -494,5 +532,16 @@ export class SettingsPage {
       this.chat.setMutedLocally(channelId, true);
       this.notify.error(e);
     }
+  }
+
+  protected openLateHelp(): void {
+    if (!this.current()) return;
+    if (this.dialog.openDialogs.some((ref) => ref.componentInstance instanceof LatePushDialog))
+      return;
+    this.dialog.open<LatePushDialog, LatePushData>(LatePushDialog, {
+      data: { lateMinutes: null, auto: false },
+      maxWidth: '460px',
+      autoFocus: 'dialog',
+    });
   }
 }
