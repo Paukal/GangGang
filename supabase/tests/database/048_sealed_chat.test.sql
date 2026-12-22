@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(97);
+select plan(105);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000043' || suffix)::uuid
@@ -58,6 +58,7 @@ select pg_temp.login('b1');
 select public.create_channel(pg_temp.ident('f0'), 'Private', '', array[pg_temp.ident('c1')]);
 select public.open_direct_chat(pg_temp.ident('f0'), pg_temp.ident('d1'));
 select throws_ok($$ select * from chat_private.keys $$, '42501', null, 'no key table access');
+select throws_ok($$ select * from chat_private.accepted_sealed_sends $$, '42501', null, 'no accepted-send table access');
 select is(public.chat_key_backup(), null::jsonb, 'new account has no backup');
 select throws_ok($$ select public.chat_key_set(jsonb_set(pg_temp.bundle('b'), '{sig,d}', '"secret"'),
                                             pg_temp.backup(), pg_temp.verifier('b')) $$, '22023', null, 'reject private JWK fields');
@@ -294,6 +295,8 @@ select pg_temp.login('b1');
 select public.delete_message((select id from public.chat_messages where client_id=pg_temp.ident('01')));
 select ok((select payload = '{}' and body = '' and deleted_at is not null from public.chat_messages
            where client_id = pg_temp.ident('01')), 'deletion removes the envelope and paths');
+select throws_ok($$ select pg_temp.send('01',current_setting('test.roster')::jsonb,array[pg_temp.path('01')]) $$,
+  'P7504', null, 'a retry of a soft-deleted message stops permanently');
 select is((select count(*) from storage.objects where name = pg_temp.path('01')), 0::bigint,
   'a tombstone immediately revokes storage access');
 select throws_ok($$ select public.send_message_before(clock_timestamp()+interval '1 minute',pg_temp.ch('private'),'x') $$,
@@ -369,6 +372,11 @@ select ok(exists (select 1 from public.chat_messages where client_id = pg_temp.i
   and not exists (
     select 1 from public.storage_cleanup where bucket = 'chat-sealed' and name = pg_temp.path('62', p_slug => 'weekly')
   ), 'the current turn keeps its encrypted message and attachment');
+select pg_temp.login('b1');
+select throws_ok($$ select public.send_sealed_message(pg_temp.ch('weekly'), pg_temp.ident('61'),
+    'header.envelope.signature', public.chat_key_roster(pg_temp.ch('weekly')), clock_timestamp() + interval '1 minute',
+    p_paths => array[pg_temp.path('61', p_slug => 'weekly')]) $$,
+  'P7504', null, 'a retry cannot restore a message or attachment cleared at the turn boundary');
 
 select pg_temp.login('a1');
 select public.chat_key_set(pg_temp.bundle('a'), pg_temp.backup(), pg_temp.verifier('a'));
@@ -382,13 +390,36 @@ select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('63
 select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('64'), 'header.envelope.signature',
   public.chat_key_roster(pg_temp.ch('announcements')), clock_timestamp() + interval '1 minute',
   p_paths => array[pg_temp.path('64', 'a1', p_slug => 'announcements')]);
-select is(public.clear_channel(pg_temp.ch('announcements')), 2, 'an admin can clear encrypted Announcements');
+select set_config('test.announcement_reply_to', (select id::text from public.chat_messages
+  where client_id = pg_temp.ident('63')), true);
+select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('65'), 'header.envelope.signature',
+  public.chat_key_roster(pg_temp.ch('announcements')), clock_timestamp() + interval '1 minute',
+  p_reply_to => current_setting('test.announcement_reply_to')::uuid);
+select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('66'), 'header.envelope.signature',
+  public.chat_key_roster(pg_temp.ch('announcements')), clock_timestamp() + interval '1 minute');
+select is(public.clear_channel(pg_temp.ch('announcements')), 4, 'an admin can clear encrypted Announcements');
 select ok((select sealed_only from public.chat_channels where id = pg_temp.ch('announcements')),
   'clearing Announcements preserves its encryption requirement');
+select throws_ok($$ select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('65'),
+    'header.envelope.signature', public.chat_key_roster(pg_temp.ch('announcements')), clock_timestamp() + interval '1 minute',
+    p_reply_to => current_setting('test.announcement_reply_to')::uuid) $$,
+  'P7504', null, 'a retry of a cleared reply stops even when its target was also cleared');
+select throws_ok($$ select public.send_sealed_message(pg_temp.ch('announcements'), pg_temp.ident('66'),
+    'header.envelope.signature', public.chat_key_roster(pg_temp.ch('announcements')), clock_timestamp() + interval '1 minute') $$,
+  'P7504', null, 'a retry of a cleared text without attachments stops permanently');
+select is((select count(*) from public.chat_messages where channel_id = pg_temp.ch('announcements')), 0::bigint,
+  'retries leave Announcements empty');
 reset role;
 select is((select count(*) from public.storage_cleanup where bucket = 'chat-sealed' and name in
     (pg_temp.path('63', 'a1', p_slug => 'announcements'), pg_temp.path('64', 'a1', p_slug => 'announcements'))),
   2::bigint, 'bulk deletion queues both encrypted Announcement attachments');
+select ok(exists (select 1 from chat_private.accepted_sealed_sends where client_id = pg_temp.ident('66')),
+  'the acceptance record outlives the cleared message');
+update chat_private.accepted_sealed_sends set accepted_at = now() - interval '4 days' where client_id = pg_temp.ident('66');
+select public.run_cleanup();
+select ok(not exists (select 1 from chat_private.accepted_sealed_sends where client_id = pg_temp.ident('66'))
+  and exists (select 1 from chat_private.accepted_sealed_sends where client_id = pg_temp.ident('65')),
+  'cleanup removes only acceptance records older than three days');
 
 select * from finish();
 rollback;

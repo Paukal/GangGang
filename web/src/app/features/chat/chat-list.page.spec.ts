@@ -29,7 +29,7 @@ const group = {
   kind: 'public',
 } as ChannelOverview;
 
-function setup(read: (user: string, id: string) => Promise<string>, list = [dm]) {
+function setup(read: SealedChatService['readDraft'], list = [dm]) {
   const user = signal<{ id: string } | null>({ id: 'alice' });
   const membership = signal({ user_id: 'alice', club_id: 'club', status: 'active' });
   const revision = signal(0);
@@ -66,11 +66,40 @@ it('shows a private chat with an encrypted draft and ignores legacy drafts', asy
       [group, dm],
     );
     await vi.waitFor(() => expect(page['direct']()).toEqual([dm]));
-    expect(readDraft).toHaveBeenCalledWith('alice', dm.id);
+    expect(readDraft).toHaveBeenCalledWith('alice', dm.id, undefined);
     expect(page['draftOf'](dm.id)).toBe('My private draft');
     expect(page['draftOf'](group.id)).toBeNull();
   } finally {
     for (const key of legacyKeys) localStorage.removeItem(key);
+  }
+});
+
+it('excludes a submitted draft without removing its expired queue entry', async () => {
+  const key = 'gg-sealed-outbox:alice';
+  const snapshot = JSON.stringify([
+    {
+      sender_id: 'alice',
+      client_id: 'submitted',
+      channel_id: dm.id,
+      created_at: '2026-01-01T00:00:00Z',
+      expires_at: '2026-01-01T00:01:00Z',
+      body: 'Encrypted message',
+      draftCiphertext: 'submitted snapshot',
+    },
+  ]);
+  localStorage.setItem(key, snapshot);
+  try {
+    const { page, readDraft } = setup(
+      async (_user, id, submitted) =>
+        submitted?.has('submitted snapshot') ? '' : 'Draft for ' + id,
+      [dm, group],
+    );
+    await vi.waitFor(() => expect(page['draftOf'](group.id)).toBe('Draft for ' + group.id));
+    expect(readDraft).toHaveBeenCalledWith('alice', dm.id, new Set(['submitted snapshot']));
+    expect(page['direct']()).toEqual([]);
+    expect(localStorage.getItem(key)).toBe(snapshot);
+  } finally {
+    localStorage.removeItem(key);
   }
 });
 
@@ -101,7 +130,11 @@ it.each(['account', 'key'] as const)(
     finish('Late Alice draft');
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(readDraft).toHaveBeenLastCalledWith(change === 'account' ? 'bob' : 'alice', dm.id);
+    expect(readDraft).toHaveBeenLastCalledWith(
+      change === 'account' ? 'bob' : 'alice',
+      dm.id,
+      undefined,
+    );
     expect(page['draftOf'](dm.id)).toBeNull();
   },
 );

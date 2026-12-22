@@ -137,6 +137,21 @@ export function outboxRemove(userId: string, clientId: string): void {
   }
 }
 
+/** Draft previews must leave queued messages and expiry notices for the channel to restore. */
+export function outboxSubmittedDrafts(userId: string): ReadonlyMap<string, ReadonlySet<string>> {
+  const drafts = new Map<string, Set<string>>();
+  if (!userId) return drafts;
+  for (const row of readOutbox(outboxKey(userId))) {
+    if (!belongsTo(row, userId)) continue;
+    const snapshot = (row as OutboxMessage).draftCiphertext;
+    if (typeof snapshot !== 'string') continue;
+    const channelDrafts = drafts.get(row.channel_id) ?? new Set<string>();
+    channelDrafts.add(snapshot);
+    drafts.set(row.channel_id, channelDrafts);
+  }
+  return drafts;
+}
+
 export function outboxFor(
   userId: string,
   channelId: string,
@@ -153,8 +168,9 @@ export function outboxFor(
       if (!belongsTo(row, userId)) return true;
       const snap = (row as OutboxMessage).draftCiphertext;
       const elapsed = !!row.expires_at && !(Date.parse(row.expires_at) > chatNow());
+      const aged = !(Date.parse(row.created_at) > cutoff);
       if (
-        (row.channel_id === channelId || elapsed) &&
+        (row.channel_id === channelId || elapsed || aged) &&
         key === outboxKey(userId) &&
         typeof snap === 'string'
       ) {
@@ -166,7 +182,7 @@ export function outboxFor(
         expired.add(row.client_id);
         return false;
       }
-      if (!(Date.parse(row.created_at) > cutoff)) return false;
+      if (aged) return false;
       if (row.channel_id === channelId) messages.set(row.client_id, row);
       return true;
     });

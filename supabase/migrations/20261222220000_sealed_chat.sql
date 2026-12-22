@@ -17,6 +17,19 @@ alter table chat_private.keys enable row level security;
 -- Definer RPCs only. Backups must never be readable through the roster or Realtime.
 revoke all on chat_private.keys from public, anon, authenticated;
 
+-- A hard delete removes the message row used to identify retries. Retain only
+-- the original submission IDs and acceptance time beyond the retry window.
+create table chat_private.accepted_sealed_sends (
+  channel_id uuid not null references public.chat_channels(id) on delete cascade,
+  sender_id uuid not null references public.profiles(id) on delete cascade,
+  client_id uuid not null,
+  accepted_at timestamptz not null default clock_timestamp(),
+  primary key (channel_id, sender_id, client_id)
+);
+create index accepted_sealed_sends_accepted_at on chat_private.accepted_sealed_sends (accepted_at);
+alter table chat_private.accepted_sealed_sends enable row level security;
+revoke all on chat_private.accepted_sealed_sends from public, anon, authenticated;
+
 create function chat_private.public_key(p_key jsonb)
 returns boolean language sql immutable set search_path = '' as $$
   select coalesce(
@@ -284,6 +297,12 @@ begin
   -- Hold the channel and current membership and key rows through commit.
   -- An unenrolled group member is included as null in the observed roster.
   select * into v_channel from public.chat_channels where id = new.channel_id for no key update;
+  insert into chat_private.accepted_sealed_sends (channel_id, sender_id, client_id)
+    values (new.channel_id, new.sender_id, new.client_id)
+    on conflict do nothing;
+  if not found then
+    raise exception 'Encrypted message was already sent and removed' using errcode = 'P7504';
+  end if;
   perform 1 from public.club_members m
     where m.club_id = new.club_id order by m.user_id for share;
   perform 1 from chat_private.keys k join chat_private.recipients(new.channel_id) r using (user_id)
@@ -340,6 +359,19 @@ begin
     for no key update of c for share of m;
   if not found or not exists (select 1 from chat_private.recipients(p_channel_id) where user_id = auth.uid()) then
     raise exception 'Channel not found' using errcode = '42501';
+  end if;
+  if exists (select 1 from chat_private.accepted_sealed_sends
+              where channel_id = p_channel_id and sender_id = auth.uid() and client_id = p_client_id) then
+    -- Check before send_message validates replies or paths. It must not turn
+    -- a retry of a cleared message into a pending send with a new client ID.
+    -- Hold a surviving row against deletion while send_message deduplicates.
+    perform 1 from public.chat_messages
+      where client_id = p_client_id and channel_id = p_channel_id and sender_id = auth.uid()
+        and deleted_at is null and payload ? 'sealed'
+      for share;
+    if not found then
+      raise exception 'Encrypted message was already sent and removed' using errcode = 'P7504';
+    end if;
   end if;
   perform set_config('gg.sealed_request', jsonb_build_object(
     'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster)::text, true);
@@ -425,6 +457,7 @@ begin
   -- "Latest activity" on Home only looks back a month.
   delete from public.club_activity where created_at < now() - interval '30 days';
   get diagnostics v_tokens = row_count;
+  delete from chat_private.accepted_sealed_sends where accepted_at < now() - interval '3 days';
 
   -- Abandoned uploads. Look up sealed references via the unique client_id index.
   insert into public.storage_cleanup (bucket, name)

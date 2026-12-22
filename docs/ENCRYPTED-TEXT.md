@@ -25,7 +25,7 @@ An admin can select **Allow unencrypted messages** to restore legacy posting in 
 
 ## Timers and earlier messages
 
-Chat samples the server clock when opened or resumed to correct phone clock differences up to five minutes. If synchronization fails, chat uses its last sample or the phone clock. Retries keep the original deadline. Check the chat before resending a message whose delivery could not be confirmed.
+Chat samples the server clock when opened or resumed to correct phone clock differences up to five minutes. If synchronization fails, chat uses its last sample or the phone clock. Retries keep the original deadline. To prevent a retry from reposting a message after a chat is cleared, the database remembers the sender, chat and message request IDs and acceptance time for three days, then removes them during cleanup. Check the chat before resending a message whose delivery could not be confirmed.
 
 Startup clears earlier plaintext drafts that have no account identifier.
 

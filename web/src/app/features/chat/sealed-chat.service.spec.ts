@@ -227,6 +227,17 @@ it('clears only the submitted encrypted draft and preserves a newer edit', async
   expect(await service.readDraft(alice, room)).toBe('');
 });
 
+it('hides an exact submitted snapshot from previews and keeps a fresh draft of the same text', async () => {
+  const { service, local } = await setup();
+  service.saveDraft(alice, room, 'draft written again');
+  const snapshot = (await service.submittedDraft(alice, room, 'draft written again'))!;
+  const submitted = new Set([snapshot]);
+  expect(await service.readDraft(alice, room, submitted)).toBe('');
+  expect(local.get('draft/alice/room')).toBe(snapshot);
+  service.saveDraft(alice, room, 'draft written again');
+  expect(await service.readDraft(alice, room, submitted)).toBe('draft written again');
+});
+
 it('restores a refused draft without overwriting newer edits in another tab', async () => {
   const { service } = await setup();
   service.saveDraft(alice, room, 'first');

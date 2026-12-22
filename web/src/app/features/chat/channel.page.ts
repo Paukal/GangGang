@@ -3233,6 +3233,12 @@ export class ChannelPage {
         return 'sent';
       if (stored && !stillQueued()) return 'rejected';
       const code = (e as { code?: string })?.code;
+      if (code === 'P7504') {
+        // Already delivered and subsequently cleared. Never offer a fresh send.
+        this.removeLocal(draft, active());
+        if (active()) this.notify.success('A queued message was already delivered and cleared.');
+        return 'sent';
+      }
       if (
         stored &&
         (code === 'PGRST202' || e instanceof ChatSessionChanged || isTransientSendError(e))

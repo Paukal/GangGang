@@ -5,6 +5,7 @@ import {
   outboxAdd,
   outboxFor,
   outboxRemove,
+  outboxSubmittedDrafts,
   purgeLegacyDrafts,
   readDraft,
   writeDraft,
@@ -176,6 +177,36 @@ describe('chat storage', () => {
     expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'snapshot');
   });
 
+  it('reads submitted snapshots without pruning expired rows or consuming notices', () => {
+    const sealed = 'gg-sealed-outbox:alice';
+    const elapsed = new Date(Date.now() - 1000).toISOString();
+    const queued = [
+      { ...message('alice', { expires_at: elapsed }), draftCiphertext: 'expired snapshot' },
+      {
+        ...message('alice', { channel_id: 'other', client_id: 'other' }),
+        draftCiphertext: 'other snapshot',
+      },
+      { ...message('bob'), draftCiphertext: 'foreign snapshot' },
+    ];
+    const legacy = JSON.stringify([{ ...message('alice'), draftCiphertext: 'legacy snapshot' }]);
+    localStorage.setItem(sealed, JSON.stringify(queued));
+    localStorage.setItem('gg-outbox:alice', legacy);
+
+    expect(outboxSubmittedDrafts('alice')).toEqual(
+      new Map([
+        ['chat', new Set(['expired snapshot'])],
+        ['other', new Set(['other snapshot'])],
+      ]),
+    );
+    expect(localStorage.getItem(sealed)).toBe(JSON.stringify(queued));
+    expect(localStorage.getItem('gg-outbox:alice')).toBe(legacy);
+    const expired = vi.fn();
+    const clear = vi.fn();
+    outboxFor('alice', 'chat', expired, clear);
+    expect(expired).toHaveBeenCalledExactlyOnceWith(['client-id']);
+    expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'expired snapshot');
+  });
+
   it('retires an expired snapshot from a different chat on restore', () => {
     const clear = vi.fn();
     const expired = vi.fn();
@@ -186,6 +217,19 @@ describe('chat storage', () => {
     expect(outboxFor('alice', 'other', expired, clear)).toEqual([]);
     expect(expired).toHaveBeenCalledWith(['client-id']);
     expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'snapshot');
+  });
+
+  it('retires an aged snapshot with its queue row, even when a different chat opens', () => {
+    const clear = vi.fn();
+    outboxAdd('alice', {
+      ...message('alice', { created_at: new Date(Date.now() - 4 * 86400_000).toISOString() }),
+      draftCiphertext: 'aged snapshot',
+    });
+    expect(outboxFor('alice', 'other')).toEqual([]);
+    expect(outboxSubmittedDrafts('alice').get('chat')).toEqual(new Set(['aged snapshot']));
+    expect(outboxFor('alice', 'other', undefined, clear)).toEqual([]);
+    expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'aged snapshot');
+    expect(outboxSubmittedDrafts('alice').has('chat')).toBe(false);
   });
 
   it('reports an expired timer even when a different chat opens first', () => {

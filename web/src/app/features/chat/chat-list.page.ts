@@ -32,6 +32,7 @@ import { PageState } from '../../shared/ui/page-state';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
+import { outboxSubmittedDrafts } from './chat-storage';
 import { SealedChatService } from './sealed-chat.service';
 import { OnlineNow } from './online-now';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
@@ -586,11 +587,14 @@ export class ChatListPage {
 
   private async readDrafts(user: string, channels: ChannelOverview[]) {
     const previews = new Map<string, string>();
+    const submitted = outboxSubmittedDrafts(user);
     await Promise.all(
       channels
         .filter((c) => !c.is_archived && (c.visibility === 'everyone' || c.is_member))
         .map(async (c) => {
-          const draft = await this.secure.readDraft(user, c.id).catch(() => '');
+          const draft = await this.secure
+            .readDraft(user, c.id, submitted.get(c.id))
+            .catch(() => '');
           const text = draft.trim().replace(/\s+/g, ' ').slice(0, 120);
           if (text) previews.set(c.id, text);
         }),

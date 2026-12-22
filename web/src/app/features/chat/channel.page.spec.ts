@@ -239,6 +239,23 @@ describe('encrypted chat composer', () => {
     expect(encrypt).toHaveBeenCalledTimes(1);
   });
 
+  it('retires a lost acknowledgment after a channel clear without offering a resend', async () => {
+    const { page, send, secure } = await setup();
+    page['form'].controls.body.setValue('cleared announcement');
+    send.mockRejectedValueOnce({ status: 504 }).mockRejectedValueOnce({ code: 'P7504' });
+    await page.submit();
+    expect(outboxFor('alice', 'room')).toHaveLength(1);
+    page['form'].controls.body.setValue('next draft');
+    page['resendWaiting']();
+    await vi.waitFor(() => expect(page['messages']()).toEqual([]));
+    expect(outboxFor('alice', 'room')).toEqual([]);
+    expect(page['form'].controls.body.value).toBe('next draft');
+    expect(secure.releaseUploads).toHaveBeenCalledOnce();
+    page['restoreOutbox'](page['channel']()!);
+    page['resendWaiting']();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps text and attachments for review if the roster changes while sending', async () => {
     const { page, send } = await setup();
     const photo = {

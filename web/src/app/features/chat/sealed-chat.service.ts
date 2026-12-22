@@ -599,10 +599,10 @@ export class SealedChatService {
     return this.drafts;
   }
 
-  async readDraft(user: string, channel: string): Promise<string> {
+  async readDraft(user: string, channel: string, submitted?: ReadonlySet<string>): Promise<string> {
     await this.drafts;
     const body = await this.store.get<string>(['draft', user, channel]);
-    return body ? this.decryptDraft(user, channel, body) : '';
+    return body && !submitted?.has(body) ? this.decryptDraft(user, channel, body) : '';
   }
   private async decryptDraft(user: string, channel: string, body: string) {
     this.check(user);
