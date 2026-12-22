@@ -13,6 +13,7 @@ import {
   signal,
   untracked,
   viewChild,
+  output,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
@@ -173,6 +174,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
 
 import { RotationData } from '../rotation/rotation.data';
 @Component({
+  selector: 'app-channel-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     NgTemplateOutlet,
@@ -199,15 +201,25 @@ import { RotationData } from '../rotation/rotation.data';
   template: `
     @if (notFound()) {
       <app-page-state kind="empty" icon="forum" title="Channel not found">
-        <a mat-button routerLink="/chat">All channels</a>
+        @if (overlay()) {
+          <button mat-button type="button" (click)="closed.emit()">Close</button>
+        } @else {
+          <a mat-button routerLink="/chat">All channels</a>
+        }
       </app-page-state>
     } @else if (loadError()) {
       <app-page-state kind="error" title="Couldn't load messages" (retry)="reload()" />
     } @else if (channel(); as c) {
       <header class="head">
-        <a mat-icon-button routerLink="/chat" aria-label="All channels">
-          <mat-icon>arrow_back</mat-icon>
-        </a>
+        @if (overlay()) {
+          <button mat-icon-button type="button" aria-label="Close chat" (click)="closed.emit()">
+            <mat-icon>arrow_back</mat-icon>
+          </button>
+        } @else {
+          <a mat-icon-button routerLink="/chat" aria-label="All channels">
+            <mat-icon>arrow_back</mat-icon>
+          </a>
+        }
         @if (peer(); as p) {
           <a
             class="chat-peer-avatar"
@@ -1514,6 +1526,9 @@ export class ChannelPage {
   protected readonly club = inject(ClubService);
 
   readonly slug = input.required<string>();
+  /** Opened from the chat bubble, on top of another page: back closes it instead. */
+  readonly overlay = input(false);
+  readonly closed = output<void>();
   /** ?m=<message id>: open the chat at that message (from search). */
   readonly m = input<string | undefined>();
   /** From a notification's Reply button: reply to this message. */
@@ -2207,7 +2222,8 @@ export class ChannelPage {
           void this.loadPolls();
           void this.loadPins(channel.id);
           // Shared from another app: into the message box, ready to send.
-          const shared = this.share.take();
+          // (Shared files belong to the Chat page, not the bubble.)
+          const shared = untracked(() => this.overlay()) ? null : this.share.take();
           if (shared) {
             if (shared.text) {
               const now = this.form.controls.body.value;
@@ -2524,7 +2540,8 @@ export class ChannelPage {
     this.leaving = true;
     try {
       await this.data.markUnread(channel.id);
-      await this.router.navigate(['/chat']);
+      if (this.overlay()) this.closed.emit();
+      else await this.router.navigate(['/chat']);
       void this.chat.refresh();
     } catch (e) {
       this.leaving = false;

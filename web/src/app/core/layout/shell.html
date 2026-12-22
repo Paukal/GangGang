@@ -26,7 +26,7 @@
   }
 </nav>
 
-<main id="main" class="content" tabindex="-1">
+<main id="main" class="content" tabindex="-1" [appTabSwipe]="tabPaths">
   <app-pull-to-refresh [disabled]="inChat()" (refresh)="refreshPage()">
     <!-- A new key re-creates the page, so it loads its data again. -->
     @for (k of [pageKey()]; track k) {

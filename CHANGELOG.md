@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.3.0 · 2026-12-22
+
+- Swipe left or right on Home, Availability, Events, Chat and Profile to move between them.
+- The chat bubble now opens General on top of the page you're on. Back or the arrow closes it, and you're exactly where you left off: same scroll position, half-filled forms kept.
+- Hiding the chat bubble shows Undo, and a small tab on the screen edge brings it back any time.
+
 ## 8.2.0 · 2026-12-22
 
 - A General chat bubble floats at the bottom right on every screen except Chat, with your unread count. Tap it to jump into General. Drag it anywhere (it snaps to the nearest side), or drop it on the × to hide it until you next open the app.

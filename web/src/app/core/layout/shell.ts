@@ -24,6 +24,7 @@ import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
 import { ChatBubble } from './chat-bubble';
+import { TabSwipe } from './tab-swipe';
 import { PullToRefresh } from './pull-to-refresh';
 import { OutService } from '../../features/out/out.service';
 import { InstallService } from '../install.service';
@@ -62,6 +63,7 @@ interface NavItem {
     IncomingCall,
     PullToRefresh,
     ChatBubble,
+    TabSwipe,
   ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
@@ -81,6 +83,9 @@ export class Shell {
     { path: '/chat', label: 'Chat', icon: 'chat_bubble', badge: 'chat' },
     { path: '/profile', label: 'Profile', icon: 'person', badge: 'notifications' },
   ];
+
+  /** Swipe left/right on these pages to move between them. */
+  protected readonly tabPaths = this.nav.map((n) => n.path);
 
   /** Unread counter on a tab: chat messages on Chat, notifications on Profile. */
   protected badgeCount(item: NavItem): number {

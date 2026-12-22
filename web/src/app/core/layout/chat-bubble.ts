@@ -1,17 +1,30 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router } from '@angular/router';
+import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { filter, map } from 'rxjs';
+import { ChannelPage } from '../../features/chat/channel.page';
 import { ChatService } from '../../features/chat/chat.service';
 import { Avatar } from '../../shared/ui/avatar';
+import { NotifyService } from '../notify.service';
 
 const POSITION_KEY = 'gg-chat-bubble';
 const SIZE = 56;
 /** Moves under this many pixels count as a tap, not a drag. */
 const DRAG_START = 8;
-/** Dropped this close to the × (centre to centre): closed. */
+/** Dropped this close to the × (centre to centre): hidden. */
 const CLOSE_RADIUS = 60;
+/** Marks the history entry pushed while General is open on top, so Back closes it. */
+const HISTORY_FLAG = 'ggChatBubble';
 
 interface Position {
   side: 'left' | 'right';
@@ -19,17 +32,22 @@ interface Position {
   bottom: number;
 }
 
+type Panel = 'closed' | 'opening' | 'open' | 'closing';
+
 /**
- * A floating General chat bubble (bottom right), with the unread count. Tap: it grows into the
- * chat. Drag it anywhere (it snaps to the nearest side); drop it on the × to hide it until the app
- * is opened again. Not shown in Chat.
+ * A floating General chat bubble (bottom right) with the unread count, on every page but Chat.
+ * Tap: General grows out of it on top of the current page, which stays exactly as it was (scroll,
+ * half-filled forms); Back or the arrow shrinks it into the bubble again. Drag it anywhere (it snaps
+ * to the nearest side). Dropped on the × it hides, with Undo, and a small tab on the screen edge
+ * brings it back; it's always back the next time the app opens.
  */
 @Component({
   selector: 'app-chat-bubble',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule, Avatar],
+  imports: [MatIconModule, MatProgressSpinnerModule, Avatar, ChannelPage],
+  host: { '(document:keydown.escape)': 'escape()' },
   template: `
-    @if (visible()) {
+    @if (showBubble()) {
       <button
         type="button"
         class="bubble"
@@ -42,7 +60,7 @@ interface Position {
         (pointerdown)="down($event)"
         (pointermove)="move($event)"
         (pointerup)="up($event)"
-        (pointercancel)="cancel()"
+        (pointercancel)="cancelDrag()"
         (keydown.enter)="open()"
         (keydown.space)="open()"
         (contextmenu)="$event.preventDefault()"
@@ -61,15 +79,44 @@ interface Position {
           <mat-icon>close</mat-icon>
         </span>
       }
+    } @else if (showPeek()) {
+      <button
+        type="button"
+        class="peek"
+        [class.left]="pos().side === 'left'"
+        [style.inset-block-end.px]="pos().bottom + 4"
+        [attr.aria-label]="
+          unread() ? 'Show the chat bubble, unread messages' : 'Show the chat bubble'
+        "
+        (pointerup)="hidden.set(false)"
+        (keydown.enter)="hidden.set(false)"
+        (keydown.space)="hidden.set(false)"
+      >
+        @if (unread()) {
+          <span class="peek-dot" aria-hidden="true"></span>
+        }
+      </button>
     }
-    @if (growing(); as g) {
-      <span
-        class="grow"
-        [style.--x.px]="g.x"
-        [style.--y.px]="g.y"
-        (animationend)="grown()"
-        aria-hidden="true"
-      ></span>
+
+    @if (panel() !== 'closed') {
+      <section
+        class="panel"
+        [class.opening]="panel() === 'opening'"
+        [class.closing]="panel() === 'closing'"
+        [style.--x.px]="origin().x"
+        [style.--y.px]="origin().y"
+        role="dialog"
+        aria-label="General chat"
+        (animationend)="animated($event)"
+      >
+        <div class="panel-inner">
+          @defer (on immediate) {
+            <app-channel-page slug="general" [overlay]="true" (closed)="close()" />
+          } @loading (minimum 0ms) {
+            <div class="loading"><mat-spinner diameter="32" /></div>
+          }
+        </div>
+      </section>
     }
   `,
   styles: `
@@ -98,7 +145,7 @@ interface Position {
       transition:
         inset-block-end 200ms ease,
         transform 150ms ease;
-      animation: bubble-in 300ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
+      animation: pop-in 300ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
     }
     .bubble.left {
       inset-inline-end: auto;
@@ -152,29 +199,108 @@ interface Position {
       color: var(--mat-sys-inverse-on-surface);
       opacity: 0.85;
       transition: transform 150ms ease;
-      animation: bubble-in 200ms ease;
+      animation: pop-in 200ms ease;
     }
     .close-target.hot {
       transform: scale(1.25);
       background: var(--mat-sys-error);
       color: var(--mat-sys-on-error);
     }
-    .grow {
+    /* Thin tab on the screen edge where the bubble was: tap (or pull) it to get the bubble back. */
+    .peek {
+      position: fixed;
+      z-index: 20;
+      inset-inline-end: 0;
+      inline-size: 14px;
+      block-size: 48px;
+      padding: 0;
+      border: none;
+      border-start-start-radius: 24px;
+      border-end-start-radius: 24px;
+      background: var(--mat-sys-primary-container);
+      box-shadow: var(--mat-sys-level2);
+      opacity: 0.9;
+      cursor: pointer;
+      touch-action: none;
+      animation: peek-in 250ms ease;
+    }
+    .peek.left {
+      inset-inline-end: auto;
+      inset-inline-start: 0;
+      border-radius: 0 24px 24px 0;
+    }
+    /* A bigger invisible touch area than the visible sliver. */
+    .peek::before {
+      content: '';
+      position: absolute;
+      inset: -8px -6px -8px -18px;
+    }
+    .peek.left::before {
+      inset: -8px -18px -8px -6px;
+    }
+    .peek-dot {
+      position: absolute;
+      inset-block-start: 6px;
+      inset-inline-start: 3px;
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--mat-sys-error);
+    }
+    /* General on top of the current page (which stays as it was underneath). */
+    .panel {
       position: fixed;
       inset: 0;
-      z-index: 30;
+      z-index: 25;
+      box-sizing: border-box;
+      padding: 16px;
+      padding-block-start: calc(12px + env(safe-area-inset-top));
       background: var(--mat-sys-surface);
-      clip-path: circle(28px at var(--x) var(--y));
-      animation: grow 260ms ease-in forwards;
+      overflow: hidden;
+      overscroll-behavior: contain;
+      /* The chat sizes itself to the screen minus this. */
+      --app-chrome-block-size: calc(env(safe-area-inset-top) + 28px);
+    }
+    .panel.opening {
+      animation: grow 260ms ease-in;
+    }
+    .panel.closing {
+      animation: shrink 220ms ease-out forwards;
+    }
+    .panel-inner {
+      max-inline-size: 960px;
+      margin-inline: auto;
+    }
+    .loading {
+      display: grid;
+      place-items: center;
+      block-size: 60dvh;
     }
     @keyframes grow {
+      from {
+        clip-path: circle(28px at var(--x) var(--y));
+      }
       to {
         clip-path: circle(150vmax at var(--x) var(--y));
       }
     }
-    @keyframes bubble-in {
+    @keyframes shrink {
+      from {
+        clip-path: circle(150vmax at var(--x) var(--y));
+      }
+      to {
+        clip-path: circle(28px at var(--x) var(--y));
+        opacity: 0.6;
+      }
+    }
+    @keyframes pop-in {
       from {
         transform: scale(0);
+      }
+    }
+    @keyframes peek-in {
+      from {
+        transform: translateX(100%);
       }
     }
     @media (min-width: 840px) {
@@ -184,8 +310,10 @@ interface Position {
     }
     @media (prefers-reduced-motion: reduce) {
       .bubble,
-      .close-target {
-        animation: none;
+      .close-target,
+      .peek,
+      .panel {
+        animation: none !important;
         transition: none;
       }
     }
@@ -194,6 +322,7 @@ interface Position {
 export class ChatBubble {
   private readonly router = inject(Router);
   private readonly chat = inject(ChatService);
+  private readonly notify = inject(NotifyService);
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -202,10 +331,19 @@ export class ChatBubble {
     ),
     { initialValue: this.router.url },
   );
-  /** Hidden by dropping it on the ×: back the next time the app opens (kept in memory only). */
-  private readonly closed = signal(false);
-  protected readonly visible = computed(
-    () => !this.closed() && !this.growing() && !/^\/chat(\/|\?|$)/.test(this.url()),
+  private readonly onChatPage = computed(() => /^\/chat(\/|\?|$)/.test(this.url()));
+
+  /** Dropped on the ×: hidden until the edge tab is tapped or the app opens again (memory only). */
+  protected readonly hidden = signal(false);
+  protected readonly panel = signal<Panel>('closed');
+  /** Centre of the bubble: the chat grows out of it and shrinks back into it. */
+  protected readonly origin = signal({ x: 0, y: 0 });
+
+  protected readonly showBubble = computed(
+    () => !this.hidden() && this.panel() === 'closed' && !this.onChatPage(),
+  );
+  protected readonly showPeek = computed(
+    () => this.hidden() && this.panel() === 'closed' && !this.onChatPage(),
   );
   protected readonly general = computed(
     () => this.chat.channels()?.find((c) => c.slug === 'general') ?? null,
@@ -220,9 +358,102 @@ export class ChatBubble {
   /** Where the bubble's top-left corner is while it's being dragged. */
   protected readonly drag = signal<{ x: number; y: number } | null>(null);
   protected readonly overClose = signal(false);
-  protected readonly growing = signal<{ x: number; y: number } | null>(null);
 
   private start: { x: number; y: number; left: number; top: number; id: number } | null = null;
+  /** The page's scroll position when the chat opened: put back when it closes. */
+  private savedScroll: number | null = null;
+
+  constructor() {
+    // The page underneath keeps its scroll position but doesn't scroll while the chat is open.
+    effect(() => {
+      document.documentElement.style.overflow = this.panel() === 'closed' ? '' : 'hidden';
+    });
+
+    // Back (phone button, gesture or browser) closes the chat; coming back to that entry (say,
+    // from a profile opened in the chat) opens it again.
+    const onPop = () => {
+      const flagged = !!(history.state as Record<string, unknown> | null)?.[HISTORY_FLAG];
+      if (flagged && this.panel() === 'closed') this.show(false);
+      else if (!flagged && this.panel() !== 'closed') this.hide();
+    };
+    addEventListener('popstate', onPop);
+
+    // Going somewhere else from the chat (a profile, an event): the chat steps aside at once.
+    const nav = this.router.events
+      .pipe(filter((e): e is NavigationStart => e instanceof NavigationStart))
+      .subscribe((e) => {
+        if (e.navigationTrigger !== 'popstate' && this.panel() !== 'closed') {
+          this.savedScroll = null;
+          this.panel.set('closed');
+        }
+      });
+
+    inject(DestroyRef).onDestroy(() => {
+      removeEventListener('popstate', onPop);
+      nav.unsubscribe();
+      document.documentElement.style.overflow = '';
+    });
+  }
+
+  // ------------------------------------------------------------- open and close
+
+  protected open(): void {
+    if (this.panel() !== 'closed') return;
+    this.show(true);
+  }
+
+  /** The chat's back arrow. */
+  protected close(): void {
+    const flagged = !!(history.state as Record<string, unknown> | null)?.[HISTORY_FLAG];
+    // Undo our own history entry; the popstate that follows closes the chat.
+    if (flagged) history.back();
+    else this.hide();
+  }
+
+  protected escape(): void {
+    // Escape inside a dialog opened from the chat closes that dialog, not the chat.
+    if (this.panel() === 'open' && !document.querySelector('.cdk-overlay-pane')) this.close();
+  }
+
+  protected animated(e: AnimationEvent): void {
+    if (e.target !== e.currentTarget) return;
+    if (this.panel() === 'opening') this.panel.set('open');
+    else if (this.panel() === 'closing') this.closed();
+  }
+
+  private show(pushHistory: boolean): void {
+    this.origin.set(this.bubbleCentre());
+    this.savedScroll = scrollY;
+    if (pushHistory) {
+      const state = (history.state as Record<string, unknown> | null) ?? {};
+      history.pushState({ ...state, [HISTORY_FLAG]: true }, '');
+    }
+    this.panel.set(reducedMotion() ? 'open' : 'opening');
+  }
+
+  private hide(): void {
+    this.origin.set(this.bubbleCentre());
+    if (reducedMotion() || this.panel() === 'opening') this.closed();
+    else this.panel.set('closing');
+  }
+
+  /** Gone: the page underneath is back where it was. */
+  private closed(): void {
+    this.panel.set('closed');
+    const y = this.savedScroll;
+    this.savedScroll = null;
+    if (y === null) return;
+    // After the page can scroll again (and after anything else reacting to Back).
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollTo({ top: y })));
+  }
+
+  private bubbleCentre(): { x: number; y: number } {
+    const p = this.pos();
+    const x = p.side === 'left' ? 16 + SIZE / 2 : innerWidth - 16 - SIZE / 2;
+    return { x, y: innerHeight - p.bottom - SIZE / 2 };
+  }
+
+  // ------------------------------------------------------------- dragging
 
   protected down(e: PointerEvent): void {
     if (e.button !== 0) return;
@@ -255,7 +486,8 @@ export class ChatBubble {
     this.drag.set(null);
     if (this.overClose()) {
       this.overClose.set(false);
-      this.closed.set(true);
+      this.hidden.set(true);
+      this.notify.undoable('Chat bubble hidden', () => this.hidden.set(false));
       return;
     }
     const next: Position = {
@@ -270,25 +502,10 @@ export class ChatBubble {
     }
   }
 
-  protected cancel(): void {
+  protected cancelDrag(): void {
     this.start = null;
     this.drag.set(null);
     this.overClose.set(false);
-  }
-
-  protected open(): void {
-    const el = document.querySelector('app-chat-bubble .bubble');
-    const r = el?.getBoundingClientRect();
-    if (!r || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      void this.router.navigate(['/chat', 'general']);
-      return;
-    }
-    this.growing.set({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-  }
-
-  protected async grown(): Promise<void> {
-    await this.router.navigate(['/chat', 'general']);
-    this.growing.set(null);
   }
 
   /** The × sits at the bottom centre, as high as the bubble's default spot. */
@@ -300,6 +517,10 @@ export class ChatBubble {
     const cy = r.top + r.height / 2;
     return Math.hypot(x + SIZE / 2 - cx, y + SIZE / 2 - cy) < CLOSE_RADIUS;
   }
+}
+
+function reducedMotion(): boolean {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function clamp(v: number, min: number, max: number): number {
