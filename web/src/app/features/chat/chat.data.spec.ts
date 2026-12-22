@@ -41,31 +41,9 @@ describe('chat send identity', () => {
     await expect(
       chat.sendLocation('alice', 'room', { lat: 0, lng: 0, acc: 0 }, null, 'id'),
     ).rejects.toBeInstanceOf(ChatSessionChanged);
+    await expect(chat.clearChannel('room', 'alice')).rejects.toBeInstanceOf(ChatSessionChanged);
     await expect(chat.edit('alice', 'id', 'edited')).rejects.toBeInstanceOf(ChatSessionChanged);
     expect(requests).toHaveLength(0);
-  });
-
-  it('keeps keys, envelopes and another account’s drafts out of scheduling', async () => {
-    const { chat, requests } = setup();
-    const time = new Date(Date.now() + 60000);
-    await expect(chat.schedule('alice', 'room', 'draft', time, [])).rejects.toBeInstanceOf(
-      ChatSessionChanged,
-    );
-    await expect(
-      chat.schedule('bob', 'room', 'ggkey1.' + 'a'.repeat(43), time, []),
-    ).rejects.toThrow('Cannot schedule');
-    await expect(
-      chat.schedule(
-        'bob',
-        'room',
-        'ggenc1.a..' + 'b'.repeat(16) + '.a.' + 'c'.repeat(22),
-        time,
-        [],
-      ),
-    ).rejects.toThrow('Cannot schedule');
-    expect(requests).toHaveLength(0);
-    await chat.schedule('bob', 'room', 'later', time, []);
-    expect(requests[0].get('Authorization')).toBe('Bearer bob-test-token');
   });
 
   it('keeps legacy scheduled messages with the original account', async () => {
@@ -129,4 +107,113 @@ describe('chat send identity', () => {
     await expect(chat.edit('bob', 'id', key)).rejects.toThrow('Share keys outside');
     expect(requests).toHaveLength(0);
   });
+});
+
+describe('realtime chat updates', () => {
+  function realtime() {
+    type Update = { eventType: 'UPDATE'; new: Record<string, unknown> };
+    let dispatch = (_event: Update) => {};
+    const channel = {
+      on: vi.fn((_binding, _filter, callback) => {
+        dispatch = callback;
+        return channel;
+      }),
+      subscribe: vi.fn(() => channel),
+    };
+    const builder = {
+      select: vi.fn(() => builder),
+      eq: vi.fn((_column: string, _value: string) => builder),
+      maybeSingle: vi.fn<() => Promise<{ data: unknown; error: unknown }>>(),
+    };
+    const injector = Injector.create({
+      providers: [
+        {
+          provide: SUPABASE,
+          useValue: { channel: () => channel, from: () => builder, removeChannel: vi.fn() },
+        },
+      ],
+    });
+    const chat = runInInjectionContext(injector, () => new ChatData());
+    const next = vi.fn();
+    const status = vi.fn();
+    const sub = chat.channelChanges('room', status).subscribe(next);
+    return {
+      status,
+      update: (row: Update['new']) => dispatch({ eventType: 'UPDATE', new: row }),
+      builder,
+      next,
+      sub,
+    };
+  }
+  it('rehydrates a partial row after pinning a sealed message', async () => {
+    const { update, builder, next, sub } = realtime();
+    const row = { id: 'm', pinned_at: 'now', payload: { sealed: 'ciphertext' } };
+    builder.maybeSingle.mockResolvedValue({ data: row, error: null });
+    update({ id: row.id, pinned_at: row.pinned_at });
+    expect(next).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(next).toHaveBeenCalledWith(row));
+    expect(builder.eq.mock.calls).toEqual([
+      ['channel_id', 'room'],
+      ['id', 'm'],
+    ]);
+    sub.unsubscribe();
+  });
+  it('retries a failed row read without declaring the subscription disconnected', async () => {
+    vi.useFakeTimers();
+    const { update, builder, next, sub, status } = realtime();
+    try {
+      const row = { id: 'm', payload: { sealed: 'message' } };
+      builder.maybeSingle
+        .mockResolvedValueOnce({ data: null, error: { message: 'unavailable' } })
+        .mockResolvedValueOnce({ data: row, error: null });
+      update({ id: 'm', pinned_at: 'now' });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(status).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledWith(row);
+    } finally {
+      sub.unsubscribe();
+      vi.useRealTimers();
+    }
+  });
+  it('ignores a pending refetch result when a newer row arrives', async () => {
+    const { update, builder, next, sub } = realtime();
+    let resolve!: (result: { data: unknown; error: null }) => void;
+    const request = new Promise<{ data: unknown; error: null }>((done) => {
+      resolve = done;
+    });
+    builder.maybeSingle.mockReturnValue(request);
+    update({ id: 'm', pinned_at: 'now', payload: null });
+    const deleted = { id: 'm', deleted_at: 'later', payload: {} };
+    update(deleted);
+    resolve({
+      data: { id: 'm', pinned_at: 'now', payload: { sealed: 'ciphertext' } },
+      error: null,
+    });
+    await request;
+    expect(next.mock.calls).toEqual([[deleted]]);
+    sub.unsubscribe();
+  });
+});
+
+it('uses separate media and pagination filters on the same query', async () => {
+  const requests: URL[] = [];
+  const client = createClient('https://example.supabase.co', 'placeholder', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: {
+      fetch: async (url) => {
+        requests.push(new URL(String(url)));
+        return Response.json([]);
+      },
+    },
+  });
+  const injector = Injector.create({ providers: [{ provide: SUPABASE, useValue: client }] });
+  const chat = runInInjectionContext(injector, () => new ChatData());
+  const before = { created_at: '2026-01-01T00:00:00.000Z', id: 'm' };
+  await chat.channelMediaMessages('room', 30, before);
+  const query = requests[0].searchParams;
+  expect(query.getAll('or')).toEqual([
+    '(photos.neq.[],payload->paths->>0.not.is.null)',
+    `(created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id}))`,
+  ]);
+  expect(query.get('order')).toBe('created_at.desc,id.desc');
 });

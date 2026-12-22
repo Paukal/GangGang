@@ -4,7 +4,8 @@ import { ClubService } from '../../core/club.service';
 import { SUPABASE } from '../../core/supabase';
 import { CLUB_TIME_ZONE } from '../../shared/time/club-time';
 import type { Json, Tables } from '../../data/database.types';
-import type { ChatPhoto } from '../chat/chat.data';
+import { ChatData } from '../chat/chat.data';
+import type { ShrunkPhoto } from '../chat/shrink-image';
 
 export type OutMode = 'out' | 'free';
 export type OutAnswer = 'coming' | 'cant';
@@ -30,6 +31,7 @@ export const OUT_ICON: Record<OutMode, string> = { out: '🍻', free: '🙋' };
 export class OutService {
   private readonly supabase = inject(SUPABASE);
   private readonly club = inject(ClubService);
+  private readonly chat = inject(ChatData);
 
   private readonly all = signal<OutStatus[]>([]);
   /** Ticks every 30 s so statuses disappear when their time is up. */
@@ -119,36 +121,45 @@ export class OutService {
     return (data as OutStatus | null) ?? null;
   }
 
-  /** The chat the status is posted in (Meet, else General): photos are uploaded there. */
-  async postChannel(clubId: string): Promise<{ id: string; slug: string } | null> {
-    const { data, error } = await this.supabase
-      .from('chat_channels')
-      .select('id, slug')
-      .eq('club_id', clubId)
-      .in('slug', ['weekly', 'general'])
-      .eq('is_archived', false);
-    if (error) throw error;
-    return data.find((c) => c.slug === 'weekly') ?? data[0] ?? null;
+  async statusPhoto(path: string): Promise<Blob | null> {
+    const { data } = await this.supabase.storage.from('out-photos').download(path);
+    return data;
   }
 
   async start(
     clubId: string,
+    poster: string,
     mode: OutMode,
     note: string,
     minutes: number,
-    photo: ChatPhoto | null,
+    photo: ShrunkPhoto | null,
     tipsy: number | null = null,
     hype: number | null = null,
   ): Promise<OutStatus> {
-    const { data, error } = await this.supabase.rpc('start_out', {
-      p_club_id: clubId,
-      p_mode: mode,
-      p_note: note,
-      p_minutes: minutes,
-      p_photo: (photo as unknown as Json) ?? undefined,
-      p_tipsy: tipsy ?? undefined,
-      p_hype: hype ?? undefined,
-    });
+    let attachment: Json | undefined;
+    if (photo) {
+      // Storage policies require the same poster and club as the status RPC.
+      const path = [clubId, poster, crypto.randomUUID() + '.' + photo.ext].join('/');
+      const { error } = await this.supabase.storage.from('out-photos').upload(path, photo.blob, {
+        contentType: photo.blob.type,
+        upsert: false,
+      });
+      if (error) throw error;
+      attachment = { path, w: photo.width, h: photo.height };
+    }
+    const token = await this.chat.senderAuthorization(poster);
+    const { data, error } = await this.supabase
+      .rpc('start_out', {
+        p_club_id: clubId,
+        p_mode: mode,
+        p_note: note,
+        p_minutes: minutes,
+        p_photo: attachment,
+        p_tipsy: tipsy ?? undefined,
+        p_hype: hype ?? undefined,
+        p_mirror: false,
+      })
+      .setHeader('Authorization', token);
     if (error) throw error;
     await this.load(clubId);
     return { ...(data as Tables<'out_statuses'>), responses: [] };

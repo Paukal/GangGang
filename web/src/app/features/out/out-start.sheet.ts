@@ -7,7 +7,6 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
-import { ChatData, type ChatPhoto } from '../chat/chat.data';
 import { shrinkPhoto, type ShrunkPhoto } from '../chat/shrink-image';
 import { DrunkMeter } from './drunk-meter';
 import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.service';
@@ -152,7 +151,10 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
       }
     </div>
 
-    <p class="hint">Everyone in the club gets a notification, and it's posted in the Meet chat.</p>
+    <p class="hint">
+      The whole club can see your note and photo. Statuses aren't end-to-end encrypted. Your note
+      may appear in notifications.
+    </p>
     <div class="actions">
       <button mat-button type="button" (click)="ref.dismiss()">Cancel</button>
       <button mat-flat-button type="button" [disabled]="posting()" (click)="post()">
@@ -316,9 +318,8 @@ import { OUT_DURATIONS, OutService, type OutMode, type OutStatus } from './out.s
 export class OutStartSheet {
   protected readonly ref = inject<MatBottomSheetRef<OutStartSheet, OutStatus>>(MatBottomSheetRef);
   private readonly outs = inject(OutService);
-  private readonly chat = inject(ChatData);
   private readonly club = inject(ClubService);
-  private readonly auth = inject(AuthService);
+  private readonly poster = inject(AuthService).user()?.id;
   private readonly notify = inject(NotifyService);
 
   protected readonly durations = OUT_DURATIONS;
@@ -359,29 +360,17 @@ export class OutStartSheet {
 
   protected async post(): Promise<void> {
     const clubId = this.club.clubId();
-    const me = this.auth.user()?.id;
+    const me = this.poster;
     if (!clubId || !me || this.posting()) return;
     this.posting.set(true);
     try {
-      let photo: ChatPhoto | null = null;
-      if (this.photo) {
-        const channel = await this.outs.postChannel(clubId);
-        if (!channel) throw new Error('There is no Meet chat to post the photo in.');
-        const path = await this.chat.uploadPhoto(
-          clubId,
-          channel.id,
-          me,
-          this.photo.blob,
-          this.photo.ext,
-        );
-        photo = { path, w: this.photo.width, h: this.photo.height };
-      }
       const status = await this.outs.start(
         clubId,
+        me,
         this.mode(),
         this.note,
         this.minutes(),
-        photo,
+        this.photo,
         this.tipsy(),
         this.hype(),
       );

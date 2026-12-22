@@ -12,16 +12,17 @@ import {
   Component,
   DestroyRef,
   computed,
-  inject,
-  signal,
   effect,
-  untracked,
+  inject,
+  linkedSignal,
+  signal,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName } from '../../core/club.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { MembersData, type MemberRow } from '../members/members.data';
@@ -31,6 +32,7 @@ import { PageState } from '../../shared/ui/page-state';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
+import { SealedChatService } from './sealed-chat.service';
 import { OnlineNow } from './online-now';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 
@@ -491,6 +493,8 @@ export class ChatListPage {
   private readonly dialog = inject(MatDialog);
   private readonly sheet = inject(MatBottomSheet);
   private readonly data = inject(ChatData);
+  private readonly auth = inject(AuthService);
+  private readonly secure = inject(SealedChatService);
 
   /** Long-press a channel: mark read/unread, mute. */
   protected actions(c: ChannelOverview): void {
@@ -566,26 +570,34 @@ export class ChatListPage {
     );
   });
 
-  // ------------------------------------------------------------- drafts
-  /** What I started typing and didn't send, per chat (saved on this device by the chat). */
-  protected readonly drafts = signal<ReadonlyMap<string, string>>(new Map());
-  private readDrafts(): void {
-    const map = new Map<string, string>();
-    // Drafts are saved per account: "gg-draft:<my id>:<chat id>".
-    const me = this.club.membership()?.user_id;
-    const prefix = me ? `gg-draft:${me}:` : null;
-    try {
-      for (let i = 0; prefix && i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key?.startsWith(prefix)) continue;
-        const text = localStorage.getItem(key)?.trim();
-        if (text) map.set(key.slice(prefix.length), text.replace(/\s+/g, ' ').slice(0, 120));
-      }
-    } catch {
-      // Storage blocked: no drafts to show.
-    }
-    this.drafts.set(map);
+  private readonly draftOwner = computed(() => {
+    const user = this.auth.user()?.id;
+    const membership = this.club.membership();
+    return user && membership?.user_id === user && this.club.hasAccess()
+      ? { user, club: membership.club_id, revision: this.secure.revision() }
+      : null;
+  });
+  private readonly draftRefresh = signal(0);
+  // Reset decrypted previews as soon as the account, club or keys change.
+  private readonly drafts = linkedSignal({
+    source: this.draftOwner,
+    computation: (): ReadonlyMap<string, string> => new Map(),
+  });
+
+  private async readDrafts(user: string, channels: ChannelOverview[]) {
+    const previews = new Map<string, string>();
+    await Promise.all(
+      channels
+        .filter((c) => !c.is_archived && (c.visibility === 'everyone' || c.is_member))
+        .map(async (c) => {
+          const draft = await this.secure.readDraft(user, c.id).catch(() => '');
+          const text = draft.trim().replace(/\s+/g, ' ').slice(0, 120);
+          if (text) previews.set(c.id, text);
+        }),
+    );
+    return previews;
   }
+
   protected draftOf(channelId: string): string | null {
     return this.drafts().get(channelId) ?? null;
   }
@@ -653,13 +665,25 @@ export class ChatListPage {
 
   constructor() {
     void this.chat.refresh();
-    // Again once my account is known (drafts are saved per account).
-    effect(() => {
-      this.club.membership();
-      untracked(() => this.readDrafts());
+    effect((onCleanup) => {
+      const owner = this.draftOwner();
+      const channels = this.chat.channels();
+      const refresh = this.draftRefresh();
+      if (!owner || !channels) return;
+      let active = true;
+      onCleanup(() => (active = false));
+      void this.readDrafts(owner.user, channels).then((previews) => {
+        if (
+          active &&
+          this.draftOwner() === owner &&
+          this.chat.channels() === channels &&
+          this.draftRefresh() === refresh
+        )
+          this.drafts.set(previews);
+      });
     });
     const onVisible = () => {
-      if (document.visibilityState === 'visible') this.readDrafts();
+      if (document.visibilityState === 'visible') this.draftRefresh.update((value) => value + 1);
     };
     document.addEventListener('visibilitychange', onVisible);
     inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));

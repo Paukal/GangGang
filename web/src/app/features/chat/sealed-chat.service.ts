@@ -1,0 +1,780 @@
+import { chatNow } from './chat-clock';
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import { SUPABASE } from '../../core/supabase';
+import { AuthService } from '../../core/auth.service';
+import type { Json } from '../../data/database.types';
+import { ChatData, ChatRetryExpired, ChatSessionChanged, type Message } from './chat.data';
+import type { Identity, PublicKeys, Roster, Binding } from './sealed.crypto';
+import type { ShrunkPhoto } from './shrink-image';
+import type { ShrunkVideo } from './shrink-video';
+import type { VoiceClip } from './voice-recorder';
+import { containsChatKey } from './encrypted-text';
+
+export interface KeyStatus {
+  registered: boolean;
+  expected: string | null;
+  unlocked: boolean;
+  fingerprint: string | null;
+  peers: { user: string; fingerprint: string | null; verified: boolean; changed: boolean }[];
+}
+
+export interface MediaInput {
+  photo?: ShrunkPhoto;
+  video?: ShrunkVideo;
+  audio?: VoiceClip;
+}
+
+interface FileInfo {
+  path: string;
+  key: string;
+  mime: string;
+  w: number;
+  h: number;
+  duration?: number;
+  poster?: string;
+  peaks?: string;
+}
+interface KeyVersion<T> {
+  value: T;
+  print: string;
+  retired?: number;
+}
+
+export interface Opened {
+  earlierKey?: boolean;
+  unverified?: boolean;
+  text: string;
+  files: FileInfo[];
+  size: number | null;
+}
+export interface SealedPayload {
+  sealed: string;
+  paths: string[];
+  roster: Directory;
+  deadline: number;
+}
+export function isSealed(row: Message): boolean {
+  return (
+    row.kind === 'user' && typeof (row.payload as { sealed?: unknown } | null)?.sealed === 'string'
+  );
+}
+
+type Directory = Record<string, PublicKeys | null>;
+type Backup = { keys: PublicKeys; backup: string };
+// Identities belong to accounts. First use records continuity, never verification.
+const pinId = (user: string, peer: string) => ['peer', user, peer];
+const verifiedId = (user: string, peer: string) => ['verified', user, peer];
+const filePath = (b: Binding, index: number) =>
+  [b.channel_id, b.sender_id, b.client_id, index + '.bin'].join('/');
+const mimePattern =
+  /^(image\/(webp|jpeg)|video\/(mp4|webm|quicktime)|audio\/(mp4|webm|ogg|x-m4a))$/;
+
+// IndexedDB can structured-clone nonextractable CryptoKeys. Never serialize private keys
+// or the recovery code to the outbox, localStorage or application logs.
+@Injectable({ providedIn: 'root' })
+export class ChatKeyStore {
+  private db?: Promise<IDBDatabase>;
+  private database() {
+    return (this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('gg-chat-keys', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('keys');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    }));
+  }
+
+  private async request<T>(
+    mode: IDBTransactionMode,
+    run: (s: IDBObjectStore) => IDBRequest,
+  ): Promise<T> {
+    const db = await this.database();
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction('keys', mode);
+      const req = run(tx.objectStore('keys'));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  // Keep old keys for reading history on this browser. Only the current
+  // version may be used for sending. Rotation is atomic across tabs.
+  async remember<T>(key: string[], value: T, print: string, generation?: number) {
+    const db = await this.database();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('keys', 'readwrite');
+      const store = tx.objectStore('keys');
+      const versionKey = ['generation', key[1]];
+      const version = generation === undefined ? undefined : store.get(versionKey);
+      const previous = store.get(key);
+      previous.onsuccess = () => {
+        if (generation !== undefined) {
+          if ((version?.result ?? 0) !== generation) {
+            reject(new Error('Local chat keys changed. Refresh first.'));
+            tx.abort();
+            return;
+          }
+          store.put(generation + 1, versionKey);
+        }
+        const versions: KeyVersion<T>[] = previous.result ?? [];
+        if (versions[0]?.print === print) return;
+        if (versions.length) versions[0].retired = Date.now();
+        store.put([{ value, print }, ...versions.filter((v) => v.print !== print)], key);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  // Advance the generation even if the key is already absent, so a pending
+  // restore in another tab cannot put it back after Forget completes.
+  async forgetIdentity(user: string) {
+    await this.request('readwrite', (store) => {
+      const key = ['generation', user];
+      const version = store.get(key);
+      version.onsuccess = () => {
+        store.put((version.result ?? 0) + 1, key);
+        store.delete(['identity', user]);
+      };
+      return version;
+    });
+  }
+
+  async deleteMatching(key: string[], expected: string) {
+    await this.request('readwrite', (store) => {
+      const current = store.get(key);
+      current.onsuccess = () => {
+        if (current.result === expected) store.delete(key);
+      };
+      return current;
+    });
+  }
+
+  async putIfMissing(key: string[], value: unknown) {
+    await this.request('readwrite', (store) => {
+      const current = store.get(key);
+      current.onsuccess = () => {
+        if (current.result === undefined) store.add(value, key);
+      };
+      return current;
+    });
+  }
+
+  // Ciphertext from an uncommitted upload is unreadable from Storage by
+  // design. Keep a bounded local copy beside the encrypted outbox.
+  async pruneUploads() {
+    await this.request('readwrite', (store) => {
+      const cursor = store.openCursor(IDBKeyRange.bound(['upload'], ['upload', []]));
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        if (!(item.value.expires > Date.now())) item.delete();
+        item.continue();
+      };
+      return cursor;
+    });
+  }
+
+  async current<T>(key: string[]) {
+    return (await this.get<KeyVersion<T>[]>(key))?.[0]?.value;
+  }
+  get<T>(key: string[]) {
+    return this.request<T | undefined>('readonly', (s) => s.get(key));
+  }
+  put(key: string[], value: unknown) {
+    return this.request<void>('readwrite', (s) => s.put(value, key));
+  }
+  delete(key: string[]) {
+    return this.request<void>('readwrite', (s) => s.delete(key));
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class SealedChatService {
+  private readonly auth = inject(AuthService);
+  private readonly data = inject(ChatData);
+  private readonly db = inject(SUPABASE);
+  private readonly store = inject(ChatKeyStore);
+  readonly revision = signal(0);
+  // Readers can mount before the first roster lookup finishes.
+  readonly readerRevision = signal(0);
+  private readonly snapshots = new WeakMap<
+    KeyStatus,
+    { user: string; channel: string; directory: Directory }
+  >();
+  private readonly directories = new Map<string, Directory>();
+
+  // Other tabs may still have a decrypted file or an open viewer. Broadcast
+  // only an invalidation, never key material. Frozen pages recheck on resume.
+  private readonly changes =
+    typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('gg-chat-keys');
+  private keyMarker() {
+    try {
+      return localStorage.getItem('gg-chat-keys-version');
+    } catch {
+      return undefined;
+    }
+  }
+  private seen = this.keyMarker();
+  constructor() {
+    if (typeof indexedDB !== 'undefined') void this.store.pruneUploads().catch(() => {});
+    const invalidate = () => {
+      this.seen = this.keyMarker();
+      this.revision.update((v) => v + 1);
+    };
+    const resume = () => {
+      if (document.visibilityState !== 'visible') return;
+      const marker = this.keyMarker();
+      if (marker === undefined || marker !== this.seen) invalidate();
+    };
+    this.changes?.addEventListener('message', invalidate);
+    document.addEventListener('visibilitychange', resume);
+    inject(DestroyRef).onDestroy(() => {
+      this.changes?.close();
+      document.removeEventListener('visibilitychange', resume);
+    });
+  }
+
+  private changed() {
+    try {
+      this.seen = crypto.randomUUID();
+      localStorage.setItem('gg-chat-keys-version', this.seen);
+    } catch {
+      /* BroadcastChannel also works when localStorage is unavailable. */
+    }
+    this.revision.update((v) => v + 1);
+    this.changes?.postMessage('changed');
+  }
+
+  private check(user: string) {
+    if (!user || this.auth.user()?.id !== user) throw new ChatSessionChanged();
+  }
+  private async authorization(user: string) {
+    this.check(user);
+    const token = await this.data.senderAuthorization(user);
+    this.check(user);
+    return token;
+  }
+  private identity(user: string) {
+    this.check(user);
+    return this.store.current<Identity>(['identity', user]);
+  }
+  private async backup(user: string): Promise<Backup | null> {
+    const token = await this.authorization(user);
+    const { data, error } = await this.db.rpc('chat_key_backup').setHeader('Authorization', token);
+    if (error) throw error;
+    this.check(user);
+    return data as unknown as Backup | null;
+  }
+
+  private async identityGuard(user: string) {
+    this.check(user);
+    const revision = this.revision();
+    const marker = this.keyMarker();
+    const checkCurrent = () => {
+      this.check(user);
+      if (this.revision() !== revision || this.keyMarker() !== marker)
+        throw new Error('Local chat keys changed. Refresh first.');
+    };
+    const generation = (await this.store.get<number>(['generation', user])) ?? 0;
+    checkCurrent();
+    return { generation, checkCurrent };
+  }
+
+  async prepare(user: string, expected: string | null) {
+    const { generation, checkCurrent } = await this.identityGuard(user);
+    const previous = await this.backup(user);
+    const { createIdentity, fingerprint, rotationHash } = await import('./sealed.crypto');
+    if ((previous ? await fingerprint(user, previous.keys) : null) !== expected)
+      throw new Error('Keys changed. Refresh first.');
+    const replacementSecret = async () => {
+      if (!previous) return undefined;
+      const current = await this.identity(user);
+      if (!current?.rotationSecret || (await fingerprint(user, current.keys)) !== expected)
+        throw new Error('Restore your current chat key or replace it from a device that has it.');
+      return current.rotationSecret;
+    };
+    await replacementSecret();
+    const { identity, backup, code } = await createIdentity(user);
+    const [hash, print] = await Promise.all([
+      rotationHash(identity.rotationSecret),
+      fingerprint(user, identity.keys),
+    ]);
+    checkCurrent();
+    return {
+      code,
+      save: async () => {
+        checkCurrent();
+        const token = await this.authorization(user);
+        const proof = await replacementSecret();
+        checkCurrent();
+        const { error } = await this.db
+          .rpc('chat_key_set', {
+            p_keys: identity.keys as unknown as Json,
+            p_backup: backup,
+            p_rotation_hash: hash,
+            ...(previous
+              ? { p_expected: previous.keys as unknown as Json, p_rotation_secret: proof }
+              : {}),
+          })
+          .setHeader('Authorization', token);
+        if (error) throw error;
+        checkCurrent();
+        await this.store.remember(['identity', user], identity, print, generation);
+        this.changed();
+      },
+    };
+  }
+
+  async restore(user: string, code: string) {
+    const { generation, checkCurrent } = await this.identityGuard(user);
+    const saved = await this.backup(user);
+    if (!saved) throw new Error('No recovery available.');
+    const { restoreIdentity, fingerprint } = await import('./sealed.crypto');
+    const identity = await restoreIdentity(user, saved.keys, saved.backup, code.trim());
+    const print = await fingerprint(user, identity.keys);
+    checkCurrent();
+    await this.store.remember(['identity', user], identity, print, generation);
+    this.changed();
+  }
+
+  async forget(user: string) {
+    this.check(user);
+    await this.store.forgetIdentity(user);
+    this.changed();
+  }
+
+  async hasLocalKeys(user: string): Promise<boolean> {
+    const identity = await this.identity(user);
+    this.check(user);
+    return !!identity;
+  }
+
+  async inspect(user: string, channel: string): Promise<KeyStatus> {
+    const token = await this.authorization(user);
+    const { data, error } = await this.db
+      .rpc('chat_key_roster', { p_channel_id: channel })
+      .setHeader('Authorization', token);
+    if (error) throw error;
+    const directory = data as unknown as Directory;
+    if (!directory || !Object.hasOwn(directory, user)) throw new Error('Missing chat membership');
+    const { fingerprint } = await import('./sealed.crypto');
+    const own = await this.identity(user);
+    const local = own ? await fingerprint(user, own.keys) : null;
+    const registered = directory[user];
+    const unlocked = !!registered && local === (await fingerprint(user, registered));
+    const previous = this.directories.get(user + ':' + channel);
+    let learned = false;
+    const peers = await Promise.all(
+      Object.keys(directory)
+        .filter((id) => id !== user)
+        .sort()
+        .map(async (peer) => {
+          const keys = directory[peer];
+          const print = keys ? await fingerprint(peer, keys) : null;
+          const id = pinId(user, peer);
+          let pin = await this.store.current<PublicKeys>(id);
+          if (unlocked && !pin && keys && print) {
+            // Concurrent first reads must never replace a previously seen key.
+            this.check(user);
+            await this.store.putIfMissing(id, [{ value: keys, print }]);
+            pin = await this.store.current<PublicKeys>(id);
+            learned = true;
+          }
+          if (pin && keys && !previous?.[peer]) learned = true;
+          const changed = !!pin && !!print && (await fingerprint(peer, pin)) !== print;
+          const verified =
+            !!pin &&
+            !!print &&
+            !changed &&
+            (await this.store.get<string>(verifiedId(user, peer))) === print;
+          return { user: peer, fingerprint: print, verified, changed };
+        }),
+    );
+    this.check(user);
+    if (learned) this.readerRevision.update((v) => v + 1);
+    this.directories.set(user + ':' + channel, directory);
+    const status = {
+      registered: !!registered,
+      expected: registered ? await fingerprint(user, registered) : null,
+      unlocked,
+      fingerprint: unlocked ? local : null,
+      peers,
+    };
+    this.snapshots.set(status, { user, channel, directory });
+    return status;
+  }
+
+  async verify(user: string, peer: string, print: string, channel: string) {
+    const dir = this.directories.get(user + ':' + channel);
+    const keys = dir?.[peer];
+    const { fingerprint } = await import('./sealed.crypto');
+    if (!keys || peer === user || (await fingerprint(peer, keys)) !== print)
+      throw new Error('Key changed');
+    this.check(user);
+    await this.store.remember(pinId(user, peer), keys, print);
+    await this.store.put(verifiedId(user, peer), print);
+    this.changed();
+  }
+
+  // The server compares the complete roster again at dispatch, including offline retries.
+  private async recipients(user: string, channel: string, status: KeyStatus) {
+    const identity = await this.identity(user);
+    // A concurrent dialog or roster refresh must never expand a confirmed audience.
+    const snapshot = this.snapshots.get(status);
+    if (!snapshot || snapshot.user !== user || snapshot.channel !== channel)
+      throw new Error('Refresh chat keys');
+    const { directory } = snapshot;
+    if (!identity || !directory?.[user]) throw new Error('Set up encryption first');
+    const { fingerprint } = await import('./sealed.crypto');
+    const roster: Roster = Object.create(null);
+    for (const [id, keys] of Object.entries(directory)) {
+      if (!keys) continue;
+      const pin =
+        user === id ? identity.keys : await this.store.current<PublicKeys>(pinId(user, id));
+      if (!pin || (await fingerprint(id, pin)) !== (await fingerprint(id, keys)))
+        throw new Error('Check the chat keys');
+      roster[id] = keys;
+    }
+    this.check(user);
+    // The full snapshot travels to the RPC. A registration while sending
+    // invalidates this envelope even when the member had no key at first.
+    return { identity, roster, directory };
+  }
+
+  async encrypt(
+    binding: Binding,
+    text: string,
+    media: MediaInput[],
+    size: number | null,
+    timer: number | null,
+    status: KeyStatus,
+  ): Promise<SealedPayload> {
+    if (containsChatKey(text) || (!text.trim() && !media.length) || media.length > 2)
+      throw new Error('Invalid message');
+    const user = binding.sender_id;
+    const { identity, roster, directory } = await this.recipients(user, binding.channel_id, status);
+    const { sealMessage, sealFile } = await import('./sealed.crypto');
+    const files: FileInfo[] = [];
+    const encrypted: Blob[] = [];
+    for (const [index, pick] of media.entries()) {
+      const input = pick.audio ?? pick.video ?? pick.photo!;
+      const video = pick.video,
+        audio = pick.audio;
+      const mime = input.blob.type.split(';')[0].toLowerCase();
+      if (!mimePattern.test(mime)) throw new Error('Unsupported media');
+      const path = filePath(binding, index);
+      const { key, blob } = await sealFile(input.blob, path);
+      await this.authorization(user);
+      encrypted.push(blob);
+      const { error } = await this.db.storage
+        .from('chat-sealed')
+        .upload(path, blob, { contentType: 'application/octet-stream', upsert: false });
+      if (error) throw error;
+      files.push({
+        path,
+        key,
+        mime,
+        w: video?.width ?? pick.photo?.width ?? 0,
+        h: video?.height ?? pick.photo?.height ?? 0,
+        duration: audio?.duration ?? video?.duration,
+        poster: video?.poster,
+        peaks: audio?.peaks,
+      });
+    }
+    this.check(user);
+    validateContent({ text, files, size }, binding);
+    const sealed = await sealMessage(identity, roster, binding, { text, files, size });
+    this.check(user);
+    const expires = Date.now() + (timer ?? 3 * 86400) * 1000;
+    await Promise.all(
+      files.map((file, i) =>
+        this.store.put(['upload', user, file.path], { blob: encrypted[i], expires }),
+      ),
+    );
+    this.check(user);
+    return {
+      sealed,
+      roster: directory,
+      paths: files.map((f) => f.path),
+      deadline: chatNow() + (timer ?? 86400) * 1000,
+    };
+  }
+
+  releaseUploads(row: Message) {
+    if (!row.sender_id || !row.client_id || !isSealed(row)) return;
+    const paths = (row.payload as unknown as SealedPayload).paths;
+    if (!Array.isArray(paths)) return;
+    for (const path of paths) {
+      void this.store.delete(['upload', row.sender_id, path]).catch(() => {
+        /* Pruned on next startup. */
+      });
+    }
+  }
+
+  async recover(user: string, row: Message): Promise<{ text: string; media: MediaInput[] }> {
+    if (user !== row.sender_id) throw new ChatSessionChanged();
+    const item = await this.open(user, row);
+    const media = await Promise.all(
+      item.files.map(async (file): Promise<MediaInput> => {
+        const blob = await this.download(user, file);
+        if (file.mime.startsWith('audio/'))
+          return {
+            audio: {
+              blob,
+              duration: file.duration!,
+              peaks: file.peaks!,
+              ext: file.mime === 'audio/webm' ? 'webm' : file.mime === 'audio/ogg' ? 'ogg' : 'm4a',
+            },
+          };
+        const dimensions = { blob, width: file.w, height: file.h };
+        if (file.mime.startsWith('video/'))
+          return {
+            video: {
+              ...dimensions,
+              duration: file.duration!,
+              poster: file.poster!,
+              ext: file.mime === 'video/webm' ? 'webm' : 'mp4',
+            },
+          };
+        return { photo: { ...dimensions, ext: file.mime === 'image/webp' ? 'webp' : 'jpg' } };
+      }),
+    );
+    this.check(user);
+    return { text: item.text, media };
+  }
+
+  // Serializing saves also prevents a slow encryption from restoring a sent draft.
+  private drafts = Promise.resolve();
+  saveDraft(user: string, channel: string, text: string) {
+    const key = ['draft', user, channel];
+    this.drafts = this.drafts
+      .then(async () => {
+        if (!text.trim() || containsChatKey(text)) return this.store.delete(key);
+        const identity = await this.identity(user);
+        if (!identity) return;
+        const { sealMessage } = await import('./sealed.crypto');
+        const body = await sealMessage(
+          identity,
+          { [user]: identity.keys },
+          { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null },
+          { text },
+        );
+        await this.store.put(key, body);
+      })
+      .catch(() => {
+        /* Never fall back to a plaintext draft. */
+      });
+  }
+
+  // Capture the exact ciphertext when Send is tapped. A later edit (even
+  // from another tab) has fresh ciphertext and survives the atomic delete.
+  submittedDraft(user: string, channel: string, text: string) {
+    const key = ['draft', user, channel];
+    return this.drafts
+      .then(async () => {
+        const body = await this.store.get<string>(key);
+        if (body && (await this.decryptDraft(user, channel, body)) === text) return body;
+        return undefined;
+      })
+      .catch(() => undefined);
+  }
+
+  clearSubmittedDraft(user: string, channel: string, ciphertext: string) {
+    this.drafts = this.drafts
+      .then(() => this.store.deleteMatching(['draft', user, channel], ciphertext))
+      .catch(() => {
+        /* Draft persistence is optional. */
+      });
+    return this.drafts;
+  }
+
+  // A definite refusal returns ownership to the editor. Never replace a draft
+  // another tab wrote while this request was pending.
+  restoreRefusedDraft(user: string, channel: string, ciphertext: string) {
+    this.drafts = this.drafts
+      .then(() => this.store.putIfMissing(['draft', user, channel], ciphertext))
+      .catch(() => {
+        /* The editor retains the unsent text. */
+      });
+    return this.drafts;
+  }
+
+  async readDraft(user: string, channel: string): Promise<string> {
+    await this.drafts;
+    const body = await this.store.get<string>(['draft', user, channel]);
+    return body ? this.decryptDraft(user, channel, body) : '';
+  }
+  private async decryptDraft(user: string, channel: string, body: string) {
+    this.check(user);
+    const revision = this.revision();
+    const marker = this.keyMarker();
+    const identities = await this.store.get<KeyVersion<Identity>[]>(['identity', user]);
+    if (!identities?.length) throw new Error('Restore your key');
+    const binding = { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null };
+    const { openMessage } = await import('./sealed.crypto');
+    for (const { value: identity } of identities) {
+      let text: unknown;
+      try {
+        const value = (await openMessage(identity, user, identity.keys, binding, body)) as {
+          text?: unknown;
+        } | null;
+        text = value?.text;
+      } catch {
+        continue;
+      }
+      this.check(user);
+      if (revision !== this.revision() || marker !== this.keyMarker())
+        throw new Error('Keys changed. Refresh first.');
+      if (typeof text === 'string') return text;
+    }
+    throw new Error('Cannot open this draft');
+  }
+
+  async deliver(row: Message, stillQueued?: () => boolean): Promise<Message | null> {
+    if (!isSealed(row) || !row.sender_id || !row.client_id)
+      throw new Error('Expected encrypted message');
+    const { sealed, roster, paths, deadline } = row.payload as unknown as SealedPayload;
+    const token = await this.authorization(row.sender_id);
+    if (stillQueued && !stillQueued()) return null;
+    if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
+    const { data, error, status } = await this.db
+      .rpc('send_sealed_message', {
+        p_channel_id: row.channel_id,
+        p_client_id: row.client_id,
+        p_envelope: sealed,
+        p_roster: roster as unknown as Json,
+        p_deadline: new Date(deadline).toISOString(),
+        p_paths: paths,
+        p_reply_to: row.reply_to ?? undefined,
+        p_expires_in: row.expires_at
+          ? Math.round((Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000)
+          : undefined,
+      })
+      .setHeader('Authorization', token);
+    if (error?.code === 'P7501') throw new ChatRetryExpired();
+    if (error) throw Object.assign(error, { status });
+    return data as Message;
+  }
+
+  async open(user: string, row: Message): Promise<Opened> {
+    const { sender_id, client_id, channel_id, reply_to } = row;
+    if (!sender_id || !client_id || row.deleted_at || !isSealed(row))
+      throw new Error('Unavailable');
+    this.check(user);
+    const identities = await this.store.get<KeyVersion<Identity>[]>(['identity', user]);
+    if (!identities?.length) throw new Error('Restore your key');
+    const pins =
+      sender_id === user
+        ? undefined
+        : await this.store.get<KeyVersion<PublicKeys>[]>(pinId(user, sender_id));
+    if (sender_id !== user && !pins?.length) throw new Error('Check chat keys');
+    const verifiedPrint = pins
+      ? await this.store.get<string>(verifiedId(user, sender_id))
+      : undefined;
+    const { sealed } = row.payload as unknown as SealedPayload;
+    // Timed targets are hard-deleted. ON DELETE SET NULL clears the live FK,
+    // while the signed original reply ID must remain usable for decryption.
+    const original = (row.payload as { reply_to?: string | null }).reply_to ?? reply_to;
+    if (reply_to && original !== reply_to) throw new Error('Reply mismatch');
+    const binding = { sender_id, client_id, channel_id, reply_to: original };
+    const { openMessage } = await import('./sealed.crypto');
+    // Never present a message verified under a retired key as a current one.
+    // created_at is server metadata. The previous-key warning is essential.
+    const created = Date.parse(row.created_at);
+    let content: Opened | undefined;
+    verification: for (const own of identities) {
+      if (own.retired && !(created <= own.retired)) continue;
+      for (const pin of pins ?? [{ value: own.value.keys, retired: own.retired }]) {
+        if (pin.retired && !(created <= pin.retired)) continue;
+        try {
+          const opened = (await openMessage(own.value, user, pin.value, binding, sealed)) as Opened;
+          content = {
+            ...opened,
+            earlierKey: !!(own.retired || pin.retired),
+            unverified:
+              !!pins && (!verifiedPrint || !('print' in pin) || pin.print !== verifiedPrint),
+          };
+          break verification;
+        } catch {
+          /* Try the next locally verified historical key. */
+        }
+      }
+    }
+    if (!content) throw new Error('Cannot open this message');
+    validateContent(content, binding);
+    this.check(user);
+    return content;
+  }
+
+  async download(user: string, file: FileInfo) {
+    if (!(await this.identity(user))) throw new Error('Restore your key');
+    const pending = await this.store.get<{ blob: Blob; expires: number }>([
+      'upload',
+      user,
+      file.path,
+    ]);
+    let data: Blob;
+    if (pending && pending.expires > Date.now()) data = pending.blob;
+    else {
+      await this.authorization(user);
+      const downloaded = await this.db.storage.from('chat-sealed').download(file.path);
+      if (downloaded.error) throw downloaded.error;
+      data = downloaded.data;
+    }
+    const { openFile } = await import('./sealed.crypto');
+    const blob = await openFile(data, file.path, file.key, file.mime);
+    if (!(await this.identity(user))) throw new Error('Restore your key');
+    this.check(user);
+    return blob;
+  }
+}
+
+function validateContent(content: Opened, binding: Binding) {
+  if (
+    typeof content.text !== 'string' ||
+    content.text.length > 4000 ||
+    !Array.isArray(content.files) ||
+    content.files.length > 2 ||
+    ![null, 1, 2, 3].includes(content.size)
+  )
+    throw new Error('Invalid message');
+  let videos = 0;
+  for (const [index, file] of content.files.entries()) {
+    if (
+      file.path !== filePath(binding, index) ||
+      typeof file.mime !== 'string' ||
+      !mimePattern.test(file.mime) ||
+      typeof file.key !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(file.key)
+    )
+      throw new Error('Invalid attachment');
+    const audio = file.mime.startsWith('audio/'),
+      video = file.mime.startsWith('video/');
+    if (!audio && ![file.w, file.h].every((n) => Number.isInteger(n) && n > 0 && n <= 10000))
+      throw new Error('Invalid size');
+    if (
+      (audio || video) &&
+      (typeof file.duration !== 'number' ||
+        !Number.isFinite(file.duration) ||
+        file.duration < 0 ||
+        file.duration > (audio ? 125 : 6))
+    )
+      throw new Error('Invalid duration');
+    if (
+      audio &&
+      (content.files.length !== 1 ||
+        typeof file.peaks !== 'string' ||
+        !/^\d{0,64}$/.test(file.peaks))
+    )
+      throw new Error('Invalid voice note');
+    if (video) {
+      if (
+        ++videos > 1 ||
+        typeof file.poster !== 'string' ||
+        file.poster.length > 40000 ||
+        !/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(file.poster)
+      )
+        throw new Error('Invalid poster');
+    } else if (file.poster !== undefined) throw new Error('Unexpected image preview');
+  }
+}

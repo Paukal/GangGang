@@ -23,6 +23,7 @@ export type Channel = Tables<'chat_channels'>;
 /** A chat message (without the server-only `message_preview` helper the types list). */
 export type Message = Omit<Tables<'chat_messages'>, 'message_preview'>;
 export interface ScheduledMessage {
+  status: string;
   id: string;
   body: string;
   send_at: string;
@@ -236,40 +237,19 @@ export class ChatData {
     return data;
   }
 
-  /** My messages waiting to be sent in this chat, soonest first. */
+  /** Only the original sender may review and remove legacy plaintext drafts. */
   async scheduled(channelId: string, senderId: string): Promise<ScheduledMessage[]> {
     const authorization = await this.senderAuthorization(senderId);
     const { data, error } = await this.supabase
       .from('chat_scheduled_messages')
-      .select('id, body, send_at')
+      .select('id, body, send_at, status')
       .eq('channel_id', channelId)
       .eq('user_id', senderId)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'failed'])
       .order('send_at')
       .setHeader('Authorization', authorization);
     if (error) throw error;
     return data;
-  }
-
-  async schedule(
-    senderId: string,
-    channelId: string,
-    body: string,
-    sendAt: Date,
-    mentions: string[],
-  ): Promise<void> {
-    if (containsChatKey(body) || isEncryptedText(body))
-      throw new Error('Cannot schedule keys or encrypted text.');
-    const authorization = await this.senderAuthorization(senderId);
-    const { error } = await this.supabase
-      .rpc('schedule_message', {
-        p_channel_id: channelId,
-        p_body: body,
-        p_send_at: sendAt.toISOString(),
-        p_mentions: mentions,
-      })
-      .setHeader('Authorization', authorization);
-    if (error) throw error;
   }
 
   async cancelScheduled(id: string, senderId: string): Promise<void> {
@@ -304,7 +284,7 @@ export class ChatData {
   /** Messages containing `query` (at least 2 characters), newest first, max 50. */
   async search(clubId: string, query: string, channelId?: string | null): Promise<SearchHit[]> {
     // Search runs as the user types, before a transfer code is complete.
-    if (query.includes(KEY_PREFIX)) return [];
+    if (query.includes(KEY_PREFIX) || query.includes('ggrestore1.')) return [];
     const { data, error } = await this.supabase.rpc('search_messages', {
       p_club_id: clubId,
       p_query: query,
@@ -329,7 +309,7 @@ export class ChatData {
 
   // Check the persisted session, then pin this request to that same token. A subsequent
   // cross-tab sign-in cannot change the sender between the check and the SDK's fetch.
-  private async senderAuthorization(senderId: string): Promise<string> {
+  async senderAuthorization(senderId: string): Promise<string> {
     const {
       data: { session },
       error,
@@ -382,6 +362,19 @@ export class ChatData {
     if (error?.code === 'P7501') throw new ChatRetryExpired();
     if (error) throw error;
     return data as Message;
+  }
+
+  /** Resolve a lost acknowledgement even if the message is outside the loaded page. */
+  async byClientId(channelId: string, senderId: string, clientId: string): Promise<Message | null> {
+    const { data, error } = await this.supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('channel_id', channelId)
+      .eq('sender_id', senderId)
+      .eq('client_id', clientId)
+      .maybeSingle();
+    if (error) throw error;
+    return data;
   }
 
   /** Messages replied to that aren't loaded (older than the loaded page). */
@@ -473,8 +466,11 @@ export class ChatData {
   }
 
   /** Admins: deletes every message (and its files) in the Announcements chat. */
-  async clearChannel(channelId: string): Promise<number> {
-    const { data, error } = await this.supabase.rpc('clear_channel', { p_channel_id: channelId });
+  async clearChannel(channelId: string, userId: string): Promise<number> {
+    const authorization = await this.senderAuthorization(userId);
+    const { data, error } = await this.supabase
+      .rpc('clear_channel', { p_channel_id: channelId })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
     return data ?? 0;
   }
@@ -530,10 +526,13 @@ export class ChatData {
         .upload(path, blob, { contentType: blob.type, upsert: false });
       if (error) throw error;
     }
-    const { error } = await this.supabase.rpc('set_channel_wallpaper', {
-      p_channel_id: channel.id,
-      p_path: path as string,
-    });
+    const authorization = await this.senderAuthorization(userId);
+    const { error } = await this.supabase
+      .rpc('set_channel_wallpaper', {
+        p_channel_id: channel.id,
+        p_path: path as string,
+      })
+      .setHeader('Authorization', authorization);
     if (error) {
       if (path) await this.supabase.storage.from('avatars').remove([path]);
       throw error;
@@ -567,24 +566,29 @@ export class ChatData {
     if (error) throw error;
   }
 
-  /** Messages with photos in a channel, newest first (Channel ⋮ → Media). */
-  async channelPhotos(
+  /** Visual media candidates, including encrypted rows whose media type is private. */
+  async channelMediaMessages(
     channelId: string,
     limit: number,
-    before?: string,
-  ): Promise<{ created_at: string; photos: ChatPhoto[] }[]> {
-    let q = this.supabase
+    before?: Pick<Message, 'created_at' | 'id'>,
+  ): Promise<Message[]> {
+    let query = this.supabase
       .from('chat_messages')
-      .select('created_at, photos')
+      .select('*')
       .eq('channel_id', channelId)
       .is('deleted_at', null)
-      .neq('photos', '[]')
+      .or('photos.neq.[],payload->paths->>0.not.is.null')
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
-    if (before) q = q.lt('created_at', before);
-    const { data, error } = await q;
+    if (before) {
+      query = query.or(
+        `created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id})`,
+      );
+    }
+    const { data, error } = await query;
     if (error) throw error;
-    return (data ?? []).map((m) => ({ created_at: m.created_at, photos: photosOf(m) }));
+    return data ?? [];
   }
 
   private readonly photoUrls = new Map<string, { url: Promise<string | null>; expires: number }>();
@@ -805,6 +809,19 @@ export class ChatData {
     return data as Channel;
   }
 
+  async setChannelSealedOnly(
+    userId: string,
+    channelId: string,
+    required: boolean,
+  ): Promise<boolean> {
+    const authorization = await this.senderAuthorization(userId);
+    const { data, error } = await this.supabase
+      .rpc('set_channel_sealed_only', { p_channel_id: channelId, p_sealed_only: required })
+      .setHeader('Authorization', authorization);
+    if (error) throw error;
+    return data;
+  }
+
   /** days null = permanent. */
   async setChannelExpiry(id: string, days: number | null): Promise<Channel> {
     const { data, error } = await this.supabase.rpc('set_channel_expiry', {
@@ -846,10 +863,46 @@ export class ChatData {
    * Live inserts/updates for one channel. `onStatus` reports (re)connection so the
    * caller can backfill anything missed while offline.
    */
-  channelChanges(channelId: string, onStatus: (connected: boolean) => void): Observable<Message> {
+  channelChanges(
+    channelId: string,
+    onStatus: (connected: boolean) => void,
+    topic = `chat:${channelId}`,
+  ): Observable<Message> {
     return new Observable<Message>((subscriber) => {
+      const pending = new Map<string, { timer?: ReturnType<typeof setTimeout> }>();
+      const cancel = (id: string) => {
+        clearTimeout(pending.get(id)?.timer);
+        pending.delete(id);
+      };
+      const reread = async (
+        id: string,
+        request: { timer?: ReturnType<typeof setTimeout> },
+        attempt = 0,
+      ) => {
+        try {
+          const { data: current, error } = await this.supabase
+            .from('chat_messages')
+            .select('*')
+            .eq('channel_id', channelId)
+            .eq('id', id)
+            .maybeSingle();
+          if (error) throw error;
+          if (pending.get(id) !== request) return;
+          pending.delete(id);
+          if (current) subscriber.next(current);
+        } catch {
+          if (pending.get(id) !== request) return;
+          // A failed HTTP read doesn't change the Realtime connection state.
+          if (attempt < 3)
+            request.timer = setTimeout(
+              () => void reread(id, request, attempt + 1),
+              500 * 2 ** attempt,
+            );
+          else pending.delete(id);
+        }
+      };
       const channel = this.supabase
-        .channel(`chat:${channelId}`)
+        .channel(topic)
         .on(
           'postgres_changes',
           {
@@ -859,11 +912,27 @@ export class ChatData {
             filter: `channel_id=eq.${channelId}`,
           },
           (payload) => {
-            if (payload.new && 'id' in payload.new) subscriber.next(payload.new as Message);
+            if (!payload.new || !('id' in payload.new) || typeof payload.new['id'] !== 'string')
+              return;
+            const id = payload.new['id'];
+            const row = payload.new as Partial<Message>;
+            cancel(id);
+            // Logical replication can omit an unchanged large payload, such as a sealed
+            // message on a pin update. Read the authoritative row through normal RLS.
+            if (payload.eventType === 'UPDATE' && row.payload == null && !row.deleted_at) {
+              const request = {};
+              pending.set(id, request);
+              void reread(id, request);
+              return;
+            }
+            subscriber.next(row as Message);
           },
         )
         .subscribe((status) => onStatus(status === 'SUBSCRIBED'));
-      return () => void this.supabase.removeChannel(channel);
+      return () => {
+        for (const id of pending.keys()) cancel(id);
+        void this.supabase.removeChannel(channel);
+      };
     });
   }
 

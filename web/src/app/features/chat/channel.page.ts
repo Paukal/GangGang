@@ -14,6 +14,7 @@ import {
   untracked,
   viewChild,
   output,
+  viewChildren,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
@@ -24,7 +25,6 @@ import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
-import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -32,7 +32,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService, errorMessage } from '../../core/notify.service';
-import { ShareService } from '../../core/share.service';
+import { confirmAction } from '../../shared/ui/confirm-dialog';
+import { ShareService, type Shared } from '../../core/share.service';
 import { formatClubInstant, formatDate, localDate } from '../../shared/time/club-time';
 import { Avatar, AvatarUrlService } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
@@ -49,7 +50,6 @@ import {
   expiryLabel,
   isProtectedChannel,
   photosOf,
-  type ChatPhoto,
   type Channel,
   type Message,
   type Reaction,
@@ -77,8 +77,13 @@ import { LocationCard } from './location-card';
 import { Emoji } from '../emoji/emoji';
 import { ClubEmojiService, EMOJI_CODE } from '../emoji/club-emoji.service';
 import type { ClubEmojiSheet, ClubEmojiSheetData } from '../emoji/club-emoji.sheet';
-import { currentPosition, LiveLocationService, locationError } from './live-location.service';
-import type { ForwardData, ForwardDialog, ForwardTarget } from './forward.dialog';
+import { LiveLocationService } from './live-location.service';
+import { RotationData } from '../rotation/rotation.data';
+import { linkParts } from './chat-text';
+export { linkParts } from './chat-text';
+import { SealedMessage } from './sealed-message';
+import { SealedChatService, isSealed, type KeyStatus } from './sealed-chat.service';
+import type { ChatKeysData } from './chat-keys.dialog';
 import type { LocalMedia } from './chat-photos';
 import {
   MessageActionsSheet,
@@ -86,15 +91,8 @@ import {
   type MessageActionsData,
 } from './message-actions.sheet';
 import { ChatService } from './chat.service';
-import {
-  readDraft,
-  writeDraft,
-  clearDraft,
-  outboxAdd,
-  outboxRemove,
-  outboxFor,
-} from './chat-storage';
-import { containsChatKey, isEncryptedText, KEY_PREFIX } from './encrypted-text';
+import { outboxAdd, outboxRemove, outboxFor, type OutboxMessage } from './chat-storage';
+import { containsChatKey, isEncryptedText } from './encrypted-text';
 import type { EncryptedTextData, EncryptedTextDialog } from './encrypted-text.dialog';
 
 /** A message plus local send state (optimistic sends). */
@@ -111,9 +109,10 @@ function isControl(target: EventTarget | null): boolean {
   return target instanceof Element && !!target.closest('a, button, app-chat-photos, app-poll-card');
 }
 
-type Row = Message & {
+type Row = OutboxMessage & {
   pending?: boolean;
   failed?: boolean;
+  memoryOnly?: boolean;
   /** No connection: sends itself when it's back. */
   waiting?: boolean;
   /** Previews while the photos/videos upload. */
@@ -154,25 +153,6 @@ interface BodyPart {
   userId?: string;
 }
 
-/** Web addresses (http(s)://… or www.…), without trailing punctuation like "." or ")". */
-const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]*[^\s<>".,:;!?'")\]}]/gi;
-
-/** Splits text into plain text and links (a "www." link gets https:// added). */
-export function linkParts(text: string): { text: string; href?: string }[] {
-  if (!text.includes('http') && !text.includes('www.')) return [{ text }];
-  const out: { text: string; href?: string }[] = [];
-  let last = 0;
-  for (const m of text.matchAll(LINK)) {
-    if (m.index > last) out.push({ text: text.slice(last, m.index) });
-    const href = /^https?:\/\//i.test(m[0]) ? m[0] : `https://${m[0]}`;
-    out.push({ text: m[0], href });
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push({ text: text.slice(last) });
-  return out.length ? out : [{ text }];
-}
-
-import { RotationData } from '../rotation/rotation.data';
 @Component({
   selector: 'app-channel-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -191,6 +171,7 @@ import { RotationData } from '../rotation/rotation.data';
     PageState,
     PollCard,
     ChatPhotos,
+    SealedMessage,
     VoiceNote,
     LocationCard,
     Emoji,
@@ -384,6 +365,12 @@ import { RotationData } from '../rotation/rotation.data';
             </span>
             Quick emoji
           </button>
+          @if (!keysReady() && canPost() && !c.is_archived && c.kind !== 'direct') {
+            <button mat-menu-item type="button" (click)="newPoll()">
+              <mat-icon>ballot</mat-icon>
+              Poll (unencrypted)
+            </button>
+          }
           <button mat-menu-item type="button" (click)="openMedia()">
             <mat-icon>photo_library</mat-icon>
             Media
@@ -621,12 +608,6 @@ import { RotationData } from '../rotation/rotation.data';
                       @if (m.deleted_at) {
                         <span class="muted"><em>Message deleted</em></span>
                       } @else {
-                        @if (m.forwarded) {
-                          <span class="chat-forwarded">
-                            <mat-icon aria-hidden="true">forward</mat-icon>
-                            Forwarded
-                          </span>
-                        }
                         @if (m.reply_to) {
                           @let q = quoted().get(m.reply_to);
                           <button
@@ -642,52 +623,65 @@ import { RotationData } from '../rotation/rotation.data';
                             </span>
                           </button>
                         }
-                        @if (locationOf(m); as loc) {
-                          <app-location-card
-                            [lat]="loc.lat"
-                            [lng]="loc.lng"
-                            [at]="loc.at"
-                            [liveUntil]="m.live_until"
-                            [mine]="m.sender_id === myId()"
-                            (stop)="stopLive(m)"
-                          />
-                        }
-                        @if (m.localPhotos?.length || photosOf(m).length) {
-                          @if (voiceOf(m); as v) {
-                            <app-voice-note
-                              [path]="v.path"
-                              [localUrl]="v.localUrl"
-                              [duration]="v.duration"
-                              [peaks]="v.peaks"
-                              [unplayed]="voiceUnplayed(m)"
-                              [playedLabel]="voicePlayedLabel(m)"
-                              (played)="voicePlayed(m)"
-                            />
-                          } @else {
-                            <app-chat-photos
-                              [photos]="photosOf(m)"
-                              [local]="m.localPhotos ?? null"
+                        @if (isSealed(m)) {
+                          <app-sealed-message [row]="m" (keys)="chatKeys()" />
+                        } @else {
+                          @if (!isEncryptedText(m.body)) {
+                            <small class="chat-forwarded">Earlier message · Unencrypted</small>
+                          }
+                          @if (m.forwarded) {
+                            <span class="chat-forwarded">
+                              <mat-icon aria-hidden="true">forward</mat-icon>
+                              Forwarded
+                            </span>
+                          }
+                          @if (locationOf(m); as loc) {
+                            <app-location-card
+                              [lat]="loc.lat"
+                              [lng]="loc.lng"
+                              [at]="loc.at"
+                              [liveUntil]="m.live_until"
+                              [mine]="m.sender_id === myId()"
+                              (stop)="stopLive(m)"
                             />
                           }
-                        }
-                        @if (isEncryptedText(m.body)) {
-                          <button
-                            type="button"
-                            class="chat-mention"
-                            (pointerdown)="$event.stopPropagation()"
-                            (click)="encryptedText(m)"
-                            (dblclick)="$event.stopPropagation()"
-                          >
-                            <mat-icon inline>lock</mat-icon>
-                            Open encrypted text
-                          </button>
-                        } @else if (m.emoji_size) {
-                          <span class="chat-big" [attr.data-size]="m.emoji_size">
-                            <app-emoji [value]="m.body" />
-                          </span>
-                        } @else if (m.body) {
-                          <!-- prettier-ignore -->
-                          <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
+                          @if (m.localPhotos?.length || photosOf(m).length) {
+                            @if (voiceOf(m); as v) {
+                              <app-voice-note
+                                [path]="v.path"
+                                [localUrl]="v.localUrl"
+                                [duration]="v.duration"
+                                [peaks]="v.peaks"
+                                [unplayed]="voiceUnplayed(m)"
+                                [playedLabel]="voicePlayedLabel(m)"
+                                (played)="voicePlayed(m)"
+                              />
+                            } @else {
+                              <app-chat-photos
+                                [photos]="photosOf(m)"
+                                [local]="m.localPhotos ?? null"
+                              />
+                            }
+                          }
+                          @if (isEncryptedText(m.body)) {
+                            <button
+                              type="button"
+                              class="chat-mention"
+                              (pointerdown)="$event.stopPropagation()"
+                              (click)="encryptedText(m)"
+                              (dblclick)="$event.stopPropagation()"
+                            >
+                              <mat-icon inline>lock</mat-icon>
+                              Open encrypted text
+                            </button>
+                          } @else if (m.emoji_size) {
+                            <span class="chat-big" [attr.data-size]="m.emoji_size">
+                              <app-emoji [value]="m.body" />
+                            </span>
+                          } @else if (m.body) {
+                            <!-- prettier-ignore -->
+                            <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
+                          }
                         }
                       }
                       <span class="meta">
@@ -715,8 +709,34 @@ import { RotationData } from '../rotation/rotation.data';
                         } @else if (m.pending) {
                           <mat-icon inline aria-label="Sending">schedule</mat-icon>
                         } @else if (m.failed) {
-                          <button type="button" class="retry" (click)="retry(m)">
-                            Not sent · Retry
+                          <span class="failed-label">
+                            {{
+                              m.recipientsChanged
+                                ? 'Not sent · Recipients changed'
+                                : m.deliveryUnknown
+                                  ? 'Delivery unconfirmed'
+                                  : 'Not sent'
+                            }}
+                          </span>
+                          @if (
+                            !reviewed() && keysReady() && !isEncryptedText(m.body) && !c.is_archived
+                          ) {
+                            <button
+                              type="button"
+                              class="retry"
+                              [disabled]="sealing()"
+                              (click)="recoverFailed(m)"
+                            >
+                              Review
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            class="retry"
+                            [disabled]="sealing()"
+                            (click)="discardFailed(m)"
+                          >
+                            Discard
                           </button>
                         } @else {
                           <time>{{ time(m.created_at) }}</time>
@@ -840,15 +860,39 @@ import { RotationData } from '../rotation/rotation.data';
         </section>
       }
 
+      <button
+        mat-button
+        type="button"
+        (click)="chatKeys()"
+        class="chat-keys-button"
+        [disabled]="sealing()"
+      >
+        <mat-icon>lock</mat-icon>
+        {{ keyLabel() }}
+      </button>
+      @if (scheduledCount(); as n) {
+        <button type="button" class="chat-scheduled" (click)="openScheduled()">
+          <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
+          {{ n }} unencrypted scheduled {{ n === 1 ? 'message' : 'messages' }} · Review
+        </button>
+      }
       @if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
-      } @else if (canPost()) {
+      } @else if (canPost() && keysReady()) {
         <form
           class="composer chat-composer"
           [class.chat-recording]="voice.active()"
           [formGroup]="form"
           (ngSubmit)="submit()"
         >
+          @if (reviewed()) {
+            <div class="chat-replying">
+              <span class="chat-replying-text">Review before sending</span>
+              <button mat-button type="button" [disabled]="sealing()" (click)="cancelReview()">
+                Cancel
+              </button>
+            </div>
+          }
           @if (voice.active()) {
             <!-- Recording a voice message: discard, timer + level, send. -->
             <div class="chat-voice-bar" role="group" aria-label="Recording a voice message">
@@ -893,6 +937,7 @@ import { RotationData } from '../rotation/rotation.data';
                 mat-icon-button
                 type="button"
                 aria-label="Cancel reply"
+                [disabled]="sealing()"
                 (click)="cancelReply()"
               >
                 <mat-icon>close</mat-icon>
@@ -910,38 +955,35 @@ import { RotationData } from '../rotation/rotation.data';
                 mat-icon-button
                 type="button"
                 aria-label="Turn off self-destructing messages"
+                [disabled]="sealing()"
                 (click)="setTimer(null)"
               >
                 <mat-icon>close</mat-icon>
               </button>
             </div>
           }
-          @if (scheduledCount(); as n) {
-            <button type="button" class="chat-scheduled" (click)="openScheduled(true)">
-              <mat-icon inline aria-hidden="true">schedule_send</mat-icon>
-              {{ n }} scheduled {{ n === 1 ? 'message' : 'messages' }} · View
-            </button>
-          }
-          @if (editing(); as e) {
-            <div class="chat-editing">
-              <mat-icon inline>edit</mat-icon>
-              Editing message
-              <button mat-button type="button" (click)="cancelEdit()">Cancel</button>
-            </div>
-          }
           @if (picked().length) {
             <div class="picked">
               @for (p of picked(); track p.url; let i = $index) {
                 <span class="thumb">
-                  <img [src]="p.url" alt="" />
+                  @if (p.audio) {
+                    <mat-icon aria-label="Voice note">mic</mat-icon>
+                  } @else {
+                    <img [src]="p.url" alt="" />
+                  }
                   @if (p.video) {
                     <mat-icon class="chat-thumb-play" aria-hidden="true">play_circle</mat-icon>
                   }
                   <button
                     type="button"
                     class="unpick"
+                    [disabled]="sealing()"
                     (click)="unpick(i)"
-                    [attr.aria-label]="(p.video ? 'Remove video ' : 'Remove photo ') + (i + 1)"
+                    [attr.aria-label]="
+                      p.audio
+                        ? 'Remove voice note'
+                        : (p.video ? 'Remove video ' : 'Remove photo ') + (i + 1)
+                    "
                   >
                     <mat-icon>close</mat-icon>
                   </button>
@@ -970,56 +1012,40 @@ import { RotationData } from '../rotation/rotation.data';
               class="tools-btn"
               (mousedown)="$event.preventDefault()"
               (click)="toolsOpen.set(true)"
-              aria-label="More: polls, location, camera, photos and voice"
+              aria-label="More: polls, camera, photos and voice"
             >
               <mat-icon>chevron_right</mat-icon>
             </button>
           } @else {
-            <!-- Like Messenger: ＋ (polls, location), then camera, gallery and voice. -->
+            <!-- Chat options, camera, gallery and voice. -->
             <button
               mat-icon-button
               type="button"
               class="plus-btn"
               [matMenuTriggerFor]="plusMenu"
-              [disabled]="!!editing() || sharingLocation()"
-              aria-label="More: encrypted text, polls, location and scheduling"
+              [disabled]="sealing()"
+              aria-label="More chat options"
             >
               <mat-icon>add_circle</mat-icon>
             </button>
             <mat-menu #plusMenu="matMenu" yPosition="above">
-              <button mat-menu-item type="button" (click)="encryptedText()">
+              <button mat-menu-item type="button" (click)="chatKeys()">
                 <mat-icon>lock</mat-icon>
-                <span>Encrypted text</span>
+                <span>Chat keys</span>
               </button>
               @if (c.kind !== 'direct') {
                 <button mat-menu-item type="button" (click)="newPoll()">
                   <mat-icon>ballot</mat-icon>
-                  <span>Poll</span>
+                  <span>Poll (unencrypted)</span>
                 </button>
               }
               <button mat-menu-item type="button" (click)="openClubEmoji()">
                 <mat-icon>add_reaction</mat-icon>
                 <span>Club emoji</span>
               </button>
-              <button mat-menu-item type="button" (click)="shareLocation(null)">
-                <mat-icon>location_on</mat-icon>
-                <span>Send my location</span>
-              </button>
-              <button mat-menu-item type="button" (click)="shareLocation(15)">
-                <mat-icon>share_location</mat-icon>
-                <span>Share live location · 15 min</span>
-              </button>
-              <button mat-menu-item type="button" (click)="shareLocation(60)">
-                <mat-icon>share_location</mat-icon>
-                <span>Share live location · 1 hour</span>
-              </button>
               <button mat-menu-item type="button" [matMenuTriggerFor]="timerMenu">
                 <mat-icon>timer</mat-icon>
                 <span>Self-destructing message</span>
-              </button>
-              <button mat-menu-item type="button" (click)="openScheduled(false)">
-                <mat-icon>schedule_send</mat-icon>
-                <span>Schedule message</span>
               </button>
             </mat-menu>
             <mat-menu #timerMenu="matMenu">
@@ -1043,7 +1069,7 @@ import { RotationData } from '../rotation/rotation.data';
               type="button"
               class="camera-btn"
               (click)="openCameraPicker()"
-              [disabled]="!!editing() || picked().length >= 2 || preparing()"
+              [disabled]="sealing() || picked().length >= 2 || preparing()"
               aria-label="Camera: take a photo or a video"
             >
               <mat-icon>photo_camera</mat-icon>
@@ -1053,7 +1079,7 @@ import { RotationData } from '../rotation/rotation.data';
               type="button"
               class="photo-btn"
               (click)="photoInput.click()"
-              [disabled]="!!editing() || picked().length >= 2 || preparing()"
+              [disabled]="sealing() || picked().length >= 2 || preparing()"
               aria-label="Photos and videos from the gallery"
             >
               <mat-icon>photo_library</mat-icon>
@@ -1064,7 +1090,9 @@ import { RotationData } from '../rotation/rotation.data';
                 type="button"
                 class="mic-btn"
                 (click)="startVoice()"
-                [disabled]="!!editing() || picked().length > 0 || preparing()"
+                [disabled]="
+                  sealing() || !!reviewed() || !!bodyValue() || picked().length > 0 || preparing()
+                "
                 aria-label="Record a voice message"
               >
                 <mat-icon>mic</mat-icon>
@@ -1076,31 +1104,34 @@ import { RotationData } from '../rotation/rotation.data';
             formControlName="body"
             rows="1"
             maxlength="4000"
-            [attr.aria-label]="'Message ' + c.name + (hasEncryptedText() ? ' (unencrypted)' : '')"
-            [placeholder]="hasEncryptedText() ? 'Unencrypted message' : 'Message'"
+            [attr.aria-label]="'Encrypted message to ' + c.name"
+            placeholder="Encrypted message"
+            [readonly]="sealing()"
+            autocomplete="off"
+            spellcheck="false"
             [attr.enterkeyhint]="touchKeyboard ? 'enter' : 'send'"
             (keydown.enter)="onEnter($event)"
             (keydown.escape)="mentionQuery.set(null)"
             (input)="
               replaceSmileys();
               autosize();
-              onTyping();
               onMentionInput();
+              onTyping();
               saveDraft();
               toolsOpen.set(false)
             "
             (click)="onMentionInput()"
           ></textarea>
           <!-- mousedown: keep the focus (and the phone keyboard) in the message box -->
-          @if (canSubmit() || editing()) {
+          @if (canSubmit() || sealing()) {
             <button
               mat-icon-button
               type="submit"
               (mousedown)="$event.preventDefault()"
               [disabled]="!canSubmit()"
-              [attr.aria-label]="editing() ? 'Save' : 'Send'"
+              [attr.aria-label]="sealing() ? 'Encrypting' : 'Send'"
             >
-              <mat-icon>{{ editing() ? 'check' : 'send' }}</mat-icon>
+              <mat-icon>{{ sealing() ? 'schedule' : 'send' }}</mat-icon>
             </button>
           } @else {
             <!-- Nothing typed: one tap sends your quick emoji; long-press picks another. -->
@@ -1128,7 +1159,7 @@ import { RotationData } from '../rotation/rotation.data';
             </button>
           }
         </form>
-      } @else {
+      } @else if (!canPost()) {
         <p class="note muted">Only admins post announcements.</p>
       }
     } @else {
@@ -1319,20 +1350,13 @@ import { RotationData } from '../rotation/rotation.data';
       overflow-wrap: anywhere;
     }
     .meta {
+      flex-wrap: wrap;
       justify-self: end;
       display: flex;
       align-items: center;
       gap: 4px;
       font: var(--mat-sys-label-small);
       opacity: 0.7;
-    }
-    .retry {
-      border: none;
-      background: none;
-      padding: 0;
-      font: inherit;
-      color: var(--mat-sys-error);
-      cursor: pointer;
     }
     .reactions {
       display: flex;
@@ -1543,20 +1567,30 @@ export class ChannelPage {
   /** Admins: empty the Announcements chat (messages and their files). */
   protected async clearChat(): Promise<void> {
     const c = this.channel();
-    if (!c) return;
+    const me = this.composerOwner();
+    if (!me || c?.kind !== 'announcements') return;
+    const session = this.chatSession();
+    const active = () => this.chatSession() === session && this.composerOwner() === me;
     const ok = await confirmAction(this.dialog, {
       title: 'Clear Announcements?',
-      message: 'Every message here, with its photos and files, is deleted for everyone.',
+      message:
+        'All posted messages and files will be deleted for everyone. Drafts and queued messages will stay on this device.',
       confirmLabel: 'Clear chat',
       destructive: true,
     });
-    if (!ok) return;
+    if (!ok || !active()) return;
     try {
-      await this.data.clearChannel(c.id);
-      this.messages.set([]);
+      await this.data.clearChannel(c.id, me);
+      if (!active()) return;
+      // The clear RPC only deletes posted messages. Local retries must remain visible.
+      this.messages.update((rows) => rows.filter((row) => row.pending || row.failed));
+      this.pins.set([]);
+      this.extraQuoted.set(new Map());
+      this.replyingTo.set(null);
+      this.hasOlder.set(false);
       this.notify.success('Announcements cleared');
     } catch (e) {
-      this.notify.error(e, 'Could not clear the chat.');
+      if (active()) this.notify.error(e, 'Could not clear the chat.');
     }
   }
   /** Pinned messages (newest pin first), also ones older than what's loaded. */
@@ -1574,7 +1608,36 @@ export class ChannelPage {
   protected readonly loadingOlder = signal(false);
   protected readonly connected = signal(true);
   protected readonly newBelow = signal(false);
-  protected readonly editing = signal<Row | null>(null);
+  private readonly secure = inject(SealedChatService);
+  protected readonly isSealed = isSealed;
+  protected readonly sealing = signal(false);
+  protected readonly status = signal<KeyStatus | null>(null);
+  protected readonly keysReady = computed(() => {
+    const keys = this.status();
+    return (
+      !!keys?.unlocked &&
+      !keys.peers.some((p) => p.changed) &&
+      (this.channel()?.kind !== 'direct' ||
+        (keys.peers.length === 1 && !!keys.peers[0].fingerprint))
+    );
+  });
+  protected readonly keyLabel = computed(() => {
+    const status = this.status();
+    if (!status) return 'Check chat keys';
+    if (!status.registered) return 'Set up chat encryption';
+    if (!status.unlocked) return 'Restore your chat key';
+    if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
+    if (this.channel()?.kind === 'direct' && !this.keysReady())
+      return 'Waiting for their chat key · Refresh';
+    const missing = status.peers.filter((p) => !p.fingerprint).length;
+    const unverified = status.peers.filter((p) => p.fingerprint && !p.verified).length;
+    if (missing && missing === status.peers.length)
+      return 'Only you can read new messages · Chat keys';
+    if (missing && unverified) return missing + ' can’t read · ' + unverified + ' unverified';
+    if (missing) return missing + ' can’t read new messages · Chat keys';
+    if (unverified) return unverified + ' unverified · Check chat keys';
+    return 'Encrypted messages · Chat keys';
+  });
   /** The message the next one replies to. */
   protected readonly replyingTo = signal<Row | null>(null);
   /** Replied-to messages that aren't loaded (fetched once). */
@@ -1594,8 +1657,7 @@ export class ChannelPage {
   protected readonly preparing = signal(false);
   private readonly live = inject(LiveLocationService);
   private readonly clubEmoji = inject(ClubEmojiService);
-  /** Getting the position for a location message. */
-  protected readonly sharingLocation = signal(false);
+
   /** Voice message recorder (one at a time). */
   protected readonly voice = new VoiceRecorder();
   protected readonly canVoice = canRecordVoice();
@@ -1606,18 +1668,18 @@ export class ChannelPage {
   protected readonly bodyValue = signal('');
   /** Photo/poll buttons shown again while typing (the ">" button). */
   protected readonly toolsOpen = signal(false);
-  protected readonly toolsFolded = computed(
-    () => !!this.bodyValue().trim() && !this.toolsOpen() && !this.editing(),
-  );
+  protected readonly toolsFolded = computed(() => !!this.bodyValue().trim() && !this.toolsOpen());
   /** Your one-tap emoji (saved on this device). */
   protected readonly quickEmoji = signal(localStorage.getItem(QUICK_EMOJI_KEY) || '👍');
   /** The quick emoji is a club emoji picture (:name:) rather than an emoji character. */
   protected readonly quickIsClub = computed(() => /^:[\w-]+:$/.test(this.quickEmoji()));
-  protected readonly canSubmit = computed(() => {
-    const editing = this.editing();
-    if (this.bodyValue().trim()) return true;
-    return editing ? photosOf(editing).length > 0 : this.picked().length > 0;
-  });
+  protected readonly canSubmit = computed(
+    () =>
+      this.keysReady() &&
+      !this.sealing() &&
+      !this.preparing() &&
+      (!!this.bodyValue().trim() || this.picked().length > 0),
+  );
   /** Others typing right now, in the order they started. */
   protected readonly typingIds = signal<string[]>([]);
   protected readonly typers = computed<Typer[]>(() =>
@@ -1661,9 +1723,6 @@ export class ChannelPage {
   });
 
   protected readonly isEncryptedText = isEncryptedText;
-  protected readonly hasEncryptedText = computed(() =>
-    this.messages().some((m) => isEncryptedText(m.body)),
-  );
   // A new account or route invalidates pending work and the optional in-memory key.
   private readonly channelId = computed(() => this.channel()?.id);
   private readonly chatSession = computed(() => ({
@@ -1683,7 +1742,122 @@ export class ChannelPage {
     return this.openedSession.user;
   }
 
-  protected async encryptedText(message?: Message): Promise<void> {
+  private pendingShare: Shared | null = null;
+  protected readonly reviewed = signal<Row | null>(null);
+  private previousTimer: number | null = null;
+  private keyRequest = 0;
+  private canRestoreDraft() {
+    return (
+      !this.form.controls.body.value &&
+      !this.sealing() &&
+      !this.reviewed() &&
+      !this.voice.active() &&
+      !this.preparing() &&
+      !this.picked().length
+    );
+  }
+
+  private async refreshKeys() {
+    const request = ++this.keyRequest;
+    const user = this.composerOwner(),
+      channel = this.channelId();
+    if (!user || !channel) return;
+    const session = this.chatSession();
+    try {
+      const keys = await this.secure.inspect(user, channel);
+      if (
+        !this.destroyRef.destroyed &&
+        request === this.keyRequest &&
+        session === this.chatSession()
+      ) {
+        // A shared link must wait for the encrypted draft, even when key
+        // setup or recovery happens after the channel first opens.
+        if (keys.unlocked && this.canRestoreDraft()) {
+          const text = await this.secure.readDraft(user, channel).catch(() => null);
+          if (
+            request !== this.keyRequest ||
+            session !== this.chatSession() ||
+            this.destroyRef.destroyed
+          )
+            return;
+          if (text === null) {
+            this.notify.error(
+              null,
+              'Could not open your saved draft. Check your chat keys before typing a new one.',
+            );
+          } else if (this.canRestoreDraft()) {
+            const shared = this.pendingShare;
+            this.pendingShare = null;
+            const combined = [text, shared?.text].filter(Boolean).join(' ');
+            if (combined) {
+              this.form.controls.body.setValue(combined);
+              if (shared?.text && !containsChatKey(combined)) this.saveDraft();
+              afterNextRender(() => this.autosize(), { injector: this.injector });
+            }
+            if (shared?.files.length) void this.addFiles(shared.files);
+          }
+        }
+        this.status.set(keys);
+      }
+    } catch {
+      if (
+        !this.destroyRef.destroyed &&
+        request === this.keyRequest &&
+        session === this.chatSession()
+      )
+        this.status.set(null);
+    }
+  }
+
+  protected async chatKeys() {
+    if (this.sealing()) return;
+    const user = this.composerOwner(),
+      channel = this.channelId();
+    if (!user || !channel) return;
+    const session = this.chatSession();
+    const active = () => !this.destroyRef.destroyed && this.chatSession() === session;
+    const { ChatKeysDialog } = await import('./chat-keys.dialog');
+    if (!active()) return;
+    let details: Channel | undefined = this.channel()!;
+    if (details.kind !== 'direct' && this.club.isAdmin()) {
+      // Another admin may have changed the legacy policy since the page loaded.
+      try {
+        const current = await this.data.channelBySlug(details.club_id, details.slug);
+        if (!active()) return;
+        if (!current || current.id !== channel) return;
+        details = current;
+        this.channel.set(current);
+      } catch {
+        if (active()) this.notify.error(null, 'Could not refresh the channel setting.');
+        // Keep key recovery available even if we cannot read the admin setting.
+        details = undefined;
+      }
+    }
+    if (!active()) return;
+    const data: ChatKeysData = {
+      user,
+      channel,
+      active,
+      nameOf: (id) => this.nameOf(id),
+      details,
+      modeChanged: (required) => {
+        if (active())
+          this.channel.update((c) => (c?.id === channel ? { ...c, sealed_only: required } : c));
+      },
+    };
+    const ref = this.dialog.open(ChatKeysDialog, {
+      data,
+      autoFocus: 'dialog',
+      width: '460px',
+      maxWidth: '95vw',
+    });
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    await firstValueFrom(ref.afterClosed());
+    unregister();
+    if (active()) await this.refreshKeys();
+  }
+
+  protected async encryptedText(message: Message): Promise<void> {
     const channel = this.channel();
     const userId = this.composerOwner();
     if (!channel || !userId) return;
@@ -1728,13 +1902,9 @@ export class ChannelPage {
       { injector: this.injector },
     );
     const unregister = this.destroyRef.onDestroy(() => ref.close());
-    const saved = await firstValueFrom(ref.afterClosed());
+    await firstValueFrom(ref.afterClosed());
     guard.destroy();
     unregister();
-    if (saved && active()) {
-      this.upsert(saved);
-      this.notify.success('Encrypted text sent. The regular message box is unencrypted.');
-    }
   }
 
   protected readonly myId = computed(() => this.auth.user()?.id ?? null);
@@ -1812,14 +1982,26 @@ export class ChannelPage {
 
   protected async changeWallpaper(file: File | null): Promise<void> {
     const c = this.channel();
-    const me = this.myId();
+    const me = this.composerOwner();
     if (!c || !me) return;
+    const session = this.chatSession();
+    const active = () => this.chatSession() === session && this.composerOwner() === me;
+    if (file) {
+      const ok = await confirmAction(this.dialog, {
+        title: 'Share this wallpaper?',
+        message:
+          'Wallpapers are stored without chat encryption. Other club members can access this photo, even if this chat is private.',
+        confirmLabel: 'Share wallpaper',
+      });
+      if (!ok || !active()) return;
+    }
     try {
       const path = await this.data.setChannelWallpaper(c, me, file);
-      this.channel.set({ ...c, wallpaper_path: path });
+      if (!active()) return;
+      this.channel.update((current) => current && { ...current, wallpaper_path: path });
       this.notify.success(path ? 'Wallpaper updated for everyone' : 'Wallpaper removed');
     } catch (err) {
-      this.notify.error(err, 'Could not change the wallpaper.');
+      if (active()) this.notify.error(err, 'Could not change the wallpaper.');
     }
   }
 
@@ -1918,6 +2100,7 @@ export class ChannelPage {
     const value = before + tag + el.value.slice(caret);
     this.form.controls.body.setValue(value);
     this.mentionIds.add(p.id);
+    this.saveDraft();
     this.mentionQuery.set(null);
     afterNextRender(
       () => {
@@ -2119,7 +2302,7 @@ export class ChannelPage {
     let prev: Row | null = null;
     const cutoff = this.channel()?.kind === 'direct' ? this.now() - 24 * 3_600_000 : null;
     for (const m of this.messages()) {
-      if (cutoff !== null && !m.pending && Date.parse(m.created_at) < cutoff) continue;
+      if (cutoff !== null && !m.pending && !m.failed && Date.parse(m.created_at) < cutoff) continue;
       if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) continue;
       const d = localDate(new Date(m.created_at));
       if (d !== day) {
@@ -2164,11 +2347,30 @@ export class ChannelPage {
   private typingLink: TypingLink | null = null;
   private readonly typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastTypingSent = 0;
-  /** Photos of messages still sending or failed, for retry. */
-  private readonly pendingPhotos = new Map<string, Picked[]>();
   private stickToBottom = true;
 
   constructor() {
+    effect(() => {
+      this.secure.revision();
+      untracked(() => {
+        this.voice.cancel();
+        this.cancelReview();
+        if (this.composerOwner()) void this.refreshKeys();
+      });
+    });
+    effect(() => {
+      if (!this.keysReady()) this.voice.cancel();
+    });
+    effect(() => {
+      const active = this.reviewed();
+      if (active?.expires_at && Date.parse(active.expires_at) <= this.tick()) {
+        untracked(() => {
+          this.cancelReview();
+          this.removeLocal(active, true);
+          this.notify.error(null, 'The unsent message expired.');
+        });
+      }
+    });
     // Replied-to messages older than the loaded page: fetch them once.
     effect(() => {
       const channelId = this.channel()?.id;
@@ -2221,17 +2423,6 @@ export class ChannelPage {
           }
           void this.loadPolls();
           void this.loadPins(channel.id);
-          // Shared from another app: into the message box, ready to send.
-          // (Shared files belong to the Chat page, not the bubble.)
-          const shared = untracked(() => this.overlay()) ? null : this.share.take();
-          if (shared) {
-            if (shared.text) {
-              const now = this.form.controls.body.value;
-              this.form.controls.body.setValue(now ? `${now} ${shared.text}` : shared.text);
-              this.saveDraft();
-            }
-            void this.addFiles(shared.files);
-          }
           const target = untracked(() => this.m());
           if (target) {
             void this.router.navigate([], { queryParams: { m: null }, replaceUrl: true });
@@ -2241,6 +2432,7 @@ export class ChannelPage {
           if (replyTo) {
             void this.router.navigate([], { queryParams: { reply: null }, replaceUrl: true });
             void this.jumpToMessage(replyTo).then(() => {
+              if (!alive || !this.composerOwner()) return;
               const row = this.messages().find((x) => x.id === replyTo);
               if (row && !row.deleted_at) this.startReply(row);
             });
@@ -2315,6 +2507,9 @@ export class ChannelPage {
 
   private reset(): void {
     this.openedSession = null;
+    this.pendingShare = null;
+    this.reviewed.set(null);
+    this.lastTypingSent = 0;
     this.cancelPress();
     this.swipe = null;
     this.lastTap = null;
@@ -2335,7 +2530,8 @@ export class ChannelPage {
     this.notFound.set(false);
     this.loadError.set(false);
     this.loaded.set(false);
-    this.editing.set(null);
+    this.status.set(null);
+    this.sealing.set(false);
     this.form.reset();
     this.lastSeen = null;
     this.stickToBottom = true;
@@ -2393,9 +2589,10 @@ export class ChannelPage {
       this.unreadFrom.set(firstNew?.id ?? null);
       this.channel.set(channel);
       this.openedSession = this.chatSession();
-      this.restoreDraft();
+      this.pendingShare = untracked(() => this.overlay()) ? null : this.share.take();
       this.messages.set(page.reverse());
       this.restoreOutbox(channel);
+      void this.refreshKeys();
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
       this.trackSeen(page);
@@ -2424,6 +2621,21 @@ export class ChannelPage {
     try {
       const page = await this.data.messages(channel.id, oldest);
       if (session !== this.chatSession()) return;
+      const saved = new Set(
+        page
+          .filter((row) => row.sender_id === this.composerOwner() && row.client_id)
+          .map((row) => row.client_id),
+      );
+      for (const local of this.messages()) {
+        if (
+          (local.pending || local.failed) &&
+          local.sender_id === this.composerOwner() &&
+          saved.has(local.client_id)
+        ) {
+          if (local === this.reviewed()) this.cancelReview();
+          this.removeLocal(local, true);
+        }
+      }
       this.messages.update((list) => [...page.reverse(), ...list]);
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
@@ -2460,9 +2672,39 @@ export class ChannelPage {
       if (!this.lastSeen || m.updated_at > this.lastSeen) this.lastSeen = m.updated_at;
   }
 
+  private incomingKeysPending = false;
   /** Inserts or replaces a message (from realtime, backfill or a send result). */
   private upsert(m: Message): void {
     if (m.channel_id !== this.channel()?.id) return;
+    // Realtime or backfill can acknowledge a send before its HTTP response,
+    // even for a delivered message outside the currently loaded page.
+    const pending =
+      m.client_id && m.sender_id === this.composerOwner()
+        ? this.messages().find(
+            (x) =>
+              (x.pending || x.failed) && x.sender_id === m.sender_id && x.client_id === m.client_id,
+          )
+        : undefined;
+    if (pending) {
+      this.removeLocal(pending, false);
+      if (this.reviewed() === pending) this.cancelReview();
+    }
+    const previous = this.messages().find((x) => x.id === m.id && !x.pending && !x.failed);
+    if (previous && (previous.updated_at > m.updated_at || (previous.deleted_at && !m.deleted_at)))
+      return;
+    const status = this.status();
+    if (
+      !previous &&
+      !this.incomingKeysPending &&
+      status?.unlocked &&
+      isSealed(m) &&
+      m.sender_id &&
+      m.sender_id !== this.myId() &&
+      !status.peers.some((p) => p.user === m.sender_id && p.fingerprint)
+    ) {
+      this.incomingKeysPending = true;
+      void this.refreshKeys().finally(() => (this.incomingKeysPending = false));
+    }
     this.syncPin(m);
     // One of my scheduled messages went out: update "N scheduled".
     if (
@@ -2478,8 +2720,10 @@ export class ChannelPage {
       oldest &&
       m.created_at < oldest.created_at &&
       !this.messages().some((x) => x.id === m.id)
-    )
+    ) {
+      if (pending) this.messages.update((list) => list.filter((x) => x !== pending));
       return;
+    }
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -2525,13 +2769,30 @@ export class ChannelPage {
   /** ⋮ → Media: all photos of this chat. Code loads only when opened. */
   protected async openMedia(): Promise<void> {
     const ch = this.channel();
-    if (!ch) return;
+    if (!ch || !this.composerOwner()) return;
+    const session = this.chatSession();
     const { ChannelMediaDialog } = await import('./channel-media.dialog');
-    this.dialog.open(ChannelMediaDialog, {
-      data: { channelId: ch.id, title: this.peer()?.name ?? ch.name },
+    if (!this.composerOwner() || session !== this.chatSession()) return;
+    const ref = this.dialog.open(ChannelMediaDialog, {
+      data: {
+        channelId: ch.id,
+        title: this.peer()?.name ?? ch.name,
+        direct: ch.kind === 'direct',
+        expiresAt: ch.expires_at,
+      },
       width: '560px',
       maxWidth: '95vw',
     });
+    const guard = effect(
+      () => {
+        if (session !== this.chatSession()) ref.close();
+      },
+      { injector: this.injector },
+    );
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    await firstValueFrom(ref.afterClosed());
+    guard.destroy();
+    unregister();
   }
 
   protected async markUnread(): Promise<void> {
@@ -2610,7 +2871,8 @@ export class ChannelPage {
 
   /** One tap: send your quick emoji as a message. */
   protected sendQuick(size: number | null = null): void {
-    if (this.editing()) return;
+    if (this.sealing() || !this.keysReady()) return;
+    if (this.preparing() || this.form.controls.body.value.trim() || this.picked().length) return;
     this.form.controls.body.setValue(this.quickEmoji());
     this.nextEmojiSize = size;
     void this.submit();
@@ -2627,7 +2889,7 @@ export class ChannelPage {
   private swallowClick = false;
 
   protected holdStart(e: PointerEvent): void {
-    if (e.button > 0 || this.editing()) return;
+    if (e.button > 0 || this.sealing()) return;
     this.holdCancel();
     this.holdTimer = setTimeout(() => {
       this.holdStartAt = performance.now();
@@ -2701,95 +2963,195 @@ export class ChannelPage {
   }
 
   async submit(): Promise<void> {
+    const status = this.status();
+    if (!status) return;
+    if (status.peers.length && status.peers.every((p) => !p.fingerprint)) {
+      if (!this.canSubmit() || this.channel()?.kind === 'direct') return;
+      const session = this.chatSession();
+      const confirmed = await confirmAction(this.dialog, {
+        title: 'Send only to yourself?',
+        message:
+          'No other member has a chat key yet. They won’t be able to read this message, even after setting up a key.',
+        confirmLabel: 'Send only to me',
+      });
+      if (!confirmed || session !== this.chatSession() || !this.composerOwner()) return;
+    }
+    const reviewed = this.reviewed();
+    if (!reviewed) return this.submitCurrent(null, status);
+    if (this.sealing()) return;
+    await this.withReviewLock(reviewed, () => this.submitCurrent(reviewed, status));
+  }
+
+  /** Serialize decisions about the same failed send across browser tabs. */
+  private async withReviewLock(row: Row, action: () => Promise<void>): Promise<void> {
+    const run = async () => {
+      if (this.reviewAvailable(row)) await action();
+    };
+    if (!navigator.locks || row.memoryOnly) return run();
+    await navigator.locks.request(
+      `gg-review:${row.client_id}`,
+      { ifAvailable: true },
+      async (lock) => {
+        if (lock) await run();
+        else this.notify.error(null, 'This message is being handled in another tab.');
+      },
+    );
+  }
+
+  private reviewAvailable(row: Row): boolean {
+    const user = this.composerOwner();
+    if (!user || row.sender_id !== user || !row.failed || !this.messages().includes(row))
+      return false;
+    if (row.memoryOnly) return true;
+    const current = outboxFor(user, row.channel_id, () => {
+      this.notify.error(null, 'A queued message expired without confirmation.');
+    }).find((item) => item.client_id === row.client_id);
+    if (current && (current.blocked || !isSealed(current))) return true;
+    this.messages.update((list) => list.filter((item) => item !== row));
+    if (this.reviewed() === row) this.cancelReview();
+    this.notify.error(null, 'This message is no longer waiting for review.');
+    return false;
+  }
+
+  private async submitCurrent(reviewed: Row | null, status: KeyStatus): Promise<void> {
+    const current = this.status();
+    // Closing Chat keys can refresh the very same roster during confirmation.
+    // Keep the approved snapshot, but stop if anyone's key or membership changed.
+    if (
+      status !== current &&
+      (!current ||
+        current.expected !== status.expected ||
+        current.peers.length !== status.peers.length ||
+        status.peers.some(
+          (peer, i) =>
+            current.peers[i].user !== peer.user ||
+            current.peers[i].fingerprint !== peer.fingerprint,
+        ))
+    ) {
+      this.notify.error(null, 'Chat keys changed. Review the recipients before sending again.');
+      return;
+    }
     const body = this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
     const me = this.composerOwner();
-    if (!channel || !me || !this.canSubmit()) return;
+    if (!channel || !me || !this.canSubmit() || !this.canPost() || channel.is_archived) return;
     if (containsChatKey(body) || isEncryptedText(body)) {
-      this.notify.error(null, 'Use + → Encrypted text. Share chat keys outside GangGang.');
+      this.notify.error(null, 'Keep recovery codes and keys outside chat.');
       return;
     }
-    const editing = this.editing();
-    this.form.reset();
-    afterNextRender(() => this.autosize(), { injector: this.injector });
-
-    if (editing) {
-      this.editing.set(null);
-      this.restoreDraft();
-      const session = this.chatSession();
-      try {
-        const saved = await this.data.edit(me, editing.id, body);
-        if (!this.destroyRef.destroyed && session === this.chatSession()) this.upsert(saved);
-      } catch (e) {
-        this.notify.error(e, 'Could not edit the message.');
-      }
-      return;
-    }
-    this.clearDraft();
-
-    // Mentions still in the text when sent.
-    const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
-    this.mentionIds.clear();
-    this.mentionQuery.set(null);
-    const replyTo = this.replyingTo()?.id ?? null;
-    this.replyingTo.set(null);
+    const session = this.chatSession();
     const clientId = crypto.randomUUID();
-    const now = new Date(chatNow()).toISOString();
     const picked = this.picked();
-    this.picked.set([]);
-    if (picked.length) this.pendingPhotos.set(clientId, picked);
-    const draft: Row = {
-      id: clientId,
-      client_id: clientId,
-      channel_id: channel.id,
-      club_id: channel.club_id,
-      sender_id: me,
-      kind: 'user',
-      body,
-      payload: {},
-      photos: [],
-      mentions,
-      forwarded: false,
-      reply_to: replyTo,
-      location: null,
-      live_until: null,
-      emoji_size: this.takeEmojiSize(body),
-      pinned_at: null,
-      pinned_by: null,
-      expires_at: this.timer()
-        ? new Date(Date.parse(now) + this.timer()! * 1000).toISOString()
-        : null,
-      localPhotos: picked.map((p) =>
-        p.audio
-          ? {
-              url: p.url,
-              w: 0,
-              h: 0,
-              audio: true,
-              duration: p.audio.duration,
-              peaks: p.audio.peaks,
-            }
-          : p.video
-            ? {
-                url: p.url,
-                w: p.video.width,
-                h: p.video.height,
-                poster: p.video.poster,
-                duration: p.video.duration,
-              }
-            : { url: p.url, w: p.photo!.width, h: p.photo!.height },
-      ),
-      edited_at: null,
-      deleted_at: null,
-      created_at: now,
-      updated_at: now,
-      pending: true,
-    };
-    this.messages.update((list) => [...list, draft]);
-    this.scrollToBottom(true);
-    // Text messages are kept on this phone until sent, so they survive closing the app.
-    if (!picked.length) outboxAdd(me, draft);
-    await this.deliver(draft);
+    const timer = this.timer();
+    const replyTo = this.replyingTo()?.id ?? null;
+    if (this.reviewed() !== reviewed) return;
+    if (reviewed?.expires_at && Date.parse(reviewed.expires_at) <= chatNow()) {
+      this.cancelReview();
+      this.notify.error(null, 'The unsent message expired.');
+      return;
+    }
+    const snapshot = reviewed
+      ? undefined
+      : this.secure.submittedDraft(me, channel.id, this.form.controls.body.value);
+    this.sealing.set(true);
+    const active = () => !this.destroyRef.destroyed && session === this.chatSession();
+    try {
+      const sealed = await this.secure.encrypt(
+        { sender_id: me, channel_id: channel.id, client_id: clientId, reply_to: replyTo },
+        body,
+        picked,
+        this.takeEmojiSize(body),
+        timer,
+        status,
+      );
+      const draftCiphertext = await snapshot;
+      if (
+        this.myId() !== me ||
+        (reviewed && (!active() || this.reviewed() !== reviewed || !this.reviewAvailable(reviewed)))
+      )
+        return;
+      // Start the send window after media processing, never extend it on retries.
+      const deadline = sealed.deadline;
+      const now = new Date(deadline - (timer ?? 86400) * 1000).toISOString();
+      const draft: Row = {
+        id: clientId,
+        client_id: clientId,
+        channel_id: channel.id,
+        club_id: channel.club_id,
+        sender_id: me,
+        kind: 'user',
+        body: 'Encrypted message',
+        payload: sealed as unknown as Message['payload'],
+        photos: [],
+        mentions: [],
+        forwarded: false,
+        reply_to: replyTo,
+        location: null,
+        live_until: null,
+        emoji_size: null,
+        pinned_at: null,
+        pinned_by: null,
+        expires_at: timer ? new Date(deadline).toISOString() : null,
+        edited_at: null,
+        deleted_at: null,
+        created_at: now,
+        updated_at: now,
+        pending: true,
+        draftCiphertext,
+      };
+      // Reserve the flags so blocking a queued row cannot increase its
+      // storage size, even if the device has filled up during delivery.
+      // Replace the reviewed entry in the same write. Closing this tab during
+      // the request must leave only one message available for retry.
+      const stored = outboxAdd(
+        me,
+        {
+          ...draft,
+          blocked: false,
+          recipientsChanged: false,
+          deliveryUnknown: false,
+        },
+        reviewed?.client_id,
+      );
+      if (reviewed && !stored && !reviewed.memoryOnly) {
+        this.secure.releaseUploads(draft);
+        this.notify.error(null, 'Storage is full. Free some space before resending.');
+        return;
+      }
+      if (reviewed && stored) this.removeLocal(reviewed, active());
+      // Transfer the exact saved draft to the durable queue before any server
+      // acknowledgement can remove that queue entry.
+      if (stored && draftCiphertext)
+        await this.secure.clearSubmittedDraft(me, channel.id, draftCiphertext);
+      if (active()) {
+        this.messages.update((list) => [...list, draft]);
+        this.scrollToBottom(true);
+      }
+      const result = await this.deliver(draft, true, stored, !!reviewed && stored);
+      if (result === 'rejected') {
+        // A different tab may already have handled this submission. Never
+        // leave its superseded review attached to a now-unrelated draft.
+        if (reviewed && stored && active() && this.reviewed() === reviewed) this.cancelReview();
+        return;
+      }
+      if (!stored && draftCiphertext)
+        await this.secure.clearSubmittedDraft(me, channel.id, draftCiphertext);
+      if (reviewed && !stored) this.removeLocal(reviewed, active());
+      if (!active()) return;
+      if (reviewed) this.timer.set(this.previousTimer);
+      this.reviewed.set(null);
+      this.form.reset();
+      this.mentionIds.clear();
+      this.mentionQuery.set(null);
+      this.replyingTo.set(null);
+      this.clearPicked();
+      afterNextRender(() => this.autosize(), { injector: this.injector });
+    } catch {
+      if (active())
+        this.notify.error(null, 'Message not sent. Check your connection and chat keys.');
+    } finally {
+      if (active()) this.sealing.set(false);
+    }
   }
 
   /** The size of a held quick emoji (only if the message is still just that emoji). */
@@ -2800,98 +3162,152 @@ export class ChannelPage {
     return !this.timer() && size && body === this.quickEmoji() ? size : null;
   }
 
-  private async deliver(draft: Row): Promise<void> {
+  private removeLocal(row: Row, visible: boolean): void {
+    if (!row.sender_id || !row.client_id) return;
+    outboxRemove(row.sender_id, row.client_id);
+    this.secure.releaseUploads(row);
+    if (visible)
+      this.messages.update((list) =>
+        list.filter((m) => m.client_id !== row.client_id || !(m.pending || m.failed)),
+      );
+  }
+
+  private async deliver(
+    draft: Row,
+    firstAttempt = false,
+    stored = true,
+    replacement = false,
+  ): Promise<'sent' | 'queued' | 'rejected'> {
     const sender = draft.sender_id;
-    if (!sender || sender !== this.composerOwner() || draft.channel_id !== this.channelId()) return;
+    if (!sender || !isSealed(draft) || draft.blocked || this.myId() !== sender) return 'rejected';
     const session = this.chatSession();
-    const deadline = draft.expires_at ? Date.parse(draft.expires_at) : undefined;
-    const discard = () => {
-      outboxRemove(sender, draft.client_id!);
-      this.pendingPhotos.delete(draft.client_id!);
-      this.uploadedPaths.delete(draft.client_id!);
-      for (const photo of draft.localPhotos ?? []) URL.revokeObjectURL(photo.url);
-      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
-      this.messages.update((list) =>
-        list.filter((m) => m.client_id !== draft.client_id || !(m.pending || m.failed)),
-      );
-    };
-    if (containsChatKey(draft.body) || isEncryptedText(draft.body)) {
-      discard();
-      this.notify.error(null, 'Queued text was not sent. Share chat keys outside GangGang.');
-      return;
-    }
-    try {
-      if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
-      const photos = await this.uploadPending(draft);
-      if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
-      // Attachments only exist in memory. Navigation must not cancel an accepted
-      // upload. ChatData also checks the persisted sender before dispatch.
-      if (this.myId() !== sender) return;
-      // Same client id on retry: the server returns the existing message, no duplicate.
-      const saved =
-        draft.emoji_size && !draft.expires_at
-          ? await this.data.sendBigEmoji(
-              sender,
-              draft.channel_id,
-              draft.body,
-              draft.emoji_size,
-              draft.client_id!,
-            )
-          : await this.data.send(
-              sender,
-              draft.channel_id,
-              draft.body,
-              draft.client_id!,
-              photos,
-              draft.mentions ?? [],
-              false,
-              draft.reply_to ?? null,
-              draft.expires_at
-                ? Math.round((Date.parse(draft.expires_at) - Date.parse(draft.created_at)) / 1000)
-                : null,
-              deadline,
-            );
-      this.pendingPhotos.delete(draft.client_id!);
-      outboxRemove(sender, draft.client_id!);
-      this.resendDelay = 2000;
-      // Free the local previews once the stored photos have had time to show.
-      const local = draft.localPhotos ?? [];
-      if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
-      if (!this.destroyRef.destroyed && session === this.chatSession()) this.upsert(saved);
-    } catch (e) {
-      if (e instanceof ChatRetryExpired || (deadline !== undefined && !(deadline > chatNow()))) {
-        const confirmed = this.messages().some(
-          (m) =>
-            m.client_id === draft.client_id && m.sender_id === sender && !m.pending && !m.failed,
-        );
-        discard();
-        if (!confirmed && this.myId() === sender)
-          this.notify.error(
-            null,
-            'Timed message expired before delivery was confirmed. Check the chat before resending.',
-          );
-        return;
-      }
-      if (this.destroyRef.destroyed || this.chatSession() !== session) return;
-      // PostgREST may briefly lack the deadline RPC during a rolling update.
-      const deploying = deadline !== undefined && (e as { code?: string })?.code === 'PGRST202';
-      if (deploying || e instanceof ChatSessionChanged || isOffline(e)) {
-        // No connection: keep it, it goes out by itself when the connection is back.
+    const active = () =>
+      !this.destroyRef.destroyed &&
+      session === this.chatSession() &&
+      this.composerOwner() === sender &&
+      draft.channel_id === this.channelId();
+    if (!firstAttempt && !active()) return 'rejected';
+    // The outbox is shared between tabs. A background tab may still have a
+    // waiting bubble after another tab blocked, delivered or discarded it.
+    const stillQueued = () => {
+      const current = outboxFor(sender, draft.channel_id, () => {
+        if (this.myId() === sender)
+          this.notify.error(null, 'A queued message expired without confirmation.');
+      }).find((row) => row.client_id === draft.client_id);
+      if (current && !current.blocked && isSealed(current)) return true;
+      if (active()) {
         this.messages.update((list) =>
-          list.map((x) => (x.client_id === draft.client_id ? { ...x, waiting: true } : x)),
+          list.flatMap((row) => {
+            if (row.client_id !== draft.client_id || !row.pending) return [row];
+            return current
+              ? [{ ...current, pending: false, waiting: false, failed: true, blocked: true }]
+              : [];
+          }),
         );
-        this.scheduleResend();
-        return;
       }
-      console.error(e);
-      outboxRemove(sender, draft.client_id!);
-      this.messages.update((list) =>
-        list.map((x) =>
-          x.client_id === draft.client_id && x.pending
-            ? { ...x, pending: false, waiting: false, failed: true }
-            : x,
-        ),
-      );
+      return false;
+    };
+    if (stored && !stillQueued()) return 'rejected';
+    try {
+      if (draft.expires_at && Date.parse(draft.expires_at) <= chatNow())
+        throw new ChatRetryExpired();
+      const saved = await this.secure.deliver(draft, stored ? stillQueued : undefined);
+      if (!saved) return 'rejected';
+      this.removeLocal(draft, false);
+      if (active()) {
+        this.resendDelay = 2000;
+        this.upsert(saved);
+      }
+      return 'sent';
+    } catch (e) {
+      if (
+        active() &&
+        this.messages().some(
+          (row) =>
+            row.client_id === draft.client_id &&
+            row.sender_id === sender &&
+            !row.pending &&
+            !row.failed,
+        )
+      )
+        return 'sent';
+      if (stored && !stillQueued()) return 'rejected';
+      const code = (e as { code?: string })?.code;
+      if (
+        stored &&
+        (code === 'PGRST202' || e instanceof ChatSessionChanged || isTransientSendError(e))
+      ) {
+        if (active()) {
+          this.messages.update((list) =>
+            list.map((x) =>
+              x.client_id === draft.client_id && x.pending ? { ...x, waiting: true } : x,
+            ),
+          );
+          this.scheduleResend();
+        }
+        return 'queued';
+      }
+      const recipientsChanged = code === 'P7502';
+      const expired = e instanceof ChatRetryExpired;
+      if (expired && !firstAttempt && draft.client_id) {
+        const saved = await this.data
+          .byClientId(draft.channel_id, sender, draft.client_id)
+          .catch(() => null);
+        if (saved) {
+          this.removeLocal(draft, false);
+          if (active()) this.upsert(saved);
+          return 'sent';
+        }
+        if (!stillQueued()) return 'rejected';
+      }
+      if (active()) {
+        if (recipientsChanged) void this.refreshKeys();
+        this.notify.error(
+          null,
+          recipientsChanged
+            ? 'Recipients changed. Check chat keys before sending again.'
+            : expired
+              ? firstAttempt
+                ? 'Message not sent. The send window expired.'
+                : 'The retry window expired. Check delivery before resending.'
+              : 'Message not sent. Check the chat and try again.',
+        );
+      }
+      // A refused first attempt leaves the original composer intact. Once
+      // queued, retain a blocked copy for review, never an automatic resend.
+      if ((firstAttempt && active() && !replacement) || (expired && !!draft.expires_at)) {
+        if (firstAttempt && active() && stored && draft.draftCiphertext)
+          await this.secure.restoreRefusedDraft(sender, draft.channel_id, draft.draftCiphertext);
+        this.removeLocal(draft, active());
+        if (replacement && active()) this.cancelReview();
+      } else {
+        const failed: Row = {
+          ...draft,
+          pending: false,
+          waiting: false,
+          failed: true,
+          blocked: true,
+          recipientsChanged,
+          deliveryUnknown: expired,
+        };
+        if (!outboxAdd(sender, failed)) {
+          failed.memoryOnly = true;
+          // A pending entry must never auto-send after the roster changed.
+          outboxRemove(sender, draft.client_id!);
+          if (active())
+            this.notify.error(
+              null,
+              'Storage unavailable. Review this unsent message before leaving the chat.',
+            );
+        }
+        if (active()) {
+          if (replacement && this.reviewed()) this.reviewed.set(failed);
+          this.messages.update((list) =>
+            list.map((x) => (x.client_id === draft.client_id && x.pending ? failed : x)),
+          );
+        }
+      }
+      return 'rejected';
     }
   }
 
@@ -2922,64 +3338,124 @@ export class ChannelPage {
     const have = new Set(this.messages().map((m) => m.client_id));
     const me = this.composerOwner();
     if (!me) return;
-    const left = outboxFor(me, channel.id, (ids) => {
-      if (ids.some((id) => !have.has(id)))
-        this.notify.error(null, 'A queued message expired without confirmation.');
-    }).filter((o) => !have.has(o.client_id));
-    for (const o of left) {
-      const row: Row = { ...o, pending: true };
-      this.messages.update((list) => [...list, row]);
-      void this.deliver(row);
-    }
-  }
-
-  /** Uploads a draft's photos once (paths are remembered for retries). */
-  private readonly uploadedPaths = new Map<string, ChatPhoto[]>();
-  private async uploadPending(draft: Row): Promise<ChatPhoto[]> {
-    const id = draft.client_id!;
-    const done = this.uploadedPaths.get(id);
-    if (done) return done;
-    const photos = this.pendingPhotos.get(id) ?? [];
-    const me = this.composerOwner();
-    if (!photos.length || !me) return [];
-    const out: ChatPhoto[] = [];
-    for (const p of photos) {
-      if (p.audio) {
-        const a = p.audio;
-        const path = await this.data.uploadPhoto(
-          draft.club_id,
-          draft.channel_id,
-          me,
-          a.blob,
-          a.ext,
-        );
-        out.push({ kind: 'audio', path, w: 0, h: 0, duration: a.duration, peaks: a.peaks });
+    // Queue exact-match cleanup before refreshKeys reads the saved draft.
+    // This also covers a reload while the original request was in flight.
+    const pending = outboxFor(
+      me,
+      channel.id,
+      (ids) => {
+        if (ids.some((id) => !have.has(id)))
+          this.notify.error(null, 'A queued message expired without confirmation.');
+      },
+      (id, ciphertext) => void this.secure.clearSubmittedDraft(me, id, ciphertext),
+    );
+    for (const o of pending) {
+      if (have.has(o.client_id)) {
+        if (this.messages().some((m) => m.client_id === o.client_id && !m.pending && !m.failed))
+          this.removeLocal(o, false);
         continue;
       }
-      const v = p.video;
-      const media = v ?? p.photo!;
-      const path = await this.data.uploadPhoto(
-        draft.club_id,
-        draft.channel_id,
-        me,
-        media.blob,
-        media.ext,
-      );
-      out.push(
-        v
-          ? { kind: 'video', path, w: v.width, h: v.height, duration: v.duration, poster: v.poster }
-          : { path, w: media.width, h: media.height },
-      );
+      // Legacy plaintext is local-only. Never pass it to the network.
+      const blocked = !!o.blocked || !isSealed(o);
+      const row: Row = { ...o, pending: !blocked, failed: blocked, blocked };
+      this.messages.update((list) => [...list, row]);
+      if (!blocked) void this.deliver(row);
     }
-    this.uploadedPaths.set(id, out);
-    return out;
   }
 
-  protected retry(m: Row): void {
-    this.messages.update((list) =>
-      list.map((x) => (x.client_id === m.client_id ? { ...x, pending: true, failed: false } : x)),
-    );
-    void this.deliver({ ...m, pending: true, failed: false });
+  protected async discardFailed(row: Row) {
+    const session = this.chatSession();
+    if (!row.failed || row.sender_id !== this.composerOwner()) return;
+    if (
+      !(await confirmAction(this.dialog, {
+        title: 'Discard unsent message?',
+        message: 'This removes the saved copy from this browser.',
+        confirmLabel: 'Discard',
+        destructive: true,
+      }))
+    )
+      return;
+    if (session !== this.chatSession() || this.destroyRef.destroyed) return;
+    await this.withReviewLock(row, async () => {
+      this.removeLocal(row, true);
+      if (row === this.reviewed()) this.cancelReview();
+    });
+  }
+
+  protected async recoverFailed(row: Row) {
+    const user = this.composerOwner();
+    if (
+      !user ||
+      user !== row.sender_id ||
+      !row.failed ||
+      !this.keysReady() ||
+      this.sealing() ||
+      this.reviewed() ||
+      !this.reviewAvailable(row)
+    )
+      return;
+    if (
+      this.picked().length ||
+      this.form.controls.body.value ||
+      this.preparing() ||
+      this.voice.active()
+    ) {
+      this.notify.error(null, 'Finish the current draft first.');
+      return;
+    }
+    const session = this.chatSession();
+    const revision = this.secure.revision();
+    this.sealing.set(true);
+    try {
+      const { text, media } = isSealed(row)
+        ? await this.secure.recover(user, row)
+        : { text: row.body, media: [] };
+      const target = row.reply_to
+        ? (this.quoted().get(row.reply_to) ??
+          (await this.data.byIds(row.channel_id, [row.reply_to]))[0])
+        : undefined;
+      if (
+        this.destroyRef.destroyed ||
+        session !== this.chatSession() ||
+        revision !== this.secure.revision() ||
+        !this.keysReady() ||
+        !this.reviewAvailable(row)
+      )
+        return;
+      if (row.expires_at && Date.parse(row.expires_at) <= chatNow()) throw new ChatRetryExpired();
+      this.previousTimer = this.timer();
+      this.picked.set(
+        media.map((item) => ({
+          ...item,
+          url: item.video?.poster ?? URL.createObjectURL((item.audio ?? item.photo!).blob),
+        })),
+      );
+      this.form.controls.body.setValue(text);
+      const reply =
+        target &&
+        !target.deleted_at &&
+        (!target.expires_at || Date.parse(target.expires_at) > chatNow())
+          ? target
+          : null;
+      this.replyingTo.set(reply);
+      if (row.expires_at)
+        this.setTimer(Math.round((Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000));
+      this.reviewed.set(row);
+      if (row.reply_to && !reply)
+        this.notify.error(
+          null,
+          'The original message is unavailable. This will send without a reply.',
+        );
+      else if (row.deliveryUnknown)
+        this.notify.error(null, 'Delivery is unconfirmed. Sending again could create a duplicate.');
+      else this.notify.success('Review the recipients and press Send when ready.');
+      afterNextRender(() => this.autosize(), { injector: this.injector });
+    } catch {
+      if (!this.destroyRef.destroyed && session === this.chatSession())
+        this.notify.error(null, 'Could not restore this message. Check chat keys.');
+    } finally {
+      if (!this.destroyRef.destroyed && session === this.chatSession()) this.sealing.set(false);
+    }
   }
 
   private async loadReactions(ids: string[]): Promise<void> {
@@ -3084,6 +3560,17 @@ export class ChannelPage {
     }
   }
 
+  private readonly sealedMessages = viewChildren(SealedMessage);
+
+  private copyText(m: Row): string | null {
+    if (!isSealed(m)) return isEncryptedText(m.body) ? null : m.body;
+    return (
+      this.sealedMessages()
+        .find((view) => view.row().id === m.id)
+        ?.copyableText() ?? null
+    );
+  }
+
   protected openActions(m: Row): void {
     if (!this.composerOwner() || m.pending || m.failed || m.deleted_at) return;
     const session = this.chatSession();
@@ -3094,11 +3581,11 @@ export class ChannelPage {
     const data: MessageActionsData = {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
-      canCopy: !locked && !!m.body,
-      canForward: !locked && user && !this.channel()?.is_archived && !m.expires_at,
+      canCopy: !!this.copyText(m),
+      canForward: false,
       canReply:
         !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
-      canEdit: !locked && user && mine && !m.location,
+      canEdit: false,
       canDelete: user && (mine || this.club.isAdmin()),
       pin:
         user && !this.channel()?.is_archived && !m.expires_at
@@ -3124,64 +3611,11 @@ export class ChannelPage {
         if (a.type === 'react') void this.react(m, a.emoji);
         else if (a.type === 'reply') this.startReply(m);
         else if (a.type === 'copy') {
-          if (this.clipboard.copy(m.body)) this.notify.success('Copied');
-        } else if (a.type === 'forward') void this.forward(m);
-        else if (a.type === 'edit') this.startEdit(m);
-        else if (a.type === 'delete') this.remove(m);
+          const text = this.copyText(m);
+          if (text && this.clipboard.copy(text)) this.notify.success('Copied');
+        } else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
       });
-  }
-
-  /** "Forward": pick a chat, copy any photos/videos/voice there, send it labelled "Forwarded". */
-  private async forward(m: Row): Promise<void> {
-    const channel = this.channel();
-    const clubId = this.club.clubId();
-    const me = this.composerOwner();
-    if (!channel || !clubId || !me) return;
-    const session = this.chatSession();
-    const { ForwardDialog } = await import('./forward.dialog');
-    const ref = this.dialog.open<ForwardDialog, ForwardData, ForwardTarget>(ForwardDialog, {
-      data: {
-        clubId,
-        myId: me,
-        isAdmin: this.club.isAdmin(),
-        fromChannelId: channel.id,
-        fromTemporary: channel.kind === 'direct' || !!channel.expires_at,
-        members: [...this.members().values()],
-      },
-      width: '420px',
-      maxWidth: '95vw',
-      autoFocus: false,
-    });
-    const target = await firstValueFrom(ref.afterClosed());
-    if (!target || this.destroyRef.destroyed || session !== this.chatSession()) return;
-    try {
-      const to =
-        target.kind === 'channel'
-          ? target.id
-          : (await this.data.openDirect(clubId, target.userId)).id;
-      // A location goes as a plain spot (live sharing stays with the person sharing it).
-      const loc = this.locationOf(m);
-      if (loc) {
-        await this.data.sendLocation(me, to, loc, null, crypto.randomUUID(), true);
-        this.notify.success(`Forwarded to ${target.name}`);
-        return;
-      }
-      // Files live in each chat's own folder, so the copy gets its own copies.
-      const photos: ChatPhoto[] = [];
-      for (const p of photosOf(m)) {
-        const url = await this.data.photoUrl(p.path);
-        if (!url) throw new Error('A photo could not be loaded.');
-        const blob = await (await fetch(url)).blob();
-        const ext = p.path.split('.').pop() ?? 'webp';
-        const path = await this.data.uploadPhoto(clubId, to, me, blob, ext);
-        photos.push({ ...p, path });
-      }
-      await this.data.send(me, to, m.body, crypto.randomUUID(), photos, [], true);
-      this.notify.success(`Forwarded to ${target.name}`);
-    } catch (e) {
-      this.notify.error(e, 'Could not forward the message.');
-    }
   }
 
   /** Right-click, or long-press on Android (which fires contextmenu). */
@@ -3387,42 +3821,6 @@ export class ChannelPage {
     );
   }
 
-  /** ＋ → location: liveMinutes null = this spot; 15 / 60 = live while the app is open. */
-  protected async shareLocation(liveMinutes: 15 | 60 | null): Promise<void> {
-    const channel = this.channel();
-    const me = this.composerOwner();
-    if (!me || !channel || this.sharingLocation()) return;
-    const session = this.chatSession();
-    this.sharingLocation.set(true);
-    try {
-      let pos;
-      try {
-        pos = await currentPosition();
-      } catch (e) {
-        this.notify.error(e, locationError(e));
-        return;
-      }
-      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
-      const msg = await this.data.sendLocation(
-        me,
-        channel.id,
-        pos,
-        liveMinutes,
-        crypto.randomUUID(),
-      );
-      if (me !== this.myId()) return;
-      if (!this.destroyRef.destroyed && session === this.chatSession()) this.upsert(msg);
-      if (liveMinutes && msg.live_until) {
-        this.live.start(msg.id, Date.parse(msg.live_until), pos);
-        this.notify.success('Sharing your live location while GangGang is open.');
-      }
-    } catch (e) {
-      this.notify.error(e, 'Could not share your location.');
-    } finally {
-      this.sharingLocation.set(false);
-    }
-  }
-
   protected async stopLive(m: Row): Promise<void> {
     try {
       if (this.live.active()?.messageId === m.id) await this.live.stop();
@@ -3443,11 +3841,19 @@ export class ChannelPage {
 
   /** The 🎤 button: starts recording (asks for the microphone the first time). */
   protected async startVoice(): Promise<void> {
-    const session = this.chatSession();
+    if (!this.keysReady() || !this.canRestoreDraft()) return;
     this.voice.onLimit = () => void this.sendVoice();
     try {
       await this.voice.start();
-      if (this.destroyRef.destroyed || session !== this.chatSession()) this.voice.cancel();
+      // The microphone permission prompt may outlast another composer action.
+      if (
+        this.form.controls.body.value ||
+        this.picked().length ||
+        this.sealing() ||
+        this.preparing() ||
+        this.reviewed()
+      )
+        this.voice.cancel();
     } catch (e) {
       const name = (e as DOMException).name;
       this.notify.error(
@@ -3467,13 +3873,29 @@ export class ChannelPage {
   protected async sendVoice(): Promise<void> {
     if (!this.voice.active()) return;
     const session = this.chatSession();
+    const revision = this.secure.revision();
     const clip = await this.voice.stop();
-    if (this.destroyRef.destroyed || session !== this.chatSession()) return;
+    if (
+      this.destroyRef.destroyed ||
+      session !== this.chatSession() ||
+      revision !== this.secure.revision() ||
+      !this.keysReady()
+    )
+      return;
     if (!clip) {
       this.notify.success('Too short. Hold on a little longer.');
       return;
     }
-    this.clearPicked();
+    // Recording hides the editor. Never send text that appeared while it was hidden.
+    if (
+      this.form.controls.body.value ||
+      this.picked().length ||
+      this.preparing() ||
+      this.reviewed()
+    ) {
+      this.notify.error(null, 'Voice note not sent. Finish the current draft first.');
+      return;
+    }
     this.picked.set([{ url: URL.createObjectURL(clip.blob), audio: clip }]);
     await this.submit();
   }
@@ -3526,6 +3948,7 @@ export class ChannelPage {
     const p = this.picked()[index];
     if (p) URL.revokeObjectURL(p.url);
     this.picked.update((list) => list.filter((_, i) => i !== index));
+    this.endEmptyReview();
   }
 
   private clearPicked(): void {
@@ -3533,16 +3956,16 @@ export class ChannelPage {
     this.picked.set([]);
   }
 
-  /** Tell others I'm typing, at most every 2.5 s. */
+  /** Broadcast presence only, never draft content. */
   protected onTyping(): void {
-    if (this.editing() || !this.form.controls.body.value.trim()) return;
+    const body = this.form.controls.body.value;
+    if (!this.composerOwner() || !this.keysReady() || !body.trim() || containsChatKey(body)) return;
     const now = Date.now();
     if (now - this.lastTypingSent < 2500) return;
     this.lastTypingSent = now;
     this.typingLink?.send();
   }
 
-  /** Someone is typing: show them for 4 s after their last signal. */
   private markTyping(uid: string): void {
     clearTimeout(this.typingTimers.get(uid));
     this.typingTimers.set(
@@ -3566,19 +3989,6 @@ export class ChannelPage {
     for (const t of this.typingTimers.values()) clearTimeout(t);
     this.typingTimers.clear();
     this.typingIds.set([]);
-  }
-
-  protected startEdit(m: Row): void {
-    if (isEncryptedText(m.body)) return;
-    this.editing.set(m);
-    this.form.setValue({ body: m.body });
-    afterNextRender(
-      () => {
-        this.autosize();
-        this.box()?.nativeElement.focus();
-      },
-      { injector: this.injector },
-    );
   }
 
   // ------------------------------------------------------------- unread line, voice, edits, seen, scheduled
@@ -3665,31 +4075,15 @@ export class ChannelPage {
     }
   }
 
-  /** ＋ → Schedule message (the text in the box), or the list of scheduled messages. */
-  protected async openScheduled(listOnly: boolean): Promise<void> {
+  /** The old scheduler stores plaintext. Only offer review and removal. */
+  protected async openScheduled(): Promise<void> {
     const channel = this.channel();
     const senderId = this.composerOwner();
-    const session = this.chatSession();
     if (!channel || !senderId) return;
-    const original = this.form.controls.body.value;
-    const body = listOnly ? '' : original.trim();
-    if (!listOnly && (this.timer() || this.editing() || this.replyingTo())) {
-      this.notify.error(null, 'Scheduling only supports plain text without a timer or reply.');
-      return;
-    }
-    if (containsChatKey(body) || isEncryptedText(body)) {
-      this.notify.error(null, 'Cannot schedule keys or encrypted text.');
-      return;
-    }
-    if (!listOnly && !body) {
-      this.notify.success('Type your message first, then choose Schedule message.');
-      this.box()?.nativeElement.focus();
-      return;
-    }
-    const mentions = [...this.mentionIds].filter((id) => body.includes(`@${this.mentionName(id)}`));
+    const session = this.chatSession();
     const { openSchedule } = await import('./schedule.dialog');
     if (!this.composerOwner() || session !== this.chatSession()) return;
-    const ref = openSchedule(this.dialog, { channelId: channel.id, senderId, body, mentions });
+    const ref = openSchedule(this.dialog, { channelId: channel.id, senderId });
     const guard = effect(
       () => {
         if (session !== this.chatSession()) ref.close();
@@ -3697,24 +4091,17 @@ export class ChannelPage {
       { injector: this.injector },
     );
     const unregister = this.destroyRef.onDestroy(() => ref.close());
-    const done = await firstValueFrom(ref.afterClosed());
+    await firstValueFrom(ref.afterClosed());
     guard.destroy();
     unregister();
-    if (session !== this.chatSession() || !this.composerOwner()) return;
-    if (done && !listOnly && original === this.form.controls.body.value) {
-      this.form.reset();
-      this.clearDraft();
-      this.mentionIds.clear();
-      afterNextRender(() => this.autosize(), { injector: this.injector });
-    }
-    void this.loadScheduled(channel.id);
+    if (session === this.chatSession()) void this.loadScheduled(channel.id);
   }
 
   // ------------------------------------------------------------- replies
 
   protected startReply(m: Row): void {
+    if (this.sealing()) return;
     if (isEncryptedText(m.body)) return;
-    this.cancelEdit();
     this.replyingTo.set(m);
     afterNextRender(() => this.box()?.nativeElement.focus(), { injector: this.injector });
   }
@@ -3869,34 +4256,32 @@ export class ChannelPage {
     }
   }
 
-  protected cancelEdit(): void {
-    this.editing.set(null);
-    this.form.reset();
-    this.restoreDraft();
+  private endEmptyReview() {
+    if (this.reviewed() && !this.form.controls.body.value.trim() && !this.picked().length)
+      this.cancelReview();
   }
 
-  // ------------------------------------------------------------- drafts
-  // What you were typing stays in the box when you leave a chat and come back
-  // (saved on this device until you send it).
+  protected cancelReview() {
+    if (!this.reviewed()) return;
+    this.reviewed.set(null);
+    this.form.reset();
+    this.clearPicked();
+    this.replyingTo.set(null);
+    this.mentionIds.clear();
+    this.mentionQuery.set(null);
+    this.timer.set(this.previousTimer);
+  }
 
   protected saveDraft(): void {
-    const me = this.composerOwner();
-    const id = this.channel()?.id;
-    const text = this.form.controls.body.value;
-    if (me && id && !this.editing() && !text.includes(KEY_PREFIX)) writeDraft(me, id, text);
-  }
-
-  private restoreDraft(): void {
-    const me = this.composerOwner();
-    const id = this.channel()?.id;
-    this.form.reset({ body: me && id ? readDraft(me, id) : '' });
-    afterNextRender(() => this.autosize(), { injector: this.injector });
-  }
-
-  private clearDraft(): void {
-    const me = this.composerOwner();
-    const id = this.channel()?.id;
-    if (me && id) clearDraft(me, id);
+    // Review edits are temporary. Keep the original encrypted outbox item
+    // until the user sends or explicitly discards it.
+    if (this.reviewed()) {
+      this.endEmptyReview();
+      return;
+    }
+    const me = this.composerOwner(),
+      channel = this.channelId();
+    if (me && channel) this.secure.saveDraft(me, channel, this.form.controls.body.value);
   }
 
   /** Deletes after a few seconds, with Undo; "Message deleted" shows straight away. */
@@ -4065,8 +4450,15 @@ export class ChannelPage {
   }
 }
 
-/** A failed send because there's no connection (not a refusal from the server). */
-function isOffline(e: unknown): boolean {
+/** A temporary outage or missing acknowledgement. Retry the same client ID. */
+function isTransientSendError(e: unknown): boolean {
+  // An explicit server response or a deadline takes precedence over the
+  // browser's connectivity hint, which can change during the request.
+  const { status, code } = (e ?? {}) as { status?: number; code?: string };
+  if (e instanceof ChatRetryExpired || code === 'P7502' || code === '42501') return false;
+  if (status !== undefined)
+    return status === 0 || status === 408 || status === 429 || status >= 500;
+  if (code) return false;
   if (!navigator.onLine || e instanceof TypeError) return true;
   const msg = String((e as { message?: string } | null)?.message ?? '');
   return /failed to fetch|network|load failed|fetch failed/i.test(msg);

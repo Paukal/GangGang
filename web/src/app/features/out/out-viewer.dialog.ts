@@ -14,7 +14,7 @@ import { AuthService } from '../../core/auth.service';
 import { displayName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { Avatar } from '../../shared/ui/avatar';
-import { ChatData, type ChatPhoto } from '../chat/chat.data';
+import { ChatData } from '../chat/chat.data';
 import type { MemberRow } from '../members/members.data';
 import { DrunkMeter } from './drunk-meter';
 import { OUT_ICON, OutService, outUntilLabel, type OutAnswer, type OutStatus } from './out.service';
@@ -353,10 +353,49 @@ export class OutViewerDialog {
   protected readonly photoUrl = signal<string | null>(null);
 
   constructor() {
-    effect(() => {
-      const photo = this.status()?.photo as ChatPhoto | null | undefined;
+    const viewer = this.me();
+    const isActive = computed(() => {
+      const current = this.status();
+      return !!current && this.outs.byUser().get(current.user_id)?.id === current.id;
+    });
+    effect((onCleanup) => {
       this.photoUrl.set(null);
-      if (photo?.path) void this.chat.photoUrl(photo.path).then((url) => this.photoUrl.set(url));
+      if (!viewer || viewer !== this.me()) {
+        this.ref.close();
+        return;
+      }
+      const status = this.status();
+      const photo = status?.photo as { path: string; bucket?: string } | null;
+      if (!status || !photo?.path) return;
+      const expires = Date.parse(status.until);
+      if (photo.bucket === 'out-photos' && (!isActive() || !(expires > Date.now()))) return;
+      let active = true;
+      let local: string | undefined;
+      const clear = () => {
+        active = false;
+        if (local) URL.revokeObjectURL(local);
+        local = undefined;
+        this.photoUrl.set(null);
+      };
+      const timeout =
+        photo.bucket === 'out-photos' ? setTimeout(clear, expires - Date.now()) : undefined;
+      onCleanup(() => {
+        clearTimeout(timeout);
+        clear();
+      });
+      if (photo.bucket === 'out-photos') {
+        void this.outs.statusPhoto(photo.path).then((blob) => {
+          if (!active || !blob || this.me() !== viewer || !(expires > Date.now()) || !isActive())
+            return;
+          local = URL.createObjectURL(blob);
+          this.photoUrl.set(local);
+        });
+      } else {
+        // Older statuses share the photo with their Meet chat post.
+        void this.chat.photoUrl(photo.path).then((url) => {
+          if (active) this.photoUrl.set(url);
+        });
+      }
     });
   }
 

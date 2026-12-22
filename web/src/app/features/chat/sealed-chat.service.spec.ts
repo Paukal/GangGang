@@ -1,0 +1,313 @@
+// @vitest-environment node
+import { TestBed } from '@angular/core/testing';
+import { afterAll, vi } from 'vitest';
+import { AuthService } from '../../core/auth.service';
+import { SUPABASE } from '../../core/supabase';
+import { ChatData, type Message } from './chat.data';
+import { ChatKeyStore, SealedChatService } from './sealed-chat.service';
+import {
+  createIdentity,
+  fingerprint,
+  sealMessage,
+  openMessage,
+  type PublicKeys,
+} from './sealed.crypto';
+
+const room = 'room',
+  alice = 'alice',
+  bob = 'bob';
+const binding = { sender_id: alice, channel_id: room, client_id: 'client', reply_to: null };
+
+afterAll(() => vi.unstubAllGlobals());
+
+async function setup() {
+  vi.stubGlobal('document', new EventTarget());
+  const local = new Map<string, unknown>();
+  const store = {
+    async get(k: string[]) {
+      return local.get(k.join('/'));
+    },
+    async put(k: string[], v: unknown) {
+      local.set(k.join('/'), v);
+    },
+    async delete(k: string[]) {
+      local.delete(k.join('/'));
+    },
+    async forgetIdentity(user: string) {
+      await this.delete(['identity', user]);
+    },
+    async deleteMatching(k: string[], v: string) {
+      if ((await this.get(k)) === v) await this.delete(k);
+    },
+    async putIfMissing(k: string[], v: unknown) {
+      if ((await this.get(k)) === undefined) await this.put(k, v);
+    },
+    async current(k: string[]) {
+      return ((await this.get(k)) as { value: unknown }[] | undefined)?.[0]?.value;
+    },
+    async remember(k: string[], value: unknown, print: string) {
+      const old = (await this.get(k)) as { retired?: number }[] | undefined;
+      if (old) old[0].retired = Date.now();
+      await this.put(k, [{ value, print }, ...(old ?? [])]);
+    },
+  };
+  const directory: Record<string, PublicKeys | null> = { alice: null, bob: null };
+  const upload = vi.fn().mockResolvedValue({ error: null });
+  const db = {
+    rpc: (op: string) => ({
+      setHeader: async () => ({
+        data: op === 'chat_key_roster' ? { ...directory } : null,
+        error: null,
+      }),
+    }),
+    storage: { from: () => ({ upload }) },
+  };
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: ChatKeyStore, useValue: store },
+      { provide: AuthService, useValue: { user: () => ({ id: alice }) } },
+      { provide: SUPABASE, useValue: db },
+      { provide: ChatData, useValue: { senderAuthorization: async () => 'test' } },
+    ],
+  });
+  const service = TestBed.inject(SealedChatService);
+  const a = (await createIdentity(alice)).identity;
+  await store.remember(['identity', alice], a, await fingerprint(alice, a.keys));
+  directory[alice] = a.keys;
+  const b = (await createIdentity(bob)).identity;
+  const verify = async (keys: PublicKeys) => {
+    directory[bob] = keys;
+    await service.inspect(alice, room);
+    await service.verify(alice, bob, await fingerprint(bob, keys), room);
+  };
+  return { service, a, b, verify, directory, upload, local };
+}
+
+it('sends to enrolled members and preserves the full roster for the server check', async () => {
+  const { service, a, b, directory } = await setup();
+  directory[bob] = b.keys;
+  directory['paused'] = null;
+  const status = await service.inspect(alice, room);
+  const { peers } = status;
+  expect(peers[0]).toMatchObject({ user: bob, verified: false, changed: false });
+  expect(peers[1]).toMatchObject({ user: 'paused', fingerprint: null, changed: false });
+  const sent = await service.encrypt(binding, 'private', [], null, 60, status);
+  expect(sent.roster).toEqual(directory);
+  await expect(openMessage(b, bob, a.keys, binding, sent.sealed)).resolves.toMatchObject({
+    text: 'private',
+  });
+  await expect(openMessage(a, alice, a.keys, binding, sent.sealed)).resolves.toMatchObject({
+    text: 'private',
+  });
+  const later = (await createIdentity('paused')).identity;
+  await expect(openMessage(later, 'paused', a.keys, binding, sent.sealed)).rejects.toThrow(
+    'recipient',
+  );
+});
+
+it('records first use separately from an explicit fingerprint comparison across chats', async () => {
+  const { service, a, b, directory } = await setup();
+  directory[bob] = b.keys;
+  const status = await service.inspect(alice, room);
+  const context = { ...binding, sender_id: bob };
+  const row = {
+    ...context,
+    kind: 'user',
+    created_at: new Date().toISOString(),
+    payload: {
+      sealed: await sealMessage(b, { [alice]: a.keys, [bob]: b.keys }, context, {
+        text: 'hello',
+        files: [],
+        size: null,
+      }),
+    },
+  } as unknown as Message;
+  expect((await service.open(alice, row)).unverified).toBe(true);
+  await service.verify(alice, bob, status.peers[0].fingerprint!, room);
+  const other = await service.inspect(alice, 'another');
+  expect(other.peers[0].verified).toBe(true);
+  expect((await service.open(alice, row)).unverified).toBe(false);
+  await expect(
+    service.encrypt({ ...binding, channel_id: 'another' }, 'hi', [], null, null, other),
+  ).resolves.toBeDefined();
+});
+
+it('never silently accepts a changed peer key in another chat or uploads media for it', async () => {
+  const { service, b, directory, upload } = await setup();
+  directory[bob] = b.keys;
+  const old = await service.inspect(alice, room);
+  directory[bob] = (await createIdentity(bob)).identity.keys;
+  const next = await service.inspect(alice, 'another');
+  const peer = next.peers[0];
+  expect(peer).toMatchObject({ verified: false, changed: true });
+  await expect(
+    service.encrypt(
+      { ...binding, channel_id: 'another' },
+      'private',
+      [
+        {
+          photo: {
+            blob: new Blob(['demo'], { type: 'image/jpeg' }),
+            width: 2,
+            height: 2,
+            ext: 'jpg',
+          },
+        },
+      ],
+      null,
+      60,
+      next,
+    ),
+  ).rejects.toThrow('Check the chat keys');
+  expect(upload).not.toHaveBeenCalled();
+  await service.verify(alice, bob, peer.fingerprint!, 'another');
+  await expect(service.encrypt(binding, 'old directory', [], null, null, old)).rejects.toThrow(
+    'Check the chat keys',
+  );
+  expect((await service.inspect(alice, room)).peers[0]).toMatchObject({
+    verified: true,
+    changed: false,
+  });
+});
+
+it('refuses to send from an account without a registered key', async () => {
+  const { service, directory } = await setup();
+  directory[alice] = null;
+  const status = await service.inspect(alice, room);
+  await expect(service.encrypt(binding, 'text', [], null, 60, status)).rejects.toThrow(
+    'Set up encryption first',
+  );
+});
+
+it('retains verified history across rotation and rejects invalid attachment paths', async () => {
+  const { service, a, b, verify } = await setup();
+  await verify(b.keys);
+  const context = { ...binding, sender_id: bob };
+  const row = async (files: unknown[]) =>
+    ({
+      ...context,
+      kind: 'user',
+      created_at: new Date(Date.now() - 10000).toISOString(),
+      payload: {
+        sealed: await sealMessage(b, { [alice]: a.keys, [bob]: b.keys }, context, {
+          text: 'earlier',
+          files,
+          size: null,
+        }),
+      },
+    }) as unknown as Message;
+  const earlier = await row([]);
+  expect((await service.open(alice, earlier)).earlierKey).toBe(false);
+  await expect(
+    service.open(
+      alice,
+      await row([{ path: 'elsewhere', mime: 'image/jpeg', w: 1, h: 1, key: 'a'.repeat(43) }]),
+    ),
+  ).rejects.toThrow('Invalid attachment');
+  await verify((await createIdentity(bob)).identity.keys);
+  expect(await service.open(alice, earlier)).toMatchObject({ text: 'earlier', earlierKey: true });
+  await service.forget(alice);
+  await expect(service.open(alice, earlier)).rejects.toThrow();
+});
+
+it('clears only the submitted encrypted draft and preserves a newer edit', async () => {
+  const { service, local } = await setup();
+  service.saveDraft(alice, room, 'private text');
+  expect(await service.readDraft(alice, room)).toBe('private text');
+  expect(String(local.get('draft/alice/room'))).not.toContain('private text');
+  const submitted = service.submittedDraft(alice, room, 'private text');
+  service.saveDraft(alice, room, 'next edit');
+  await service.clearSubmittedDraft(alice, room, (await submitted)!);
+  expect(await service.readDraft(alice, room)).toBe('next edit');
+  await service.clearSubmittedDraft(
+    alice,
+    room,
+    (await service.submittedDraft(alice, room, 'next edit'))!,
+  );
+  expect(await service.readDraft(alice, room)).toBe('');
+});
+
+it('restores a refused draft without overwriting newer edits in another tab', async () => {
+  const { service } = await setup();
+  service.saveDraft(alice, room, 'first');
+  const body = (await service.submittedDraft(alice, room, 'first'))!;
+  await service.clearSubmittedDraft(alice, room, body);
+  await service.restoreRefusedDraft(alice, room, body);
+  expect(await service.readDraft(alice, room)).toBe('first');
+  await service.clearSubmittedDraft(alice, room, body);
+  service.saveDraft(alice, room, 'newer');
+  await service.restoreRefusedDraft(alice, room, body);
+  expect(await service.readDraft(alice, room)).toBe('newer');
+});
+
+it('starts the retry window after upload and recovers pending media using only local ciphertext', async () => {
+  const { service, b, verify, upload, local } = await setup();
+  await verify(b.keys);
+  const started = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(started);
+  upload.mockImplementationOnce(async () => {
+    clock.mockReturnValue(started + 65000);
+    return { error: null };
+  });
+  const photo = {
+    blob: new Blob(['demo attachment'], { type: 'image/jpeg' }),
+    width: 2,
+    height: 2,
+    ext: 'jpg' as const,
+  };
+  try {
+    const payload = await service.encrypt(
+      binding,
+      'keep me',
+      [{ photo }],
+      null,
+      60,
+      await service.inspect(alice, room),
+    );
+    expect(payload.deadline).toEqual(started + 125000);
+    const key = 'upload/alice/' + payload.paths[0];
+    const held = local.get(key) as { blob: Blob };
+    expect(await held.blob.text()).not.toContain('demo attachment');
+    const row = { ...binding, kind: 'user', payload } as unknown as Message;
+    const recovered = await service.recover(alice, row);
+    expect(await recovered.media[0]?.photo?.blob.text()).toBe('demo attachment');
+    expect(recovered.text).toBe('keep me');
+    service.releaseUploads(row);
+    expect(local.has(key)).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('reads an encrypted draft after rotation while the earlier key is retained', async () => {
+  const { service, local } = await setup();
+  service.saveDraft(alice, room, 'unfinished text');
+  expect(await service.readDraft(alice, room)).toBe('unfinished text');
+  const draft = local.get('draft/alice/room');
+
+  const next = await service.prepare(alice, null);
+  await next.save();
+  expect(local.get('identity/alice')).toHaveLength(2);
+  expect(await service.readDraft(alice, room)).toBe('unfinished text');
+  expect(local.get('draft/alice/room')).toBe(draft);
+
+  local.set('draft/alice/other', draft);
+  await expect(service.readDraft(alice, 'other')).rejects.toThrow('Cannot open this draft');
+
+  await service.forget(alice);
+  await expect(service.readDraft(alice, room)).rejects.toThrow('Restore your key');
+  expect(local.get('draft/alice/room')).toBe(draft);
+});
+
+it('keeps the approved audience when a parallel key dialog sees a new member key', async () => {
+  const { service, a, b, directory } = await setup();
+  const onlyMe = await service.inspect(alice, room);
+  directory[bob] = b.keys;
+  const updated = await service.inspect(alice, room);
+  const sent = await service.encrypt(binding, 'private', [], null, null, onlyMe);
+  expect(sent.roster[bob]).toBeNull();
+  await expect(openMessage(b, bob, a.keys, binding, sent.sealed)).rejects.toThrow('recipient');
+  await expect(
+    service.encrypt({ ...binding, channel_id: 'other' }, 'private', [], null, null, updated),
+  ).rejects.toThrow('Refresh chat keys');
+});

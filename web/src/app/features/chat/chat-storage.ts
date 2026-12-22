@@ -1,11 +1,20 @@
 import { chatNow } from './chat-clock';
 import type { Message } from './chat.data';
 
-type PendingMessage = Message & {
+export type OutboxMessage = Message & {
+  /** Local-only encrypted snapshot for exact draft cleanup after a reload. */
+  draftCiphertext?: string;
+  blocked?: boolean;
+  recipientsChanged?: boolean;
+  deliveryUnknown?: boolean;
+};
+
+type PendingMessage = OutboxMessage & {
   pending?: boolean;
   failed?: boolean;
   waiting?: boolean;
   localPhotos?: unknown;
+  memoryOnly?: boolean;
 };
 
 type QueuedMessage = Message & { client_id: string; sender_id: string };
@@ -60,7 +69,12 @@ export function clearDraft(userId: string, channelId: string): void {
 }
 
 function outboxKey(userId: string): string {
-  return `${LEGACY_OUTBOX_KEY}:${userId}`;
+  // A 7.9 tab would send the placeholder as plaintext, then delete the envelope.
+  return `gg-sealed-outbox:${userId}`;
+}
+
+function outboxKeys(userId: string): string[] {
+  return [LEGACY_OUTBOX_KEY, `${LEGACY_OUTBOX_KEY}:${userId}`, outboxKey(userId)];
 }
 
 function readOutbox(key: string): unknown[] {
@@ -72,12 +86,13 @@ function readOutbox(key: string): unknown[] {
   }
 }
 
-function saveOutbox(key: string, rows: unknown[]): void {
+function saveOutbox(key: string, rows: unknown[]): boolean {
   try {
     if (rows.length) localStorage.setItem(key, JSON.stringify(rows));
     else localStorage.removeItem(key);
+    return true;
   } catch {
-    // The open chat can still send or retry when browser storage is unavailable.
+    return false;
   }
 }
 
@@ -94,23 +109,28 @@ function belongsTo(row: unknown, userId: string): row is QueuedMessage {
   );
 }
 
-export function outboxAdd(userId: string, message: PendingMessage): void {
-  if (!userId || message.sender_id !== userId || !message.client_id) return;
-  const { pending, failed, waiting, localPhotos, ...row } = message;
+export function outboxAdd(
+  userId: string,
+  message: PendingMessage,
+  replace?: string | null,
+): boolean {
+  if (!userId || message.sender_id !== userId || !message.client_id) return false;
+  const { pending, failed, waiting, localPhotos, memoryOnly, ...row } = message;
+  void memoryOnly;
   void pending;
   void failed;
   void waiting;
   void localPhotos;
   const key = outboxKey(userId);
   const others = readOutbox(key).filter(
-    (x) => !belongsTo(x, userId) || x.client_id !== row.client_id,
+    (x) => !belongsTo(x, userId) || (x.client_id !== row.client_id && x.client_id !== replace),
   );
-  saveOutbox(key, [...others, row]);
+  return saveOutbox(key, [...others, row]);
 }
 
 export function outboxRemove(userId: string, clientId: string): void {
   if (!userId || !clientId) return;
-  for (const key of [outboxKey(userId), LEGACY_OUTBOX_KEY]) {
+  for (const key of outboxKeys(userId)) {
     const rows = readOutbox(key);
     const kept = rows.filter((x) => !belongsTo(x, userId) || x.client_id !== clientId);
     if (kept.length !== rows.length) saveOutbox(key, kept);
@@ -121,16 +141,28 @@ export function outboxFor(
   userId: string,
   channelId: string,
   onExpired?: (clientIds: string[]) => void,
-): Message[] {
+  onSubmitted?: (channel: string, ciphertext: string) => void,
+): OutboxMessage[] {
   if (!userId || !channelId) return [];
   const expired = new Set<string>();
   const cutoff = chatNow() - OUTBOX_MAX_AGE;
   const messages = new Map<string, QueuedMessage>();
-  for (const key of [LEGACY_OUTBOX_KEY, outboxKey(userId)]) {
+  for (const key of outboxKeys(userId)) {
     const rows = readOutbox(key);
     const kept = rows.filter((row) => {
       if (!belongsTo(row, userId)) return true;
-      if (row.expires_at && !(Date.parse(row.expires_at) > chatNow())) {
+      const snap = (row as OutboxMessage).draftCiphertext;
+      const elapsed = !!row.expires_at && !(Date.parse(row.expires_at) > chatNow());
+      if (
+        (row.channel_id === channelId || elapsed) &&
+        key === outboxKey(userId) &&
+        typeof snap === 'string'
+      ) {
+        // Only a full restore can retire a different chat's draft snapshot safely.
+        if (row.channel_id !== channelId && !onSubmitted) return true;
+        onSubmitted?.(row.channel_id, snap);
+      }
+      if (elapsed) {
         expired.add(row.client_id);
         return false;
       }

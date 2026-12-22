@@ -104,7 +104,24 @@ describe('chat storage', () => {
     expect(outboxFor('bob', 'chat')).toEqual([bob]);
   });
 
-  it('retries legacy messages for the recorded sender and preserves other entries', () => {
+  it('keeps new queues invisible to older tabs and still finds the 7.9 outbox', () => {
+    const old = message('alice');
+    const queued = message('alice', {
+      client_id: 'new',
+      body: 'Encrypted message',
+      payload: { sealed: 'cipher' },
+    });
+    localStorage.setItem('gg-outbox:alice', JSON.stringify([old]));
+    outboxAdd('alice', { ...queued, blocked: true });
+    expect(localStorage.getItem('gg-outbox')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('gg-outbox:alice')!)).toEqual([old]);
+    expect(outboxFor('alice', 'chat')).toEqual([old, { ...queued, blocked: true }]);
+    outboxRemove('alice', old.client_id!);
+    expect(localStorage.getItem('gg-outbox:alice')).toBeNull();
+    expect(outboxFor('alice', 'chat')).toEqual([{ ...queued, blocked: true }]);
+  });
+
+  it('reads legacy messages for the recorded sender and preserves other entries', () => {
     const alice = message('alice');
     const bob = message('bob');
     const unattributed = message(null);
@@ -150,6 +167,27 @@ describe('chat storage', () => {
     expect(outboxFor('alice', 'chat')).toEqual([]);
   });
 
+  it('only clears a matching submitted draft in the chat being reopened', () => {
+    outboxAdd('alice', { ...message('alice'), draftCiphertext: 'snapshot' });
+    const clear = vi.fn();
+    outboxFor('alice', 'other', undefined, clear);
+    expect(clear).not.toHaveBeenCalled();
+    outboxFor('alice', 'chat', undefined, clear);
+    expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'snapshot');
+  });
+
+  it('retires an expired snapshot from a different chat on restore', () => {
+    const clear = vi.fn();
+    const expired = vi.fn();
+    outboxAdd('alice', {
+      ...message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() }),
+      draftCiphertext: 'snapshot',
+    });
+    expect(outboxFor('alice', 'other', expired, clear)).toEqual([]);
+    expect(expired).toHaveBeenCalledWith(['client-id']);
+    expect(clear).toHaveBeenCalledExactlyOnceWith('chat', 'snapshot');
+  });
+
   it('reports an expired timer even when a different chat opens first', () => {
     const expired = vi.fn();
     outboxAdd('alice', message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() }));
@@ -170,5 +208,6 @@ describe('chat storage', () => {
     expect(expired).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('gg-outbox')).toBeNull();
     expect(localStorage.getItem('gg-outbox:alice')).toBeNull();
+    expect(localStorage.getItem('gg-sealed-outbox:alice')).toBeNull();
   });
 });

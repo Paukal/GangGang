@@ -49,11 +49,11 @@ select is(
   ),
   -- Keep comparison independent of how the database locale sorts '(' and '_'.
   array(select unnest(array[
-    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text,uuid)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)','can_access_event_photo(text,boolean)',
+    'accept_invitation_token(text)','add_club_emoji(uuid,text,text,boolean)','add_photo_comment(uuid,text,uuid)','add_poll_option(uuid,text)','call_heartbeat(uuid)','can_access_chat_photo(text,boolean)','can_access_chat_sealed(text,boolean)','can_access_event_photo(text,boolean)',
     'can_access_week(uuid)','can_manage_channel(uuid)',
     'can_read_avatar_folder(text)','can_see_channel(uuid)','can_see_poll(uuid)','can_use_call_topic(text)','can_use_club_emoji_folder(text)','can_use_presence_topic(text)','can_use_typing_topic(text)',
     'cancel_event(uuid,text)',
-    'cancel_scheduled_message(uuid)','chat_overview(uuid)','chat_server_time()','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
+    'cancel_scheduled_message(uuid)','chat_key_backup()','chat_key_roster(uuid)','chat_key_set(jsonb,text,text,jsonb,text)','chat_overview(uuid)','chat_server_time()','check_in(uuid,boolean)','club_leaderboard(uuid,text)',
     'add_mood_reply(uuid,uuid,text)','clear_channel(uuid)',
     'club_scores(uuid)','club_week_start(uuid,timestamp with time zone)',
     'confirm_attendance(uuid,uuid[])',
@@ -76,14 +76,15 @@ select is(
     'revoke_invitation(uuid)',
     'save_push_subscription(text,text,text,text)','schedule_message(uuid,text,timestamp with time zone,uuid[])','search_messages(uuid,text,uuid)',
     
-    'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_message_before(timestamp with time zone,uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_test_push()',
-    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_photo(uuid,text)','set_event_organizer(uuid,uuid)','set_event_pinned(uuid,boolean)','set_member_score(uuid,uuid,integer,integer,integer,text)','set_message_pin(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_my_day(uuid,date,availability_state)','set_nickname(uuid,text)',
+    'send_big_emoji(uuid,text,smallint,uuid)','send_location(uuid,double precision,double precision,double precision,integer,uuid,boolean)','send_message(uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)','send_message_before(timestamp with time zone,uuid,text,uuid,jsonb,uuid[],boolean,uuid,integer)',
+    'send_sealed_message(uuid,uuid,text,jsonb,timestamp with time zone,uuid,integer,text[])','send_test_push()',
+    'set_channel_access(uuid,uuid[])','set_channel_expiry(uuid,integer)','set_channel_muted(uuid,boolean)','set_channel_sealed_only(uuid,boolean)','set_channel_photo(uuid,text)','set_event_pinned(uuid,boolean)','set_member_score(uuid,uuid,integer,integer,integer,text)','set_message_pin(uuid,boolean)','set_mood_like(uuid,uuid,boolean)','set_mood_reaction(uuid,uuid,text)','set_my_day(uuid,date,availability_state)','set_nickname(uuid,text)',
     'set_notification_preference(text,boolean,boolean)','set_out_hype(uuid,smallint)','set_out_tipsy(uuid,smallint)','set_photo_comment_like(uuid,boolean)','set_photo_reaction(uuid,text)','set_poll_vote(uuid,boolean)','set_quiet_hours(boolean,time without time zone,time without time zone,boolean)','set_reaction(uuid,text)',
     'set_channel_wallpaper(uuid,text)','set_phone_presence(boolean)',
     'set_rotation_order(uuid,uuid[])',
     'set_rsvp(uuid,rsvp_state)','set_turn_length(uuid,text,integer)',
     
-    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb,smallint,smallint)','stop_live_location(uuid)',
+    'shares_club_with(uuid)','start_call(uuid,boolean)','start_out(uuid,text,text,integer,jsonb,smallint,smallint,boolean)','stop_live_location(uuid)',
     'submit_week(uuid,jsonb,smallint,text,boolean)',
     'take_over_organizer(uuid)','touch_chat_view(uuid,boolean)','touch_last_seen()',
     'update_channel(uuid,text,text,boolean)',

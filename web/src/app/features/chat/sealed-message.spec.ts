@@ -1,0 +1,85 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { afterEach, vi } from 'vitest';
+import { AuthService } from '../../core/auth.service';
+import { ClubEmojiService } from '../emoji/club-emoji.service';
+import { ChatData, type Message } from './chat.data';
+import { SealedChatService, type Opened } from './sealed-chat.service';
+import { SealedMessage } from './sealed-message';
+
+async function setup(content: Opened) {
+  const user = signal({ id: 'alice' });
+  const revision = signal(0);
+  const open = vi.fn().mockResolvedValue(content);
+  const download = vi.fn().mockResolvedValue(new Blob());
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: AuthService, useValue: { user } },
+      {
+        provide: SealedChatService,
+        useValue: { revision, readerRevision: signal(0), open, download },
+      },
+      { provide: ChatData, useValue: {} },
+      {
+        provide: ClubEmojiService,
+        useValue: {
+          parts: (text: string) => [{ text, url: text === ':party:' ? '/party.webp' : null }],
+        },
+      },
+    ],
+  });
+  const fixture = TestBed.createComponent(SealedMessage);
+  fixture.componentRef.setInput('row', { id: 'message' } as Message);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(fixture.componentInstance['content']()).toBe(content));
+  fixture.detectChanges();
+  return { fixture, user, revision, open, component: fixture.componentInstance };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it('keeps opened media when the same account receives a refreshed session', async () => {
+  const content = {
+    text: '',
+    size: null,
+    files: [{ path: 'image', key: 'key', mime: 'image/webp', w: 1, h: 1 }],
+  };
+  const { fixture, user, open, component } = await setup(content);
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  await component['showFiles'](content);
+  expect(component['media']()?.[0].url).toBe('blob:photo');
+
+  user.set({ id: 'alice' });
+  fixture.detectChanges();
+  await fixture.whenStable();
+  expect(open).toHaveBeenCalledOnce();
+  expect(component['media']()?.[0].url).toBe('blob:photo');
+  expect(revoke).not.toHaveBeenCalled();
+
+  user.set({ id: 'bob' });
+  fixture.detectChanges();
+  expect(component['media']()).toBeNull();
+  expect(revoke).toHaveBeenCalledWith('blob:photo');
+});
+
+it('renders ordinary links and withholds stale plaintext from the copy action', async () => {
+  const text = 'See https://example.com and javascript:alert(1)';
+  const { fixture, revision, component } = await setup({ text, files: [], size: null });
+  const links = (fixture.nativeElement as HTMLElement).querySelectorAll('a');
+  expect(links).toHaveLength(1);
+  expect(links[0].href).toBe('https://example.com/');
+  expect(links[0].rel).toBe('noopener noreferrer');
+  expect(component.copyableText()).toBe(text);
+  revision.update((value) => value + 1);
+  expect(component.copyableText()).toBeNull();
+});
+
+it.each([null, 3])('renders club emoji with size %s', async (size) => {
+  const { fixture } = await setup({ text: ':party:', files: [], size });
+  const image = (fixture.nativeElement as HTMLElement).querySelector('img');
+  expect(image?.getAttribute('src')).toBe('/party.webp');
+  expect(image?.closest('[data-size]')?.getAttribute('data-size') ?? null).toBe(
+    size === null ? null : String(size),
+  );
+});
