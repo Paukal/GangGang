@@ -66,8 +66,8 @@ const back = (await overview(tomas)).find((c) => c.id === ch.id);
 ok(back && back.visibility === 'everyone' && back.expires_at === null, 'everyone sees it again, no expiry');
 
 // The club's own channels stay public and permanent.
-const trips = (await admin.from('chat_channels').select('id').eq('club_id', CLUB).eq('slug', 'trips').single()).data;
-ok(!!(await admin.rpc('set_channel_access', { p_channel_id: trips.id, p_member_ids: [adminId] })).error, 'Trips and activities cannot be made private');
+const trips = (await admin.from('chat_channels').select('id').eq('club_id', CLUB).eq('slug', 'general').single()).data;
+ok(!!(await admin.rpc('set_channel_access', { p_channel_id: trips.id, p_member_ids: [adminId] })).error, 'General cannot be made private');
 
 // Expiry: a temporary channel with a photo is deleted, and dispatch-push removes the file.
 const tmp = (await aiste.rpc('create_channel', { p_club_id: CLUB, p_name: 'One day', p_description: '', p_member_ids: null, p_expires_days: 1 })).data;

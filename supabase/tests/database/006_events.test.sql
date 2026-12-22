@@ -84,9 +84,9 @@ insert into t (k, id) select 'big', (public.create_event(
   '00000000-0000-4000-8000-0000000006c1')).id;
 select is((select host_id from public.events where id = (select id from t where k = 'big')),
   null, 'admin creates any event; the old host argument is ignored');
-select throws_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
+select lives_ok($$ select public.create_event('00000000-0000-4000-8000-00000000a0f1', gen_random_uuid(),
   'trip', 'Old', '', now() - interval '2 days', null, '', null, null) $$,
-  'P0001', null, 'events cannot start in the past');
+  'admins can add events that already happened (members can''t: see 044)');
 
 -- ---------------------------------------------------------------- RSVP
 select pg_temp.login('00000000-0000-4000-8000-0000000006c1');

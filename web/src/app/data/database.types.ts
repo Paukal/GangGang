@@ -166,6 +166,7 @@ export type Database = {
       };
       chat_channels: {
         Row: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -182,9 +183,11 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         ComputedFields: never;
         Insert: {
+          clears_each_turn?: boolean;
           club_id: string;
           created_at?: string;
           created_by?: string | null;
@@ -201,8 +204,10 @@ export type Database = {
           slug: string;
           updated_at?: string;
           visibility?: string;
+          wallpaper_path?: string | null;
         };
         Update: {
+          clears_each_turn?: boolean;
           club_id?: string;
           created_at?: string;
           created_by?: string | null;
@@ -219,6 +224,7 @@ export type Database = {
           slug?: string;
           updated_at?: string;
           visibility?: string;
+          wallpaper_path?: string | null;
         };
         Relationships: [
           {
@@ -577,6 +583,39 @@ export type Database = {
           },
         ];
       };
+      chat_viewers: {
+        Row: {
+          channel_id: string;
+          created_at: string;
+          updated_at: string;
+          user_id: string;
+          viewed_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          channel_id: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id: string;
+          viewed_at?: string;
+        };
+        Update: {
+          channel_id?: string;
+          created_at?: string;
+          updated_at?: string;
+          user_id?: string;
+          viewed_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_viewers_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_channels';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_voice_plays: {
         Row: {
           channel_id: string;
@@ -823,6 +862,8 @@ export type Database = {
           created_at: string;
           schedule: NonNullable<Json>;
           scores_since: string;
+          turn_length: number;
+          turn_unit: string;
           updated_at: string;
         };
         ComputedFields: never;
@@ -831,6 +872,8 @@ export type Database = {
           created_at?: string;
           schedule?: NonNullable<Json>;
           scores_since?: string;
+          turn_length?: number;
+          turn_unit?: string;
           updated_at?: string;
         };
         Update: {
@@ -838,6 +881,8 @@ export type Database = {
           created_at?: string;
           schedule?: NonNullable<Json>;
           scores_since?: string;
+          turn_length?: number;
+          turn_unit?: string;
           updated_at?: string;
         };
         Relationships: [
@@ -1250,6 +1295,52 @@ export type Database = {
           },
         ];
       };
+      mood_replies: {
+        Row: {
+          author_id: string;
+          body: string;
+          created_at: string;
+          id: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          author_id: string;
+          body: string;
+          created_at?: string;
+          id?: string;
+          updated_at?: string;
+          user_id: string;
+          week_id: string;
+        };
+        Update: {
+          author_id?: string;
+          body?: string;
+          created_at?: string;
+          id?: string;
+          updated_at?: string;
+          user_id?: string;
+          week_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'mood_replies_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'mood_replies_week_id_author_id_fkey';
+            columns: ['week_id', 'author_id'];
+            isOneToOne: false;
+            referencedRelation: 'weekly_moods';
+            referencedColumns: ['week_id', 'user_id'];
+          },
+        ];
+      };
       notification_deliveries: {
         Row: {
           attempts: number;
@@ -1440,6 +1531,7 @@ export type Database = {
           assigned_by: string | null;
           club_id: string;
           created_at: string;
+          ends_on: string;
           id: string;
           kept_turn: boolean;
           note: string | null;
@@ -1447,8 +1539,10 @@ export type Database = {
           rotation_user_id: string | null;
           skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status: Database['public']['Enums']['assignment_status'];
           swap_settled: boolean;
+          unit: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -1458,6 +1552,7 @@ export type Database = {
           assigned_by?: string | null;
           club_id: string;
           created_at?: string;
+          ends_on: string;
           id?: string;
           kept_turn?: boolean;
           note?: string | null;
@@ -1465,8 +1560,10 @@ export type Database = {
           rotation_user_id?: string | null;
           skipped_by?: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status?: Database['public']['Enums']['assignment_status'];
           swap_settled?: boolean;
+          unit?: string;
           updated_at?: string;
           user_id: string;
           week_id: string;
@@ -1475,6 +1572,7 @@ export type Database = {
           assigned_by?: string | null;
           club_id?: string;
           created_at?: string;
+          ends_on?: string;
           id?: string;
           kept_turn?: boolean;
           note?: string | null;
@@ -1482,8 +1580,10 @@ export type Database = {
           rotation_user_id?: string | null;
           skipped_by?: string | null;
           source?: Database['public']['Enums']['assignment_source'];
+          starts_on?: string;
           status?: Database['public']['Enums']['assignment_status'];
           swap_settled?: boolean;
+          unit?: string;
           updated_at?: string;
           user_id?: string;
           week_id?: string;
@@ -1527,7 +1627,7 @@ export type Database = {
           {
             foreignKeyName: 'organizer_assignments_week_id_fkey';
             columns: ['week_id'];
-            isOneToOne: true;
+            isOneToOne: false;
             referencedRelation: 'weeks';
             referencedColumns: ['id'];
           },
@@ -1535,6 +1635,7 @@ export type Database = {
       };
       organizer_offers: {
         Row: {
+          assignment_id: string;
           club_id: string;
           created_at: string;
           id: string;
@@ -1546,6 +1647,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          assignment_id: string;
           club_id: string;
           created_at?: string;
           id?: string;
@@ -1556,6 +1658,7 @@ export type Database = {
           week_id: string;
         };
         Update: {
+          assignment_id?: string;
           club_id?: string;
           created_at?: string;
           id?: string;
@@ -1566,6 +1669,13 @@ export type Database = {
           week_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'organizer_offers_assignment_id_fkey';
+            columns: ['assignment_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizer_assignments';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'organizer_offers_club_id_fkey';
             columns: ['club_id'];
@@ -1634,6 +1744,7 @@ export type Database = {
       };
       organizer_volunteers: {
         Row: {
+          assignment_id: string;
           club_id: string;
           created_at: string;
           id: string;
@@ -1648,6 +1759,7 @@ export type Database = {
         };
         ComputedFields: 'volunteer_message_status';
         Insert: {
+          assignment_id: string;
           club_id: string;
           created_at?: string;
           id?: string;
@@ -1660,6 +1772,7 @@ export type Database = {
           week_id: string;
         };
         Update: {
+          assignment_id?: string;
           club_id?: string;
           created_at?: string;
           id?: string;
@@ -1672,6 +1785,13 @@ export type Database = {
           week_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'organizer_volunteers_assignment_id_fkey';
+            columns: ['assignment_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizer_assignments';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'organizer_volunteers_club_id_fkey';
             columns: ['club_id'];
@@ -1831,6 +1951,7 @@ export type Database = {
       };
       points_ledger: {
         Row: {
+          assignment_id: string | null;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -1838,6 +1959,7 @@ export type Database = {
           event_id: string | null;
           id: string;
           kind: string;
+          points: number | null;
           reason: string;
           source: string;
           updated_at: string;
@@ -1846,6 +1968,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          assignment_id?: string | null;
           club_id: string;
           created_at?: string;
           created_by?: string | null;
@@ -1853,6 +1976,7 @@ export type Database = {
           event_id?: string | null;
           id?: string;
           kind: string;
+          points?: number | null;
           reason?: string;
           source: string;
           updated_at?: string;
@@ -1860,6 +1984,7 @@ export type Database = {
           week_id?: string | null;
         };
         Update: {
+          assignment_id?: string | null;
           club_id?: string;
           created_at?: string;
           created_by?: string | null;
@@ -1867,6 +1992,7 @@ export type Database = {
           event_id?: string | null;
           id?: string;
           kind?: string;
+          points?: number | null;
           reason?: string;
           source?: string;
           updated_at?: string;
@@ -1874,6 +2000,13 @@ export type Database = {
           week_id?: string | null;
         };
         Relationships: [
+          {
+            foreignKeyName: 'points_ledger_assignment_id_fkey';
+            columns: ['assignment_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizer_assignments';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'points_ledger_club_id_fkey';
             columns: ['club_id'];
@@ -2256,6 +2389,7 @@ export type Database = {
           last_name: string;
           last_seen_at: string | null;
           nickname: string | null;
+          reachable_at: string | null;
           theme: string;
           updated_at: string;
         };
@@ -2271,6 +2405,7 @@ export type Database = {
           last_name?: string;
           last_seen_at?: string | null;
           nickname?: string | null;
+          reachable_at?: string | null;
           theme?: string;
           updated_at?: string;
         };
@@ -2285,6 +2420,7 @@ export type Database = {
           last_name?: string;
           last_seen_at?: string | null;
           nickname?: string | null;
+          reachable_at?: string | null;
           theme?: string;
           updated_at?: string;
         };
@@ -2339,6 +2475,7 @@ export type Database = {
           quiet_end: string;
           quiet_mentions: boolean;
           quiet_start: string;
+          share_phone_presence: boolean;
           updated_at: string;
           user_id: string;
         };
@@ -2349,6 +2486,7 @@ export type Database = {
           quiet_end?: string;
           quiet_mentions?: boolean;
           quiet_start?: string;
+          share_phone_presence?: boolean;
           updated_at?: string;
           user_id: string;
         };
@@ -2358,6 +2496,7 @@ export type Database = {
           quiet_end?: string;
           quiet_mentions?: boolean;
           quiet_start?: string;
+          share_phone_presence?: boolean;
           updated_at?: string;
           user_id?: string;
         };
@@ -2638,6 +2777,24 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      add_mood_reply: {
+        Args: { p_author_id: string; p_body: string; p_week_id: string };
+        Returns: {
+          author_id: string;
+          body: string;
+          created_at: string;
+          id: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'mood_replies';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       add_photo_comment: {
         Args: { p_body: string; p_owner_id: string; p_reply_to?: string };
         Returns: {
@@ -2682,6 +2839,7 @@ export type Database = {
           assigned_by: string | null;
           club_id: string;
           created_at: string;
+          ends_on: string;
           id: string;
           kept_turn: boolean;
           note: string | null;
@@ -2689,8 +2847,10 @@ export type Database = {
           rotation_user_id: string | null;
           skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status: Database['public']['Enums']['assignment_status'];
           swap_settled: boolean;
+          unit: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -2782,6 +2942,7 @@ export type Database = {
       chat_channel_for_url: {
         Args: { p_club_id: string; p_url: string };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -2798,6 +2959,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';
@@ -2829,6 +2991,7 @@ export type Database = {
       };
       claim_push_deliveries: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
       claim_storage_cleanup: { Args: { p_limit?: number; p_secret: string }; Returns: Json };
+      clear_channel: { Args: { p_channel_id: string }; Returns: number };
       close_due_polls: { Args: { p_now?: string }; Returns: number };
       club_leaderboard: {
         Args: { p_club_id: string; p_period?: string };
@@ -2881,6 +3044,7 @@ export type Database = {
           p_name: string;
         };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -2897,6 +3061,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';
@@ -3003,9 +3168,68 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      create_turn: {
+        Args: { p_club_id: string; p_start: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          ends_on: string;
+          id: string;
+          kept_turn: boolean;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          skipped_by: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
+          status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
+          unit: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      current_turn: {
+        Args: { p_club_id: string; p_day: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          ends_on: string;
+          id: string;
+          kept_turn: boolean;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          skipped_by: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
+          status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
+          unit: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       day_name: { Args: { p_day: number }; Returns: string };
       delete_club_emoji: { Args: { p_id: string }; Returns: undefined };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
+      delete_mood_reply: { Args: { p_id: string }; Returns: undefined };
       delete_photo_comment: { Args: { p_comment_id: string }; Returns: undefined };
       delete_poll: { Args: { p_poll_id: string }; Returns: undefined };
       delete_push_subscription: { Args: { p_endpoint: string }; Returns: undefined };
@@ -3095,6 +3319,35 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      ensure_turn: {
+        Args: { p_club_id: string; p_day: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          ends_on: string;
+          id: string;
+          kept_turn: boolean;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          skipped_by: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
+          status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
+          unit: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       ensure_week: {
         Args: { p_club_id: string; p_week_start: string };
         Returns: {
@@ -3154,6 +3407,7 @@ export type Database = {
       is_club_admin: { Args: { p_club_id: string }; Returns: boolean };
       is_club_member: { Args: { p_club_id: string }; Returns: boolean };
       is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
+      is_viewing_chat: { Args: { p_channel_id: string; p_user_id: string }; Returns: boolean };
       join_call: {
         Args: { p_call_id: string };
         Returns: {
@@ -3179,6 +3433,7 @@ export type Database = {
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
+      mark_phone_reachable: { Args: Record<PropertyKey, never>; Returns: undefined };
       mark_voice_played: { Args: { p_message_id: string }; Returns: undefined };
       member_falling_behind: { Args: { p_club_id: string; p_user_id: string }; Returns: boolean };
       member_full_name: { Args: { p_user_id: string }; Returns: string };
@@ -3208,6 +3463,7 @@ export type Database = {
       open_direct_chat: {
         Args: { p_club_id: string; p_user_id: string };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -3224,6 +3480,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';
@@ -3239,6 +3496,7 @@ export type Database = {
           assigned_by: string | null;
           club_id: string;
           created_at: string;
+          ends_on: string;
           id: string;
           kept_turn: boolean;
           note: string | null;
@@ -3246,8 +3504,10 @@ export type Database = {
           rotation_user_id: string | null;
           skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status: Database['public']['Enums']['assignment_status'];
           swap_settled: boolean;
+          unit: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -3277,11 +3537,13 @@ export type Database = {
         Args: { p_club_id: string; p_count?: number };
         Returns: {
           assigned: boolean;
+          ends_on: string;
           user_id: string;
           week_start: string;
         }[];
       };
       profile_photo_key: { Args: { p_owner_id: string }; Returns: string };
+      purge_channel_messages: { Args: { p_before: string; p_channel_id: string }; Returns: number };
       push_actions_for: {
         Args: {
           p_delivery: Omit<
@@ -3292,6 +3554,7 @@ export type Database = {
         Returns: Json;
       };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
+      queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
       reopen_out: { Args: { p_status_id: string }; Returns: undefined };
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
@@ -3301,6 +3564,7 @@ export type Database = {
           assigned_by: string | null;
           club_id: string;
           created_at: string;
+          ends_on: string;
           id: string;
           kept_turn: boolean;
           note: string | null;
@@ -3308,8 +3572,10 @@ export type Database = {
           rotation_user_id: string | null;
           skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status: Database['public']['Enums']['assignment_status'];
           swap_settled: boolean;
+          unit: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -3344,6 +3610,35 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      resolve_turn: {
+        Args: { p_id: string };
+        Returns: {
+          assigned_by: string | null;
+          club_id: string;
+          created_at: string;
+          ends_on: string;
+          id: string;
+          kept_turn: boolean;
+          note: string | null;
+          rotation_position: number | null;
+          rotation_user_id: string | null;
+          skipped_by: string | null;
+          source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
+          status: Database['public']['Enums']['assignment_status'];
+          swap_settled: boolean;
+          unit: string;
+          updated_at: string;
+          user_id: string;
+          week_id: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'organizer_assignments';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       respond_organizer_offer: {
         Args: { p_accept: boolean; p_week_id: string };
         Returns: undefined;
@@ -3366,6 +3661,7 @@ export type Database = {
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
       run_score_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
+      run_turn_clears: { Args: { p_club_id: string; p_now?: string }; Returns: number };
       run_volunteer_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
       save_push_subscription: {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
@@ -3527,6 +3823,7 @@ export type Database = {
       set_channel_access: {
         Args: { p_channel_id: string; p_member_ids: string[] };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -3543,6 +3840,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';
@@ -3554,6 +3852,7 @@ export type Database = {
       set_channel_expiry: {
         Args: { p_channel_id: string; p_days: number };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -3570,6 +3869,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';
@@ -3590,6 +3890,7 @@ export type Database = {
       };
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
       set_channel_photo: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
+      set_channel_wallpaper: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
       set_event_pinned: {
         Args: { p_event_id: string; p_pinned: boolean };
         Returns: {
@@ -3664,6 +3965,7 @@ export type Database = {
           last_name: string;
           last_seen_at: string | null;
           nickname: string | null;
+          reachable_at: string | null;
           theme: string;
           updated_at: string;
         };
@@ -3680,6 +3982,7 @@ export type Database = {
       };
       set_out_hype: { Args: { p_hype: number; p_status_id: string }; Returns: undefined };
       set_out_tipsy: { Args: { p_status_id: string; p_tipsy: number }; Returns: undefined };
+      set_phone_presence: { Args: { p_share: boolean }; Returns: undefined };
       set_photo_comment_like: { Args: { p_comment_id: string; p_liked: boolean }; Returns: number };
       set_photo_reaction: { Args: { p_emoji: string; p_owner_id: string }; Returns: undefined };
       set_poll_vote: { Args: { p_option_id: string; p_vote: boolean }; Returns: undefined };
@@ -3691,6 +3994,10 @@ export type Database = {
       set_rotation_order: { Args: { p_club_id: string; p_user_ids: string[] }; Returns: undefined };
       set_rsvp: {
         Args: { p_event_id: string; p_rsvp: Database['public']['Enums']['rsvp_state'] };
+        Returns: undefined;
+      };
+      set_turn_length: {
+        Args: { p_club_id: string; p_length: number; p_unit: string };
         Returns: undefined;
       };
       settle_call: { Args: { p_call_id: string }; Returns: undefined };
@@ -3803,6 +4110,7 @@ export type Database = {
           assigned_by: string | null;
           club_id: string;
           created_at: string;
+          ends_on: string;
           id: string;
           kept_turn: boolean;
           note: string | null;
@@ -3810,8 +4118,10 @@ export type Database = {
           rotation_user_id: string | null;
           skipped_by: string | null;
           source: Database['public']['Enums']['assignment_source'];
+          starts_on: string;
           status: Database['public']['Enums']['assignment_status'];
           swap_settled: boolean;
+          unit: string;
           updated_at: string;
           user_id: string;
           week_id: string;
@@ -3823,10 +4133,18 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      touch_chat_view: { Args: { p_channel_id: string; p_viewing?: boolean }; Returns: undefined };
       touch_last_seen: { Args: Record<PropertyKey, never>; Returns: undefined };
+      turn_end_at: { Args: { p_club_id: string; p_ends_on: string }; Returns: string };
+      turn_end_date: {
+        Args: { p_length: number; p_start: string; p_unit: string };
+        Returns: string;
+      };
+      turn_text: { Args: { p_ends: string; p_starts: string }; Returns: string };
       update_channel: {
         Args: { p_archived: boolean; p_channel_id: string; p_description: string; p_name: string };
         Returns: {
+          clears_each_turn: boolean;
           club_id: string;
           created_at: string;
           created_by: string | null;
@@ -3843,6 +4161,7 @@ export type Database = {
           slug: string;
           updated_at: string;
           visibility: string;
+          wallpaper_path: string | null;
         };
         SetofOptions: {
           from: '*';

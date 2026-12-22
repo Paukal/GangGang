@@ -103,7 +103,7 @@ interface Slice {
           }
           <p class="rule">
             {{ points.attended }} per event attended · {{ points.organized }} per meet organized ·
-            {{ points.failed }} per failed attempt
+            {{ points.failed }} per failed attempt (short turns: 5 and 10, no penalty)
           </p>
         } @else if (failed()) {
           <p class="muted">Couldn't load the points.</p>

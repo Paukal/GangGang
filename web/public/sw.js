@@ -55,6 +55,60 @@ self.addEventListener('push', (event) => {
   event.waitUntil(done.catch(() => {}));
 });
 
+// A push reached this phone: quietly tell the server ("phone connected"), at most every 2 minutes.
+// Nothing extra is shown; this rides on notifications the person gets anyway.
+let lastReach = 0;
+self.addEventListener('push', (event) => {
+  let url = null;
+  try {
+    url = event.data ? event.data.json()?.notification?.data?.reach : null;
+  } catch {
+    return;
+  }
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return;
+  if (Date.now() - lastReach < 2 * 60_000) return;
+  lastReach = Date.now();
+  event.waitUntil(fetch(url, { method: 'POST' }).catch(() => {}));
+});
+
+// Silent check-in (every 30 min, Android only): browsers require a notification for every push,
+// so show a silent one, report "phone connected", and close it once the push is handled. Nothing
+// sounds or buzzes, and it isn't in the app's Notifications. Any leftover one is closed by the
+// next push.
+const CHECKIN_TAG = 'gg-checkin';
+async function closeCheckins() {
+  const list = await self.registration.getNotifications({ tag: CHECKIN_TAG });
+  for (const n of list) n.close();
+}
+self.addEventListener('push', (event) => {
+  let checkin = null;
+  try {
+    checkin = event.data ? event.data.json()?.checkin : null;
+  } catch {
+    return;
+  }
+  if (!checkin) {
+    event.waitUntil(closeCheckins().catch(() => {}));
+    return;
+  }
+  const url = typeof checkin.reach === 'string' && /^https?:\/\//.test(checkin.reach) ? checkin.reach : null;
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification('GangGang', {
+        tag: CHECKIN_TAG,
+        silent: true,
+        renotify: false,
+        icon: '/icons/icon-192x192.png',
+        badge: '/icons/badge-96.png',
+        data: { onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: '/' } } },
+      });
+      if (url) await fetch(url, { method: 'POST' }).catch(() => {});
+    })(),
+  );
+  // Closed just after the push is handled (the browser checks a notification was shown).
+  setTimeout(() => void closeCheckins().catch(() => {}), 800);
+});
+
 // Chats: each has one notification (tag "chat:<id>"). With 3 or more chats waiting, they're
 // merged into one "N new messages in K chats" notification. The app removes a chat from it
 // when you read the chat (shared/push/chat-notifications.ts, which uses the same wording).

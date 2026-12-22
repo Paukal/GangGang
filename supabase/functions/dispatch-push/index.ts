@@ -41,6 +41,8 @@ interface Delivery {
   group_label?: string | null;
   /** One-time token: the service worker opens it when the notification is swiped away. */
   dismiss?: string | null;
+  /** One-time token: the service worker opens it when the push arrives ("phone connected"). */
+  reach?: string | null;
   actions: Action[] | null;
   subscriptions: Subscription[];
 }
@@ -80,8 +82,19 @@ function isRinging(d: Delivery): boolean {
   return d.collapse_key === 'call' && /[?&]call=/.test(d.url ?? '');
 }
 
+/** A silent phone check-in (see queue_phone_checkins): no `notification` key, so Angular's worker
+ * shows nothing; our sw.js shows a silent one, reports "phone connected" and closes it. */
+function isCheckin(d: Delivery): boolean {
+  return d.collapse_key === 'checkin';
+}
+
 /** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
 function payload(d: Delivery): string {
+  if (isCheckin(d)) {
+    return JSON.stringify({
+      checkin: { reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null },
+    });
+  }
   const url = d.url ?? '/';
   // Android shows up to 2 buttons; iPhone shows none and just opens the app on tap.
   const actions = (d.actions ?? []).slice(0, 2);
@@ -112,6 +125,7 @@ function payload(d: Delivery): string {
         // Read by our service worker (sw.js) to set the number on the app icon.
         badge: d.badge ?? null,
         dismiss: d.dismiss ? `${functionsBase}/push-action?t=${d.dismiss}` : null,
+        reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null,
         chat: d.collapse_key?.startsWith('chat:')
           ? {
               label: plainEmoji(d.group_label ?? ''),
@@ -136,10 +150,12 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
         await as
           .subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
           .pushTextMessage(payload(d), {
-            urgency: webpush.Urgency.High,
+            // Check-ins: low priority (a sleeping phone takes it when it wakes anyway) and dropped
+            // after 20 minutes, before the next one.
+            urgency: isCheckin(d) ? webpush.Urgency.Low : webpush.Urgency.High,
             // Kept 3 days for phones that are off or offline; the topic keeps only the latest per chat.
             // A ringing call is useless a minute later.
-            ttl: isRinging(d) ? 60 : 3 * 24 * 3600,
+            ttl: isCheckin(d) ? 20 * 60 : isRinging(d) ? 60 : 3 * 24 * 3600,
             topic: topic(d.collapse_key),
           });
         result.sent.push(s.endpoint);

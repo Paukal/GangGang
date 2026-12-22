@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
 import type { Json } from '../../data/database.types';
@@ -18,6 +18,8 @@ export interface HomeWeek {
   week: Week;
   summary: WeekSummary;
   organizer: Assignment | null;
+  /** Who organizes after the current turn (from the rotation; may change). */
+  next_organizer: { week_start: string; ends_on: string; user_id: string } | null;
   submitted: boolean;
   has_week_event: boolean;
   moods: MoodRow[];
@@ -35,6 +37,15 @@ export interface HomeWeek {
   }[];
   /** Birthdays today (0) and in the next 7 days. */
   birthdays: { user_id: string; days: number }[];
+}
+
+/** A comment on someone's mood. */
+export interface MoodReply {
+  id: string;
+  author_id: string;
+  user_id: string;
+  body: string;
+  created_at: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -174,6 +185,44 @@ export class AvailabilityData {
       p_emoji: emoji as string,
     });
     if (error) throw error;
+  }
+
+  /** Bumped when someone here adds or removes a mood comment (every list refreshes). */
+  readonly repliesChanged = signal(0);
+
+  /** Comments on this week's moods, oldest first. */
+  async getMoodReplies(weekId: string): Promise<MoodReply[]> {
+    const { data, error } = await this.supabase
+      .from('mood_replies')
+      .select('id, author_id, user_id, body, created_at')
+      .eq('week_id', weekId)
+      .order('created_at');
+    if (error) throw error;
+    return data;
+  }
+
+  async addMoodReply(weekId: string, authorId: string, body: string): Promise<MoodReply> {
+    const { data, error } = await this.supabase.rpc('add_mood_reply', {
+      p_week_id: weekId,
+      p_author_id: authorId,
+      p_body: body,
+    });
+    if (error) throw error;
+    this.repliesChanged.update((n) => n + 1);
+    const r = data as unknown as MoodReply;
+    return {
+      id: r.id,
+      author_id: r.author_id,
+      user_id: r.user_id,
+      body: r.body,
+      created_at: r.created_at,
+    };
+  }
+
+  async deleteMoodReply(id: string): Promise<void> {
+    const { error } = await this.supabase.rpc('delete_mood_reply', { p_id: id });
+    if (error) throw error;
+    this.repliesChanged.update((n) => n + 1);
   }
 
   /** Like or unlike someone's mood comment; returns its like count. */

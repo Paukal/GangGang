@@ -7,6 +7,25 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.0.0 · 2026-12-22
+
+- Online status works more like Messenger: you stay "Active now" for 5 minutes after leaving the app (a background tab on a computer keeps you online a bit longer).
+- People whose phone got a notification in the last 15 minutes show in Around now (grey dot, "Phone"), even if they haven't opened the app. Their profile and your private chat with them show "phone connected 5 min ago". On Android the app also checks in silently about every 30 minutes, so this works on quiet days too (no sound, nothing in your notifications). Turn it off in Notification settings → Phone status.
+- No more notifications about a chat you're looking at: reactions to your messages, replies and mentions there stay quiet while it's on screen.
+- Organizer turns can last 1–6 days or 1–24 weeks (admin: Rotation → Turn length; applies from the next turn). A turn of several weeks needs one meet (+20, or −20 without one). In turns shorter than a week a meet is optional: +10 for organizing one, events count +5, and there's no penalty.
+- Home and Rotation show the current turn's dates ("Organizer until Thu") and who's next.
+- Meet now clears itself when a new organizer turn starts (marked "Clears each turn"). Its photos and files are deleted too.
+- Admins can clear the Announcements chat (Clear chat, under its header).
+- The Trips and activities chat is gone; trip events are now announced in General.
+- Comment on someone's mood, and react to any mood (not only ones with a text). The mood's owner gets a notification.
+- Tap Group mood on Home to see everyone's mood this week, react, or open its comments. Home shows the top 3.
+- Tap an item in Latest activity to open where it happened: the photo (with its comments), the mood's comments, or the event.
+- Chat wallpaper photo: anyone in a chat can set one for everyone (chat menu → Wallpaper photo).
+- Drafts: a chat you started typing in shows "Draft:" with your text in the chat list, including private chats with no messages yet.
+- The search at the top of Chat now finds people and chats. Tap a person to message them. Message search is still there ("Search messages instead", and in each chat's menu).
+- Going back now returns you to where you were on the page instead of the top.
+- Admins can add events that already happened (Events → Past → Add a past event), for the history and photos. They don't notify anyone.
+- Fixed: tapping the small pictures under a message opened two pop-ups.
 ## 7.8.0 · 2026-12-21
 
 - Swiping a notification away on your phone (or tapping "Clear all") now marks it read in the app too. For a chat, that marks its mentions and reactions read, not the messages. Android only: iPhones don't tell the app.

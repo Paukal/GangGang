@@ -67,6 +67,27 @@ import { openOutViewer } from '../out/out-viewer.dialog';
             </a>
           </li>
         }
+        @for (m of phoneAround(); track m.user_id; let i = $index) {
+          <li class="gg-pop" [style.--i]="stories().length + online().length + i">
+            <a
+              class="item"
+              [routerLink]="['/members', m.user_id]"
+              [attr.aria-label]="full(m.user_id) + ', phone connected recently'"
+              [title]="phoneText(m.user_id)"
+            >
+              <app-avatar
+                [path]="m.profile.avatar_path"
+                [url]="m.profile.avatar_url"
+                [name]="full(m.user_id)"
+                [size]="52"
+                [presenceOf]="m.user_id"
+                [agoLabel]="false"
+              />
+              <span class="name">{{ short(m.user_id) }}</span>
+              <span class="note">Phone</span>
+            </a>
+          </li>
+        }
       </ul>
     </section>
   `,
@@ -154,6 +175,20 @@ export class OnlineNow {
       (m) => m.user_id !== me && online.has(m.user_id) && !withStory.has(m.user_id),
     );
   });
+
+  /** Not in the app, but a notification reached their phone in the last 15 minutes. */
+  protected readonly phoneAround = computed(() => {
+    const me = this.myId();
+    const withStory = this.outs.byUser();
+    return this.members().filter(
+      (m) =>
+        m.user_id !== me && !withStory.has(m.user_id) && this.presence.isPhoneAround(m.user_id),
+    );
+  });
+
+  protected phoneText(userId: string): string {
+    return this.presence.reachableText(userId) ?? 'Phone connected recently';
+  }
 
   constructor() {
     const clubId = this.club.clubId();

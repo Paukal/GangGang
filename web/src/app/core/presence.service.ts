@@ -7,11 +7,19 @@ import { SUPABASE } from './supabase';
 const LAST_SEEN_EVERY_MS = 4 * 60_000;
 /** How often it re-reads everyone's last_seen_at while it's open. */
 const RELOAD_EVERY_MS = 2 * 60_000;
+/** Still shown as online this long after leaving the app (like Messenger). */
+const GRACE_MS = 5 * 60_000;
+/** A hidden app (e.g. a background tab on a computer) stays online this long. */
+const HIDDEN_ONLINE_MS = 5 * 60_000;
+/** Counted in Around now this long after a notification reached their phone. */
+const PHONE_AROUND_MS = 15 * 60_000;
+/** "Phone connected" hints older than this aren't shown. */
+const REACHABLE_MAX_MS = 12 * 60 * 60_000;
 
 /**
- * Who's online: everyone with the app open and on screen. Uses Realtime Presence on the
- * private topic presence:{club_id} (club members only). You leave when the app is hidden,
- * closed, or its connection drops (Realtime notices within about 30 s).
+ * Who's online: everyone with the app open, plus anyone who left it in the last 5 minutes. Uses
+ * Realtime Presence on the private topic presence:{club_id} (club members only). A hidden app
+ * leaves after 5 minutes (phones usually suspend it sooner; Realtime notices within about 30 s).
  * Also keeps your last_seen_at fresh for "Active 15 min ago".
  */
 @Injectable({ providedIn: 'root' })
@@ -25,12 +33,19 @@ export class PresenceService {
   private readonly ids = signal<ReadonlySet<string>>(new Set());
   /** user id → last active (ms), from profiles plus people seen leaving. */
   private readonly lastSeen = signal<ReadonlyMap<string, number>>(new Map());
+  /** user id → when a notification last reached their phone (ms). */
+  private readonly reachable = signal<ReadonlyMap<string, number>>(new Map());
   /** Ticks every 30 s so "5m" labels stay current. */
   readonly now = signal(Date.now());
 
-  /** User ids of members online right now. */
-  readonly online = this.ids.asReadonly();
-  readonly count = computed(() => this.ids().size);
+  /** User ids of members online: in the app now, or left it less than 5 minutes ago. */
+  readonly online = computed<ReadonlySet<string>>(() => {
+    const now = this.now();
+    const out = new Set(this.ids());
+    for (const [id, at] of this.lastSeen()) if (now - at < GRACE_MS) out.add(id);
+    return out;
+  });
+  readonly count = computed(() => this.online().size);
 
   constructor() {
     document.addEventListener('visibilitychange', () => {
@@ -65,12 +80,16 @@ export class PresenceService {
       });
     });
 
-    // Show as online only while the app is on screen.
-    effect(() => {
+    // Online while the app is on screen; when hidden, for 5 more minutes (if it keeps running).
+    effect((onCleanup) => {
       const ch = this.channel();
       if (!ch || !this.subscribed()) return;
-      if (this.visible()) void ch.track({ since: new Date().toISOString() });
-      else void ch.untrack();
+      if (this.visible()) {
+        void ch.track({ since: new Date().toISOString() });
+        return;
+      }
+      const timer = setTimeout(() => void ch.untrack(), HIDDEN_ONLINE_MS);
+      onCleanup(() => clearTimeout(timer));
     });
 
     // Everyone's last active time: on start and every couple of minutes while visible.
@@ -96,8 +115,32 @@ export class PresenceService {
     });
   }
 
+  /** In the app now, or left it less than 5 minutes ago. */
   isOnline(userId: string | null | undefined): boolean {
-    return !!userId && this.ids().has(userId);
+    return !!userId && this.online().has(userId);
+  }
+
+  /**
+   * Not in the app, but a notification reached their phone in the last 15 minutes (after they
+   * last used the app): "kinda around". Shown in Around now with a grey dot.
+   */
+  isPhoneAround(userId: string | null | undefined): boolean {
+    if (!userId || this.isOnline(userId)) return false;
+    const at = this.reachable().get(userId);
+    return !!at && at > (this.lastSeen().get(userId) ?? 0) && this.now() - at < PHONE_AROUND_MS;
+  }
+
+  /**
+   * "Phone connected 5 minutes ago" for an offline member: a notification reached their phone
+   * after they last used the app. Null when online, unknown, or older than 12 hours.
+   */
+  reachableText(userId: string | null | undefined): string | null {
+    if (!userId || this.isOnline(userId)) return null;
+    const at = this.reachable().get(userId);
+    if (!at || at <= (this.lastSeen().get(userId) ?? 0)) return null;
+    if (this.now() - at > REACHABLE_MAX_MS) return null;
+    const { n, unit } = since(at, this.now());
+    return `Phone connected ${n} ${unit}${n === 1 ? '' : 's'} ago`;
   }
 
   /** When an offline member was last active (ms), if known. */
@@ -119,7 +162,9 @@ export class PresenceService {
   }
 
   private async loadLastSeen(): Promise<void> {
-    const { data, error } = await this.supabase.from('profiles').select('id, last_seen_at');
+    const { data, error } = await this.supabase
+      .from('profiles')
+      .select('id, last_seen_at, reachable_at');
     if (error) {
       console.warn('Could not load last seen', error.message);
       return;
@@ -131,6 +176,9 @@ export class PresenceService {
       if (at > (seen.get(p.id) ?? 0)) seen.set(p.id, at);
     }
     this.lastSeen.set(seen);
+    const reach = new Map<string, number>();
+    for (const p of data) if (p.reachable_at) reach.set(p.id, Date.parse(p.reachable_at));
+    this.reachable.set(reach);
   }
 
   private async touch(): Promise<void> {

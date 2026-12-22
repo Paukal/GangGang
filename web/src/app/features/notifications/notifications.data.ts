@@ -43,7 +43,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'announcement', label: 'Announcements' },
       { key: 'poll', label: 'New polls' },
       { key: 'poll_reminder', label: 'Polls closing soon' },
-      { key: 'reaction', label: 'Reactions to my messages' },
+      { key: 'reaction', label: 'Reactions and comments on my messages and mood' },
       { key: 'mention', label: 'Mentions of me' },
       { key: 'missed_messages', label: 'Daily catch-up if I missed messages' },
       { key: 'photo', label: 'Reactions and comments on my photo' },
@@ -133,6 +133,21 @@ export class NotificationsData {
       .maybeSingle();
     if (error) throw error;
     return data;
+  }
+
+  /** "Show when my phone is connected" (default on). */
+  async phonePresence(): Promise<boolean> {
+    const { data, error } = await this.supabase
+      .from('push_settings')
+      .select('share_phone_presence')
+      .maybeSingle();
+    if (error) throw error;
+    return data?.share_phone_presence ?? true;
+  }
+
+  async setPhonePresence(share: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_phone_presence', { p_share: share });
+    if (error) throw error;
   }
 
   async setQuietHours(q: QuietHours): Promise<void> {

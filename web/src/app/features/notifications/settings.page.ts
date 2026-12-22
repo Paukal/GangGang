@@ -88,6 +88,25 @@ interface Pref {
       </mat-card-content>
     </mat-card>
 
+    @if (sharePhone() !== null) {
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>smartphone</mat-icon>
+          <mat-card-title>Phone status</mat-card-title>
+        </mat-card-header>
+        <mat-card-content>
+          <mat-slide-toggle [checked]="sharePhone()" (change)="savePhone($event.checked)">
+            Show when my phone is connected
+          </mat-slide-toggle>
+          <p class="muted">
+            When a notification reaches your phone, others see "Phone" in Around now and "phone
+            connected 5 min ago" on your profile. On Android, the app also checks in silently about
+            every 30 minutes (no sound, nothing in your notifications). Off: none of this.
+          </p>
+        </mat-card-content>
+      </mat-card>
+    }
+
     @if (quiet(); as q) {
       <mat-card appearance="outlined">
         <mat-card-header>
@@ -302,6 +321,7 @@ export class SettingsPage {
   );
   protected readonly isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
   protected readonly quiet = signal<QuietHours | null>(null);
+  protected readonly sharePhone = signal<boolean | null>(null);
 
   constructor() {
     void this.load();
@@ -311,7 +331,12 @@ export class SettingsPage {
 
   async load(): Promise<void> {
     try {
-      const [rows, quiet] = await Promise.all([this.data.preferences(), this.data.quietHours()]);
+      const [rows, quiet, sharePhone] = await Promise.all([
+        this.data.preferences(),
+        this.data.quietHours(),
+        this.data.phonePresence(),
+      ]);
+      this.sharePhone.set(sharePhone);
       this.quiet.set(
         quiet ?? {
           quiet_enabled: false,
@@ -332,6 +357,17 @@ export class SettingsPage {
 
   protected time(e: Event): string {
     return (e.target as HTMLInputElement).value;
+  }
+
+  protected async savePhone(share: boolean): Promise<void> {
+    const before = this.sharePhone();
+    this.sharePhone.set(share);
+    try {
+      await this.data.setPhonePresence(share);
+    } catch (e) {
+      this.sharePhone.set(before);
+      this.notify.error(e, 'Could not save.');
+    }
   }
 
   protected async saveQuiet(change: Partial<QuietHours>): Promise<void> {

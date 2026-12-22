@@ -61,6 +61,17 @@ import type { EventView } from './events.model';
       </mat-tab>
       <mat-tab label="Past">
         <div class="list">
+          @if (scope()?.admin) {
+            <a
+              mat-stroked-button
+              class="add-past"
+              routerLink="/events/new"
+              [queryParams]="{ past: 1 }"
+            >
+              <mat-icon>history</mat-icon>
+              Add a past event
+            </a>
+          }
           @if (past(); as list) {
             @for (e of list; track e.id) {
               <app-event-card [event]="e" [myId]="myId()" />
@@ -96,6 +107,9 @@ import type { EventView } from './events.model';
       gap: 8px;
       padding-block: 16px;
     }
+    .add-past {
+      justify-self: start;
+    }
   `,
 })
 export class EventsPage {
@@ -110,10 +124,10 @@ export class EventsPage {
   protected readonly morePast = signal(false);
   protected readonly loadingPast = signal(false);
   protected readonly error = signal(false);
-  private readonly scope = signal<CreateScope | null>(null);
+  protected readonly scope = signal<CreateScope | null>(null);
   protected readonly canCreate = computed(() => {
     const s = this.scope();
-    return !!s && (s.admin || !!s.organizerWeek);
+    return !!s && (s.admin || !!s.organizerFrom);
   });
 
   constructor() {

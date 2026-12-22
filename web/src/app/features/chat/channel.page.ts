@@ -22,6 +22,7 @@ import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
+import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -255,8 +256,17 @@ import { RotationData } from '../rotation/rotation.data';
           </h1>
           @if (c.kind === 'direct') {
             <p class="muted">{{ peerActive() ?? 'Disappears after 24 h' }}</p>
-          } @else if (c.description || expiry()) {
+          } @else if (c.description || expiry() || c.clears_each_turn) {
             <p class="muted">
+              @if (c.clears_each_turn) {
+                <span class="expiry" title="Messages are deleted when a new organizer turn starts">
+                  <mat-icon aria-hidden="true">auto_delete</mat-icon>
+                  Clears each turn
+                </span>
+                @if (c.description || expiry()) {
+                  ·
+                }
+              }
               @if (expiry(); as e) {
                 <span class="expiry">
                   <mat-icon aria-hidden="true">timer</mat-icon>
@@ -384,6 +394,18 @@ import { RotationData } from '../rotation/rotation.data';
               </button>
             }
           }
+          @if (canSetWall()) {
+            <button mat-menu-item type="button" (click)="wallInput.click()">
+              <mat-icon>wallpaper</mat-icon>
+              {{ c.wallpaper_path ? 'Change wallpaper' : 'Wallpaper photo' }}
+            </button>
+            @if (c.wallpaper_path) {
+              <button mat-menu-item type="button" (click)="changeWallpaper(null)">
+                <mat-icon>hide_image</mat-icon>
+                Remove wallpaper
+              </button>
+            }
+          }
           @if (canManage()) {
             <button mat-menu-item type="button" (click)="toggleArchive()">
               <mat-icon>{{ c.is_archived ? 'unarchive' : 'archive' }}</mat-icon>
@@ -398,7 +420,17 @@ import { RotationData } from '../rotation/rotation.data';
           hidden
           (change)="pickedChannelPhoto($event)"
         />
+        <input #wallInput type="file" accept="image/*" hidden (change)="pickedWallpaper($event)" />
       </header>
+
+      @if (c.kind === 'announcements' && club.isAdmin()) {
+        <div class="chat-clear-bar">
+          <button mat-button type="button" (click)="clearChat()">
+            <mat-icon>delete_sweep</mat-icon>
+            Clear chat
+          </button>
+        </div>
+      }
 
       @if (pinShown(); as pin) {
         <button
@@ -430,7 +462,11 @@ import { RotationData } from '../rotation/rotation.data';
         }
       }
 
-      <div class="chat-wall-box chat-wall" [attr.data-wall]="theme.wallpaper()">
+      <div
+        class="chat-wall-box chat-wall"
+        [attr.data-wall]="wallUrl() ? 'photo' : theme.wallpaper()"
+        [style.background-image]="wallUrl() ? wallImage() : null"
+      >
         <div class="scroller" #scroller (scroll)="onScroll()">
           @if (hasOlder()) {
             <div class="older">
@@ -678,7 +714,13 @@ import { RotationData } from '../rotation/rotation.data';
                   aria-label="Who has seen this"
                   (click)="showSeen(m)"
                 >
-                  <app-people-row [people]="seen" title="Seen by" [max]="5" [size]="16" />
+                  <app-people-row
+                    [people]="seen"
+                    title="Seen by"
+                    [max]="5"
+                    [size]="16"
+                    [static]="true"
+                  />
                 </button>
               }
             }
@@ -1454,6 +1496,26 @@ export class ChannelPage {
 
   protected readonly channel = signal<Channel | null>(null);
   protected readonly messages = signal<Row[]>([]);
+
+  /** Admins: empty the Announcements chat (messages and their files). */
+  protected async clearChat(): Promise<void> {
+    const c = this.channel();
+    if (!c) return;
+    const ok = await confirmAction(this.dialog, {
+      title: 'Clear Announcements?',
+      message: 'Every message here, with its photos and files, is deleted for everyone.',
+      confirmLabel: 'Clear chat',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await this.data.clearChannel(c.id);
+      this.messages.set([]);
+      this.notify.success('Announcements cleared');
+    } catch (e) {
+      this.notify.error(e, 'Could not clear the chat.');
+    }
+  }
   /** Pinned messages (newest pin first), also ones older than what's loaded. */
   protected readonly pins = signal<Message[]>([]);
   protected readonly pinIndex = signal(0);
@@ -1598,6 +1660,49 @@ export class ChannelPage {
     }
   }
 
+  // ------------------------------------------------------------- wallpaper photo
+  /** Anyone in the chat can set its wallpaper photo (everyone sees it). */
+  protected readonly canSetWall = computed(
+    () => !!this.channel() && this.club.membership()?.status === 'active',
+  );
+  protected readonly wallUrl = signal<string | null>(null);
+  /** A light scrim over the photo keeps messages readable in both themes. */
+  protected readonly wallImage = computed(
+    () =>
+      `linear-gradient(color-mix(in srgb, var(--mat-sys-surface) 45%, transparent), color-mix(in srgb, var(--mat-sys-surface) 45%, transparent)), url("${this.wallUrl()}")`,
+  );
+  private readonly wallPath = computed(() => this.channel()?.wallpaper_path ?? null);
+  private readonly wallEffect = effect(() => {
+    const path = this.wallPath();
+    if (!path) {
+      this.wallUrl.set(null);
+      return;
+    }
+    void this.avatarUrls.url(path).then((u) => {
+      if (this.wallPath() === path) this.wallUrl.set(u);
+    });
+  });
+
+  protected pickedWallpaper(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = '';
+    if (file) void this.changeWallpaper(file);
+  }
+
+  protected async changeWallpaper(file: File | null): Promise<void> {
+    const c = this.channel();
+    const me = this.myId();
+    if (!c || !me) return;
+    try {
+      const path = await this.data.setChannelWallpaper(c, me, file);
+      this.channel.set({ ...c, wallpaper_path: path });
+      this.notify.success(path ? 'Wallpaper updated for everyone' : 'Wallpaper removed');
+    } catch (err) {
+      this.notify.error(err, 'Could not change the wallpaper.');
+    }
+  }
+
   protected readonly presence = inject(PresenceService);
   private readonly router = inject(Router);
   private readonly share = inject(ShareService);
@@ -1639,7 +1744,11 @@ export class ChannelPage {
 
   /** The other person in a private chat. */
   /** "Active 5 minutes ago" for the other person in a private chat. */
-  protected readonly peerActive = computed(() => this.presence.activeText(this.peer()?.id));
+  protected readonly peerActive = computed(() => {
+    const text = this.presence.activeText(this.peer()?.id);
+    const phone = this.presence.reachableText(this.peer()?.id);
+    return text && phone ? `${text} · ${phone.toLowerCase()}` : (text ?? phone);
+  });
 
   // ------------------------------------------------------------- @mentions
 
@@ -2034,6 +2143,7 @@ export class ChannelPage {
 
     this.readRequests.pipe(debounceTime(800)).subscribe(() => void this.markRead());
     const onVisible = () => {
+      this.pageVisible.set(document.visibilityState === 'visible');
       if (document.visibilityState === 'visible') {
         const id = this.channel()?.id;
         if (id) void this.backfill(id);
@@ -2042,6 +2152,17 @@ export class ChannelPage {
       }
     };
     document.addEventListener('visibilitychange', onVisible);
+    // "I'm looking at this chat": no reaction, reply or message notifications about it meanwhile.
+    effect((onCleanup) => {
+      const id = this.channel()?.id;
+      if (!id || !this.pageVisible()) return;
+      void this.data.touchChatView(id, true);
+      const t = setInterval(() => void this.data.touchChatView(id, true), 20_000);
+      onCleanup(() => {
+        clearInterval(t);
+        void this.data.touchChatView(id, false);
+      });
+    });
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
     effect((onCleanup) => {
       if (!this.hasTimed()) return;
@@ -2233,6 +2354,7 @@ export class ChannelPage {
 
   /** Set when leaving via "Mark as unread", so nothing marks it read on the way out. */
   private leaving = false;
+  private readonly pageVisible = signal(document.visibilityState === 'visible');
 
   private async markRead(): Promise<void> {
     const channel = this.channel();

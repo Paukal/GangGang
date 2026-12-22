@@ -111,7 +111,7 @@ select is((select count(*)::int from public.chat_channels where slug = 'ski-trip
 
 -- ---------------------------------------------------------------- protected channels
 select pg_temp.login('00000000-0000-4000-8000-0000000014a1');
-select throws_ok(format($$ select public.set_channel_access(%L, array[%L]::uuid[]) $$, pg_temp.ch('trips'),
+select throws_ok(format($$ select public.set_channel_access(%L, array[%L]::uuid[]) $$, pg_temp.ch('general'),
                         '00000000-0000-4000-8000-0000000014a1'),
   'P0001', null, 'club channels can''t be made private');
 select throws_ok(format($$ select public.set_channel_expiry(%L, 3) $$, pg_temp.ch('weekly')),

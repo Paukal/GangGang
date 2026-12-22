@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  formatDateRange,
+  formatUntil,
   formatWeekRange,
   isoWeekNumber,
   isoWeekday,
@@ -45,6 +47,16 @@ describe('club-time', () => {
     expect(formatWeekRange('2026-12-14')).toBe('14 – 20 Dec 2026');
     expect(formatWeekRange('2026-11-30')).toBe('30 Nov – 6 Dec 2026');
     expect(formatWeekRange('2026-12-28')).toBe('28 Dec 2026 – 3 Jan 2027');
+  });
+
+  it('formats turn ranges and "until" days', () => {
+    expect(formatDateRange('2026-12-24', '2026-12-24')).toBe('24 Dec 2026');
+    expect(formatDateRange('2026-12-21', '2026-12-23')).toBe('21 – 23 Dec 2026');
+    expect(formatDateRange('2026-12-28', '2027-01-17')).toBe('28 Dec 2026 – 17 Jan 2027');
+    expect(formatUntil('2026-12-22', '2026-12-22')).toBe('today');
+    expect(formatUntil('2026-12-23', '2026-12-22')).toBe('tomorrow');
+    expect(formatUntil('2026-12-24', '2026-12-22')).toBe('Thu');
+    expect(formatUntil('2027-01-03', '2026-12-22')).toBe('3 Jan');
   });
 });
 

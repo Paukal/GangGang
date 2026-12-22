@@ -1,6 +1,6 @@
 <header class="page-header">
   <h1>Organizer rotation</h1>
-  <p class="muted">Each week one member organizes the meet. Turns rotate automatically.</p>
+  <p class="muted">{{ intro() }}</p>
 </header>
 
 @if (loading() && !week()) {
@@ -12,8 +12,10 @@
     <!-- This week -->
     <mat-card appearance="outlined" class="current">
       <mat-card-header>
-        <mat-card-title>This week</mat-card-title>
-        @if (week(); as w) {
+        <mat-card-title>{{ currentTitle() }}</mat-card-title>
+        @if (current(); as a) {
+          <mat-card-subtitle>{{ turnRange(a) }}</mat-card-subtitle>
+        } @else if (week(); as w) {
           <mat-card-subtitle>{{ range(w.week_start) }}</mat-card-subtitle>
         }
       </mat-card-header>
@@ -54,9 +56,15 @@
             }
           } @else if (iAmOrganizer()) {
             <p class="muted">
-              You're organizing this week. Check
-              <a routerLink="/availability">availability</a>
-              and plan the meet.
+              @if (a.unit === 'day') {
+                You're organizing {{ turnWord() }}. A meet is optional; check
+                <a routerLink="/availability">availability</a>
+                if you plan one.
+              } @else {
+                You're organizing {{ turnWord() }}. Check
+                <a routerLink="/availability">availability</a>
+                and plan the meet.
+              }
             </p>
             <div class="request">
               <mat-form-field subscriptSizing="dynamic" class="grow">
@@ -74,7 +82,7 @@
                 (click)="requestReplacement()"
                 [disabled]="busy()"
               >
-                Can't organize this week
+                Can't organize {{ turnWord() }}
               </button>
             </div>
           } @else if (volunteer()?.can_volunteer) {
@@ -132,13 +140,53 @@
               [name]="memberName(p.user_id)"
             />
             <span matListItemTitle>{{ p.user_id === myId() ? 'You' : memberName(p.user_id) }}</span>
-            <span matListItemLine class="muted">{{ range(p.week_start) }}</span>
+            <span matListItemLine class="muted">{{ previewRange(p) }}</span>
           </mat-list-item>
         } @empty {
           <app-page-state>No eligible members in the rotation.</app-page-state>
         }
       </mat-list>
     </mat-card>
+
+    @if (club.isAdmin()) {
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-card-title>Turn length</mat-card-title>
+          <mat-card-subtitle>Applies from the next turn</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          <div class="turn-length">
+            <mat-form-field subscriptSizing="dynamic">
+              <mat-label>Each turn lasts</mat-label>
+              <mat-select [value]="lengthInput()" (valueChange)="lengthInput.set($event)">
+                @for (n of lengthChoices(); track n) {
+                  <mat-option [value]="n">{{ n }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field subscriptSizing="dynamic">
+              <mat-label>Unit</mat-label>
+              <mat-select [value]="unitInput()" (valueChange)="setUnit($event)">
+                <mat-option value="day">{{ lengthInput() === 1 ? 'day' : 'days' }}</mat-option>
+                <mat-option value="week">{{ lengthInput() === 1 ? 'week' : 'weeks' }}</mat-option>
+              </mat-select>
+            </mat-form-field>
+            <button
+              mat-flat-button
+              type="button"
+              (click)="saveTurnLength()"
+              [disabled]="!settingsChanged() || busy()"
+            >
+              Save
+            </button>
+          </div>
+          <p class="muted hint">
+            Week turns: one meet per turn, +20 (or −20 without one). Day turns (under a week): a
+            meet is optional, +10 for organizing one, events count +5, no penalty.
+          </p>
+        </mat-card-content>
+      </mat-card>
+    }
 
     <!-- Rotation order -->
     <mat-card appearance="outlined">
@@ -215,7 +263,7 @@
             />
             <span matListItemTitle>{{ name(a.profile) }}</span>
             <!-- prettier-ignore -->
-            <span matListItemLine class="muted">{{ range(a.week.week_start) }}{{ sourceLabel(a) ? ' · ' + sourceLabel(a) : '' }}</span>
+            <span matListItemLine class="muted">{{ turnRange(a) }}{{ sourceLabel(a) ? ' · ' + sourceLabel(a) : '' }}</span>
           </mat-list-item>
         } @empty {
           <app-page-state>No past organizers yet.</app-page-state>

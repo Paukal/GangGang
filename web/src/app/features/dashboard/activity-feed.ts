@@ -5,9 +5,10 @@ import {
   effect,
   inject,
   input,
+  output,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { shortName } from '../../core/club.service';
 import { shortAgo } from '../../core/presence.service';
 import { Avatar } from '../../shared/ui/avatar';
@@ -30,7 +31,13 @@ interface Line {
   reaction: string | null;
   /** Meet they organized ("+20"). */
   organized: string | null;
+  /** Points for it: 20, or 10 in a day turn. */
+  plus: number;
   ago: string;
+  kind: Activity['kind'];
+  weekId: string | null;
+  /** What tapping the row opens. */
+  goLabel: string;
 }
 
 /** "Latest activity" on Home: photo changes, comments and reactions, and shared moods. */
@@ -44,8 +51,19 @@ import { StoryTap } from '../out/story-tap';
     @if (lines().length) {
       <ul class="feed">
         @for (l of lines(); track l.id) {
-          <li>
-            <a class="who" [routerLink]="['/members', l.actorId]" [attr.aria-label]="l.actorName">
+          <li
+            role="button"
+            tabindex="0"
+            [attr.aria-label]="l.goLabel"
+            (click)="go(l)"
+            (keydown.enter)="go(l)"
+          >
+            <a
+              class="who"
+              [routerLink]="['/members', l.actorId]"
+              [attr.aria-label]="l.actorName"
+              (click)="$event.stopPropagation()"
+            >
               <app-avatar
                 [appStoryTap]="l.actorId"
                 [path]="l.actor?.avatar_path ?? null"
@@ -55,20 +73,28 @@ import { StoryTap } from '../out/story-tap';
               />
             </a>
             <span class="text">
-              <a [routerLink]="['/members', l.actorId]">{{ l.actorName }}</a>
+              <a [routerLink]="['/members', l.actorId]" (click)="$event.stopPropagation()">
+                {{ l.actorName }}
+              </a>
               @if (l.reaction) {
                 reacted
                 <app-emoji class="emoji" [value]="l.reaction" />
                 to
-                <a [routerLink]="['/members', l.targetId]">{{ l.targetName }}'s</a>
+                <a [routerLink]="['/members', l.targetId]" (click)="$event.stopPropagation()">
+                  {{ l.targetName }}'s
+                </a>
                 photo
               } @else if (l.targetId) {
                 commented on
-                <a [routerLink]="['/members', l.targetId]">{{ l.targetName }}'s</a>
+                <a [routerLink]="['/members', l.targetId]" (click)="$event.stopPropagation()">
+                  {{ l.targetName }}'s
+                </a>
                 photo
               } @else if (l.organized) {
                 organized {{ l.organized }}
-                <a class="plus" routerLink="/leaderboard">+20</a>
+                <a class="plus" routerLink="/leaderboard" (click)="$event.stopPropagation()">
+                  +{{ l.plus }}
+                </a>
               } @else if (l.emoji) {
                 is in
                 <span class="emoji">{{ l.emoji }}</span>
@@ -98,6 +124,15 @@ import { StoryTap } from '../out/story-tap';
       align-items: center;
       gap: 12px;
       min-inline-size: 0;
+      margin-inline: -6px;
+      padding: 4px 6px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    li:hover,
+    li:focus-visible {
+      background: var(--mat-sys-surface-container-high);
+      outline: none;
     }
     .who {
       flex: none;
@@ -141,6 +176,9 @@ export class ActivityFeed {
 
   readonly clubId = input.required<string>();
   readonly members = input<MemberRow[]>([]);
+  /** Tapped someone's mood: Home opens its comments. */
+  readonly mood = output<string>();
+  private readonly router = inject(Router);
 
   private readonly items = signal<Activity[]>([]);
   protected readonly loaded = signal(false);
@@ -170,10 +208,45 @@ export class ActivityFeed {
         targetName: target ? shortName(target) : 'someone',
         emoji: a.kind === 'mood' ? moodEmoji(a.score) : null,
         organized: a.kind === 'organized' ? (a.detail ?? 'a meet') : null,
+        plus: a.kind === 'organized' && a.score === 10 ? 10 : 20,
         ago: shortAgo(Date.parse(a.created_at), now),
+        kind: a.kind,
+        weekId: a.week_id,
+        goLabel:
+          a.kind === 'mood'
+            ? 'Open mood comments'
+            : a.kind === 'organized'
+              ? 'Open the event'
+              : 'Open the photo',
       };
     });
   });
+
+  /** Opens where it happened: the photo (with comments), the mood's comments, the event. */
+  protected async go(l: Line): Promise<void> {
+    switch (l.kind) {
+      case 'mood':
+        this.mood.emit(l.actorId);
+        return;
+      case 'photo_changed':
+        void this.router.navigate(['/members', l.actorId], { queryParams: { photo: 'open' } });
+        return;
+      case 'photo_comment':
+      case 'photo_reaction':
+        if (l.targetId)
+          void this.router.navigate(['/members', l.targetId], {
+            queryParams: { photo: l.kind === 'photo_comment' ? 'comments' : 'open' },
+          });
+        return;
+      case 'organized': {
+        const id = l.weekId ? await this.data.weekEvent(l.weekId).catch(() => null) : null;
+        void this.router.navigate(id ? ['/events', id] : ['/leaderboard']);
+        return;
+      }
+      default:
+        void this.router.navigate(['/members', l.actorId]);
+    }
+  }
 
   constructor() {
     effect(() => {

@@ -26,6 +26,8 @@ export interface PointsEntry {
   id: string;
   kind: 'attended' | 'organized' | 'failed';
   delta: number;
+  /** Points per unit when not the usual (day turns: 5 attended, 10 organized). */
+  points: number | null;
   reason: string | null;
   source: 'auto' | 'admin';
   created_at: string;
@@ -86,7 +88,7 @@ export class ScoresData {
   async history(clubId: string, userId: string): Promise<PointsEntry[]> {
     const { data, error } = await this.supabase
       .from('points_ledger')
-      .select('id, kind, delta, reason, source, created_at')
+      .select('id, kind, delta, points, reason, source, created_at')
       .eq('club_id', clubId)
       .eq('user_id', userId)
       .order('created_at', { ascending: false })

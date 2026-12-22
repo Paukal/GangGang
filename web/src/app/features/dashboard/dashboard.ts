@@ -4,7 +4,9 @@ import {
   computed,
   effect,
   inject,
+  input,
   signal,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -25,6 +27,7 @@ import {
   isoWeekNumber,
   localDate,
   weekStart,
+  formatUntil,
 } from '../../shared/time/club-time';
 import { Avatar } from '../../shared/ui/avatar';
 import { Logo } from '../../shared/ui/logo';
@@ -40,6 +43,9 @@ import {
 } from '../availability/availability.model';
 import {
   RotationData,
+  isWeekTurn,
+  organizerTitle,
+  turnText,
   type Assignment,
   type OrganizerOffer,
   type VolunteerState,
@@ -78,6 +84,18 @@ import { openOutViewer } from '../out/out-viewer.dialog';
   styleUrl: './dashboard.scss',
 })
 export class Dashboard {
+  /** ?mood=<user id> from a "commented on your mood" notification. */
+  readonly mood = input<string>();
+  private readonly topComments = viewChild(TopComments);
+  /** Latest activity → someone's mood: open its comments (scrolls the mood card into view). */
+  protected async openMood(userId: string): Promise<void> {
+    const opened = await this.topComments()?.openThread(userId);
+    // An older week's mood: their profile instead.
+    if (!opened) void this.router.navigate(['/members', userId]);
+  }
+  protected openAllMoods(): void {
+    void this.topComments()?.openAll();
+  }
   private readonly availability = inject(AvailabilityData);
   private readonly events = inject(EventsData);
   private readonly membersData = inject(MembersData);
@@ -127,7 +145,7 @@ export class Dashboard {
   });
   private readonly hasWeekEvent = signal(false);
   protected readonly moodRows = signal<
-    { user_id: string; score: number; comment: string | null }[]
+    { user_id: string; score: number; comment: string | null; is_visible?: boolean }[]
   >([]);
   protected readonly members = signal<MemberRow[]>([]);
   protected readonly canRepeat = signal(false);
@@ -161,7 +179,7 @@ export class Dashboard {
     () =>
       this.organizer()?.status === 'replacement_requested' &&
       !this.iAmOrganizer() &&
-      !this.offers().some((o) => o.week_id === this.week()?.id),
+      !this.offers().some((o) => o.assignment_id === this.organizer()?.id),
   );
   /** The organizer can still pass the week on (no meet yet). */
   protected readonly canSkip = computed(
@@ -207,9 +225,34 @@ export class Dashboard {
               : `birthday is in ${b.days} days`,
       }));
   });
-  /** Organizer without a meet planned for their week yet. */
+  /** Organizer of a week turn without a meet planned yet (day turns: a meet is optional). */
   protected readonly needsEvent = computed(
-    () => this.iAmOrganizer() && this.organizer()?.status === 'assigned' && !this.hasWeekEvent(),
+    () =>
+      this.iAmOrganizer() &&
+      this.organizer()?.status === 'assigned' &&
+      this.organizer()?.unit === 'week' &&
+      !this.hasWeekEvent(),
+  );
+  /** "Organizer this week" or "Organizer until Thu". */
+  protected readonly orgTitle = computed(() => organizerTitle(this.organizer()));
+  /** "this week" / "this turn", for the organizer's texts. */
+  protected readonly turnWord = computed(() => {
+    const o = this.organizer();
+    return o && !isWeekTurn(o) ? 'this turn' : 'this week';
+  });
+  protected readonly nextOrganizer = signal<HomeWeek['next_organizer']>(null);
+  /** "Next: Aistė from Fri", shown for turns that aren't a plain week. */
+  protected readonly nextLine = computed(() => {
+    const o = this.organizer();
+    const n = this.nextOrganizer();
+    if (!o || !n || isWeekTurn(o)) return null;
+    const m = this.members().find((x) => x.user_id === n.user_id);
+    const who = n.user_id === this.myId() ? 'You' : m ? shortName(m.profile) : 'Someone';
+    return `Next: ${who} from ${formatUntil(n.week_start)}`;
+  });
+  /** Points for volunteering: +10 in day turns, +20 in week turns. */
+  protected readonly volunteerReward = computed(() =>
+    this.organizer()?.unit === 'day' ? '+10' : '+20',
   );
   protected readonly moodEmoji = moodEmoji;
   protected readonly name = displayName;
@@ -276,16 +319,15 @@ export class Dashboard {
   }
 
   protected offerWeek(o: OrganizerOffer): string {
-    return o.week_start === this.monday
-      ? 'this week'
-      : 'the week of ' + formatWeekRange(o.week_start);
+    const text = turnText(o);
+    return text === 'this week' ? text : isWeekTurn(o) ? 'the week of ' + text : text;
   }
 
   protected async answerOffer(o: OrganizerOffer, accept: boolean): Promise<void> {
     this.busy.set(true);
     try {
-      await this.rotation.respondOffer(o.week_id, accept);
-      this.offers.update((list) => list.filter((x) => x.week_id !== o.week_id));
+      await this.rotation.respondOffer(o.assignment_id, accept);
+      this.offers.update((list) => list.filter((x) => x.assignment_id !== o.assignment_id));
       this.notify.success(
         accept ? "You're organizing. Thank you!" : 'Thanks. The next person will be asked.',
       );
@@ -299,18 +341,21 @@ export class Dashboard {
   }
 
   protected async volunteer(): Promise<void> {
-    const week = this.week();
     const org = this.organizer();
-    if (!week || !org) return;
+    if (!org) return;
+    const reward =
+      org.unit === 'day'
+        ? 'you organize instead: +10 if at least 2 others come to a meet'
+        : `you organize ${turnText(org)}'s meet: +20 when at least 2 others come`;
     const ok = await confirmAction(this.dialog, {
       title: 'Volunteer to organize?',
-      message: `${this.name(org.profile)} gets your offer in a private chat and can say yes or no. If they say yes, you organize this week's meet: +20 when at least 2 others come.`,
+      message: `${this.name(org.profile)} gets your offer in a private chat and can say yes or no. If they say yes, ${reward}.`,
       confirmLabel: 'Send offer',
     });
     if (!ok) return;
     this.busy.set(true);
     try {
-      await this.rotation.volunteer(week.id);
+      await this.rotation.volunteer(org.id);
       this.volunteerState.update((v) => v && { ...v, can_volunteer: false, request: 'pending' });
       this.notify.success("Offer sent. You'll get a notification with the answer.");
     } catch (e) {
@@ -322,18 +367,20 @@ export class Dashboard {
 
   /** Organizer: "Can't organize this week". */
   protected async cantOrganize(): Promise<void> {
-    const week = this.week();
-    if (!week) return;
+    const org = this.organizer();
+    if (!org) return;
     const ok = await confirmAction(this.dialog, {
-      title: "Can't organize this week?",
+      title: `Can't organize ${this.turnWord()}?`,
       message:
-        "The next person in the rotation is asked to take over, and you'll take their next turn. If nobody can, there's no penalty and you keep your turn for next week.",
+        org.unit === 'day'
+          ? "The next person in the rotation is asked to take over, and you'll take their next turn."
+          : "The next person in the rotation is asked to take over, and you'll take their next turn. If nobody can, there's no penalty and you keep your turn.",
       confirmLabel: "Can't organize",
     });
     if (!ok) return;
     this.busy.set(true);
     try {
-      await this.rotation.requestReplacement(week.id, '');
+      await this.rotation.requestReplacement(org.id, '');
       this.notify.success('The next person has been asked');
       void this.load(true);
     } catch (e) {
@@ -430,7 +477,7 @@ export class Dashboard {
       ]);
       this.offers.set(offers);
       void this.rotation
-        .volunteerState(home.week.id)
+        .volunteerState(home.organizer?.id ?? home.week.id)
         .then((v) => this.volunteerState.set(v))
         .catch(() => this.volunteerState.set(null));
       this.loadCount.update((n) => n + 1);
@@ -443,6 +490,7 @@ export class Dashboard {
       this.week.set(home.week);
       this.summary.set(home.summary);
       this.organizer.set(home.organizer);
+      this.nextOrganizer.set(home.next_organizer ?? null);
       this.submitted.set(home.submitted);
       this.canRepeat.set(home.can_repeat);
       this.rsvpPending.set(home.rsvp_pending ?? []);

@@ -402,3 +402,19 @@ a.person:hover span {
 a.org-person:hover .org-name {
   text-decoration: underline;
 }
+
+// Group mood: the average opens everyone's moods.
+.mood-open {
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.mood-chev {
+  margin-inline-start: auto;
+  color: var(--mat-sys-on-surface-variant);
+}

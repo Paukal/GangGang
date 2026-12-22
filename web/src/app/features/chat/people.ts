@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -74,9 +75,9 @@ function openPeople(dialog: MatDialog, title: string, people: Person[]): void {
 @Component({
   selector: 'app-people-row',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Avatar],
+  imports: [Avatar, NgTemplateOutlet],
   template: `
-    <button type="button" class="row" [attr.aria-label]="label()" (click)="open()">
+    <ng-template #pics>
       @for (p of people().slice(0, max()); track p.id) {
         <app-avatar
           [path]="p.avatarPath"
@@ -89,7 +90,16 @@ function openPeople(dialog: MatDialog, title: string, people: Person[]): void {
       @if (people().length > max()) {
         <span class="more">+{{ people().length - max() }}</span>
       }
-    </button>
+    </ng-template>
+    @if (static()) {
+      <span class="row" [attr.aria-label]="label()" role="img">
+        <ng-container [ngTemplateOutlet]="pics" />
+      </span>
+    } @else {
+      <button type="button" class="row" [attr.aria-label]="label()" (click)="open()">
+        <ng-container [ngTemplateOutlet]="pics" />
+      </button>
+    }
   `,
   styles: `
     .row {
@@ -126,6 +136,8 @@ export class PeopleRow {
   readonly size = input(20);
   /** Show online dots on the pictures. */
   readonly dots = input(false);
+  /** Pictures only: the parent handles taps (e.g. the Seen-by sheet). */
+  readonly static = input(false);
 
   protected label(): string {
     const names = this.people().map((p) => p.name);

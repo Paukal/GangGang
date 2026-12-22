@@ -21,7 +21,8 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
-      withInMemoryScrolling({ scrollPositionRestoration: 'top' }),
+      // ScrollMemory restores positions on back/forward (after the page's data loads).
+      withInMemoryScrolling({ scrollPositionRestoration: 'disabled' }),
       // Quick cross-fade between pages (skipped where unsupported or with reduced motion).
       withViewTransitions({ skipInitialTransition: true }),
       // Download the other tabs' code in the background once the app is up, so the first tap

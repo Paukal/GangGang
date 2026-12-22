@@ -68,7 +68,7 @@ select is((select count(*)::int from public.notification_deliveries d
   'others get the ordinary message push');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000031b1');
-select throws_ok($$ select public.send_message(pg_temp.ch('00000000-0000-4000-8000-0000000031f1', 'trips'),
+select throws_ok($$ select public.send_message(pg_temp.ch('00000000-0000-4000-8000-0000000031f1', 'weekly'),
   'Wrong chat', null, '[]', '{}', false, pg_temp.msg('Friday at 19?')) $$, 'P0001', null,
   'a reply must be in the same chat');
 select public.send_message(pg_temp.ch('00000000-0000-4000-8000-0000000031f1', 'general'),

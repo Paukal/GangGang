@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(11);
+select plan(14);
 
 insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-0000000042a1', 'ann@cnu.test'),
@@ -85,6 +85,16 @@ select public.run_push_action((select e ->> 'dismiss' from claimed2, jsonb_array
 select is((select count(*)::int from public.notifications
             where user_id = '00000000-0000-4000-8000-0000000042b1' and read_at is null),
   0, 'dismissing any other notification marks it read');
+
+-- A push reached the phone: its "reach" link records "phone connected", quietly.
+select ok((select bool_and(e ->> 'reach' ~ '^[0-9a-f]{48}$') from claimed2, jsonb_array_elements(j) e),
+  'every push carries a "phone connected" link');
+select public.run_push_action((select e ->> 'reach' from claimed2, jsonb_array_elements(j) e limit 1));
+select ok((select reachable_at > now() - interval '1 minute' from public.profiles
+            where id = '00000000-0000-4000-8000-0000000042b1'), 'reaching the phone records phone connected');
+select is((select count(*)::int from public.notifications
+            where user_id = '00000000-0000-4000-8000-0000000042b1'), 2,
+  'and creates no notification');
 
 select * from finish();
 rollback;

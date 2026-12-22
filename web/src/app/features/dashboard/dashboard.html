@@ -158,7 +158,7 @@
             }
           </li>
         }
-        @for (o of offers(); track o.week_id) {
+        @for (o of offers(); track o.assignment_id) {
           <li class="warn">
             <span class="row">
               <mat-icon aria-hidden="true">sos</mat-icon>
@@ -193,7 +193,7 @@
               <mat-icon aria-hidden="true">trending_up</mat-icon>
               <span class="grow">
                 <strong>You're falling behind on points</strong>
-                <span class="muted">Volunteer to organize this week's meet: +20</span>
+                <span class="muted">Volunteer to organize: {{ volunteerReward() }}</span>
               </span>
             </span>
             <button
@@ -212,7 +212,7 @@
             <a class="row" routerLink="/rotation">
               <mat-icon aria-hidden="true">sos</mat-icon>
               <span class="grow">
-                <strong>This week's organizer needs a replacement</strong>
+                <strong>The organizer needs a replacement</strong>
                 <span class="muted">Can you take over?</span>
               </span>
             </a>
@@ -224,7 +224,7 @@
             <a class="row" routerLink="/events/new">
               <mat-icon aria-hidden="true">star</mat-icon>
               <span class="grow">
-                <strong>You're organizing this week</strong>
+                <strong>You're organizing {{ turnWord() }}</strong>
                 <span class="muted">
                   {{ bestDays().length ? 'Best day: ' + bestDays()[0].name : 'Create the meet' }}
                 </span>
@@ -323,7 +323,7 @@
       <mat-card-content>
         <p class="overline">
           <mat-icon aria-hidden="true">star</mat-icon>
-          Organizer this week
+          {{ orgTitle() }}
         </p>
         @if (organizer(); as o) {
           <a class="org-person" [routerLink]="['/members', o.user_id]">
@@ -347,6 +347,9 @@
           </a>
         } @else {
           <p class="muted">Not assigned yet</p>
+        }
+        @if (nextLine(); as n) {
+          <p class="muted org-next">{{ n }}</p>
         }
         @if (volunteerState()?.request === 'pending') {
           <p class="muted">You offered to organize. Waiting for an answer.</p>
@@ -421,7 +424,12 @@
         </p>
         @if (summary()?.mood; as m) {
           @if (m.count) {
-            <div class="person">
+            <button
+              type="button"
+              class="person mood-open"
+              aria-label="See everyone's mood"
+              (click)="openAllMoods()"
+            >
               <span class="emoji" aria-hidden="true">{{ moodEmoji(m.average) }}</span>
               <span>
                 <strong>{{ m.average }}</strong>
@@ -430,9 +438,17 @@
                   · {{ m.count }} {{ m.count === 1 ? 'answer' : 'answers' }}
                 </span>
               </span>
-            </div>
+              <mat-icon class="mood-chev" aria-hidden="true">chevron_right</mat-icon>
+            </button>
             @if (week(); as w) {
-              <app-top-comments [weekId]="w.id" [moods]="moodRows()" [members]="members()" />
+              <app-top-comments
+                [weekId]="w.id"
+                [moods]="moodRows()"
+                [members]="members()"
+                [openFor]="mood()"
+                [isAdmin]="club.isAdmin()"
+                [limit]="3"
+              />
             }
           } @else {
             <span class="muted">No moods yet this week.</span>
@@ -448,7 +464,7 @@
             <mat-icon aria-hidden="true">bolt</mat-icon>
             Latest activity
           </p>
-          <app-activity-feed [clubId]="clubId" [members]="members()" />
+          <app-activity-feed [clubId]="clubId" [members]="members()" (mood)="openMood($event)" />
         </mat-card-content>
       </mat-card>
     }

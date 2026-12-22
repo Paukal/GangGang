@@ -6,7 +6,14 @@ import {
   type ChannelActionsData,
 } from './channel-actions.sheet';
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -56,101 +63,135 @@ import { ClubEmojiService } from '../emoji/club-emoji.service';
       </div>
     </header>
 
-    <button type="button" class="search" (click)="search()">
+    <label class="search">
       <mat-icon aria-hidden="true">search</mat-icon>
-      Search messages
-    </button>
+      <input
+        type="search"
+        placeholder="Search people and chats"
+        aria-label="Search people and chats"
+        autocomplete="off"
+        [value]="query()"
+        (input)="query.set($any($event.target).value)"
+      />
+      @if (query()) {
+        <button mat-icon-button type="button" aria-label="Clear search" (click)="query.set('')">
+          <mat-icon>close</mat-icon>
+        </button>
+      }
+    </label>
 
-    <app-online-now />
-
-    @if (chat.error()) {
-      <app-page-state kind="error" title="Couldn't load chat" (retry)="chat.refresh()" />
-    } @else if (active(); as list) {
-      <ul class="channels" role="list">
-        @for (c of list; track c.id) {
+    @if (query().trim(); as q) {
+      <ul class="channels" role="list" aria-label="Search results">
+        @for (c of foundChats(); track c.id) {
           <li>
-            <a
-              [routerLink]="['/chat', c.slug]"
-              class="channel"
-              (appLongPress)="actions(c)"
-              [class.unread]="c.unread && !quiet(c)"
-            >
+            <a [routerLink]="['/chat', c.slug]" class="channel">
               @if (c.photo_path) {
                 <app-avatar class="kind-photo" [path]="c.photo_path" [name]="c.name" [size]="36" />
               } @else {
                 <mat-icon class="kind" aria-hidden="true">{{ icon(c) }}</mat-icon>
               }
               <span class="body">
-                <span class="top">
-                  <strong>{{ c.name }}</strong>
-                  @if (c.muted) {
-                    <mat-icon class="muted-icon" aria-label="Muted">notifications_off</mat-icon>
-                  }
-                  @if (c.expires_at) {
-                    <mat-icon class="muted-icon" [attr.aria-label]="expiry(c)" [title]="expiry(c)">
-                      timer
-                    </mat-icon>
-                  }
-                  @if (c.last_message; as m) {
-                    <span class="time muted">{{ time(m.created_at) }}</span>
-                  }
-                </span>
-                <span class="bottom">
-                  <span class="preview muted">
-                    <ng-container *ngTemplateOutlet="rich; context: { $implicit: preview(c) }" />
-                  </span>
-                  <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
-                </span>
+                <strong>{{ c.name }}</strong>
               </span>
-              @if (c.unread && !quiet(c)) {
-                <span class="badge" [attr.aria-label]="c.unread + ' unread'">
-                  {{ c.unread > 99 ? '99+' : c.unread }}
-                </span>
-              }
             </a>
           </li>
         }
+        @for (m of foundPeople(); track m.user_id) {
+          <li>
+            <button type="button" class="channel person" (click)="message(m)">
+              <app-avatar
+                [path]="m.profile.avatar_path"
+                [url]="m.profile.avatar_url"
+                [name]="name(m)"
+                [size]="36"
+                [presenceOf]="m.user_id"
+              />
+              <span class="body">
+                <strong>{{ name(m) }}</strong>
+                @if (m.profile.nickname) {
+                  <span class="muted">{{ m.profile.first_name }} {{ m.profile.last_name }}</span>
+                }
+              </span>
+              <mat-icon class="go" aria-hidden="true">chat_bubble_outline</mat-icon>
+            </button>
+          </li>
+        }
+        @if (!foundChats().length && !foundPeople().length) {
+          <li class="muted none">No people or chats called “{{ q }}”.</li>
+        }
       </ul>
-      @if (direct().length) {
-        <h2 class="section muted">Private chats</h2>
+      <button mat-button type="button" class="in-messages" (click)="search()">
+        <mat-icon>manage_search</mat-icon>
+        Search messages instead
+      </button>
+    } @else {
+      <app-online-now />
+
+      @if (chat.error()) {
+        <app-page-state kind="error" title="Couldn't load chat" (retry)="chat.refresh()" />
+      } @else if (active(); as list) {
         <ul class="channels" role="list">
-          @for (c of direct(); track c.id) {
+          @for (c of list; track c.id) {
             <li>
               <a
                 [routerLink]="['/chat', c.slug]"
                 class="channel"
                 (appLongPress)="actions(c)"
-                [class.unread]="c.unread && !c.muted"
+                [class.unread]="c.unread && !quiet(c)"
               >
-                @if (peerOf(c); as p) {
+                @if (c.photo_path) {
                   <app-avatar
-                    [path]="p.profile.avatar_path"
-                    [url]="p.profile.avatar_url"
-                    [name]="peerName(c)"
-                    [size]="32"
-                    [presenceOf]="p.user_id"
+                    class="kind-photo"
+                    [path]="c.photo_path"
+                    [name]="c.name"
+                    [size]="36"
                   />
+                } @else {
+                  <mat-icon class="kind" aria-hidden="true">{{ icon(c) }}</mat-icon>
                 }
                 <span class="body">
                   <span class="top">
-                    <strong>{{ peerName(c) }}</strong>
+                    <strong>{{ c.name }}</strong>
                     @if (c.muted) {
                       <mat-icon class="muted-icon" aria-label="Muted">notifications_off</mat-icon>
                     }
-                    @if (latestAt(c); as at) {
-                      <span class="time muted">{{ time(at) }}</span>
+                    @if (c.clears_each_turn) {
+                      <mat-icon
+                        class="muted-icon"
+                        aria-label="Clears when a new organizer turn starts"
+                        title="Clears when a new organizer turn starts"
+                      >
+                        auto_delete
+                      </mat-icon>
+                    }
+                    @if (c.expires_at) {
+                      <mat-icon
+                        class="muted-icon"
+                        [attr.aria-label]="expiry(c)"
+                        [title]="expiry(c)"
+                      >
+                        timer
+                      </mat-icon>
+                    }
+                    @if (c.last_message; as m) {
+                      <span class="time muted">{{ time(m.created_at) }}</span>
                     }
                   </span>
                   <span class="bottom">
                     <span class="preview muted">
-                      <ng-container
-                        *ngTemplateOutlet="rich; context: { $implicit: directPreview(c) }"
-                      />
+                      @if (draftOf(c.id); as d) {
+                        <span class="draft">Draft:</span>
+                        {{ d }}
+                      } @else {
+                        <ng-container
+                          *ngTemplateOutlet="rich; context: { $implicit: preview(c) }"
+                        />
+                      }
                     </span>
                     <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
                   </span>
                 </span>
-                @if (c.unread && !c.muted) {
+                @if (c.unread && !quiet(c)) {
                   <span class="badge" [attr.aria-label]="c.unread + ' unread'">
                     {{ c.unread > 99 ? '99+' : c.unread }}
                   </span>
@@ -159,25 +200,79 @@ import { ClubEmojiService } from '../emoji/club-emoji.service';
             </li>
           }
         </ul>
-        <p class="muted hint">Private chat messages disappear after 24 hours.</p>
+        @if (direct().length) {
+          <h2 class="section muted">Private chats</h2>
+          <ul class="channels" role="list">
+            @for (c of direct(); track c.id) {
+              <li>
+                <a
+                  [routerLink]="['/chat', c.slug]"
+                  class="channel"
+                  (appLongPress)="actions(c)"
+                  [class.unread]="c.unread && !c.muted"
+                >
+                  @if (peerOf(c); as p) {
+                    <app-avatar
+                      [path]="p.profile.avatar_path"
+                      [url]="p.profile.avatar_url"
+                      [name]="peerName(c)"
+                      [size]="32"
+                      [presenceOf]="p.user_id"
+                    />
+                  }
+                  <span class="body">
+                    <span class="top">
+                      <strong>{{ peerName(c) }}</strong>
+                      @if (c.muted) {
+                        <mat-icon class="muted-icon" aria-label="Muted">notifications_off</mat-icon>
+                      }
+                      @if (latestAt(c); as at) {
+                        <span class="time muted">{{ time(at) }}</span>
+                      }
+                    </span>
+                    <span class="bottom">
+                      <span class="preview muted">
+                        @if (draftOf(c.id); as d) {
+                          <span class="draft">Draft:</span>
+                          {{ d }}
+                        } @else {
+                          <ng-container
+                            *ngTemplateOutlet="rich; context: { $implicit: directPreview(c) }"
+                          />
+                        }
+                      </span>
+                      <ng-container *ngTemplateOutlet="seen; context: { $implicit: c }" />
+                    </span>
+                  </span>
+                  @if (c.unread && !c.muted) {
+                    <span class="badge" [attr.aria-label]="c.unread + ' unread'">
+                      {{ c.unread > 99 ? '99+' : c.unread }}
+                    </span>
+                  }
+                </a>
+              </li>
+            }
+          </ul>
+          <p class="muted hint">Private chat messages disappear after 24 hours.</p>
+        }
+        @if (archived().length) {
+          <h2 class="section muted">Archived</h2>
+          <ul class="channels" role="list">
+            @for (c of archived(); track c.id) {
+              <li>
+                <a [routerLink]="['/chat', c.slug]" class="channel">
+                  <mat-icon class="kind" aria-hidden="true">inventory_2</mat-icon>
+                  <span class="body">
+                    <strong>{{ c.name }}</strong>
+                  </span>
+                </a>
+              </li>
+            }
+          </ul>
+        }
+      } @else {
+        <app-page-state kind="loading" />
       }
-      @if (archived().length) {
-        <h2 class="section muted">Archived</h2>
-        <ul class="channels" role="list">
-          @for (c of archived(); track c.id) {
-            <li>
-              <a [routerLink]="['/chat', c.slug]" class="channel">
-                <mat-icon class="kind" aria-hidden="true">inventory_2</mat-icon>
-                <span class="body">
-                  <strong>{{ c.name }}</strong>
-                </span>
-              </a>
-            </li>
-          }
-        </ul>
-      }
-    } @else {
-      <app-page-state kind="loading" />
     }
 
     <!-- Small pictures of who has seen the last message. -->
@@ -221,20 +316,45 @@ import { ClubEmojiService } from '../emoji/club-emoji.service';
       display: flex;
       align-items: center;
       gap: 10px;
-      inline-size: 100%;
       margin-block-end: 12px;
-      padding: 10px 16px;
-      box-sizing: border-box;
-      border: 0;
+      padding: 0 4px 0 16px;
+      min-block-size: 44px;
       border-radius: 24px;
       background: var(--mat-sys-surface-container-high);
       color: var(--mat-sys-on-surface-variant);
+    }
+    .search:focus-within {
+      outline: 2px solid var(--mat-sys-primary);
+    }
+    .search input {
+      flex: 1;
+      min-inline-size: 0;
+      border: 0;
+      outline: 0;
+      background: none;
+      color: var(--mat-sys-on-surface);
       font: var(--mat-sys-body-large);
+    }
+    .draft {
+      color: var(--mat-sys-error);
+      font-weight: 500;
+    }
+    .person {
+      inline-size: 100%;
+      border: 0;
+      background: none;
+      color: inherit;
       text-align: start;
       cursor: pointer;
     }
-    .search:focus-visible {
-      outline: 2px solid var(--mat-sys-primary);
+    .person .muted {
+      display: block;
+    }
+    .none {
+      padding: 12px 4px;
+    }
+    .in-messages {
+      margin-block-start: 8px;
     }
     .head-actions {
       display: flex;
@@ -428,14 +548,77 @@ export class ChatListPage {
   protected readonly active = computed(
     () => this.chat.channels()?.filter((c) => !c.is_archived && c.kind !== 'direct') ?? null,
   );
-  /** Private chats with messages (they empty out as messages disappear). */
-  protected readonly direct = computed(
-    () =>
+  /** Private chats with messages (they empty out as messages disappear) or an unsent draft. */
+  protected readonly direct = computed(() => {
+    const drafts = this.drafts();
+    const at = (c: ChannelOverview) => this.latestAt(c) ?? '';
+    return (
       this.chat
         .channels()
-        ?.filter((c) => c.kind === 'direct' && c.last_message)
-        .sort((a, b) => b.last_message!.created_at.localeCompare(a.last_message!.created_at)) ?? [],
+        ?.filter((c) => c.kind === 'direct' && (c.last_message || drafts.has(c.id)))
+        // Chats with only a draft first, then newest activity.
+        .sort(
+          (a, b) => Number(!b.last_message) - Number(!a.last_message) || at(b).localeCompare(at(a)),
+        ) ?? []
+    );
+  });
+
+  // ------------------------------------------------------------- drafts
+  /** What I started typing and didn't send, per chat (saved on this device by the chat). */
+  protected readonly drafts = signal<ReadonlyMap<string, string>>(new Map());
+  private readDrafts(): void {
+    const map = new Map<string, string>();
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key?.startsWith('gg-draft:')) continue;
+        const text = localStorage.getItem(key)?.trim();
+        if (text) map.set(key.slice('gg-draft:'.length), text.replace(/\s+/g, ' ').slice(0, 120));
+      }
+    } catch {
+      // Storage blocked: no drafts to show.
+    }
+    this.drafts.set(map);
+  }
+  protected draftOf(channelId: string): string | null {
+    return this.drafts().get(channelId) ?? null;
+  }
+
+  // ------------------------------------------------------------- people and chat search
+  protected readonly query = signal('');
+  private static fold(text: string): string {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  }
+  private matches(...names: (string | null | undefined)[]): boolean {
+    const q = ChatListPage.fold(this.query().trim());
+    return !!q && names.some((n) => !!n && ChatListPage.fold(n).includes(q));
+  }
+  protected readonly foundChats = computed(() =>
+    (this.chat.channels() ?? []).filter((c) => c.kind !== 'direct' && this.matches(c.name)),
   );
+  protected readonly foundPeople = computed(() => {
+    const me = this.club.membership()?.user_id;
+    return this.members()
+      .filter((m) => m.user_id !== me && m.status !== 'former')
+      .filter((m) =>
+        this.matches(
+          displayName(m.profile),
+          m.profile.nickname,
+          `${m.profile.first_name ?? ''} ${m.profile.last_name ?? ''}`,
+        ),
+      );
+  });
+  /** Opens (or starts) the private chat with this person. */
+  protected async message(m: MemberRow): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    try {
+      const channel = await this.data.openDirect(clubId, m.user_id);
+      void this.router.navigate(['/chat', channel.slug]);
+    } catch (e) {
+      this.notify.error(e, 'Could not open the chat.');
+    }
+  }
   private readonly members = signal<MemberRow[]>([]);
   protected peerOf(c: ChannelOverview): MemberRow | undefined {
     return this.members().find((m) => m.user_id === c.peer_id);
@@ -464,6 +647,12 @@ export class ChatListPage {
 
   constructor() {
     void this.chat.refresh();
+    this.readDrafts();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') this.readDrafts();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
     const clubId = this.club.clubId();
     if (clubId)
       inject(MembersData)

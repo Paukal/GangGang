@@ -122,7 +122,8 @@ export class PointsHistoryDialog {
 
   /** Points this change is worth (an admin may take some back: negative counts). */
   protected points(r: PointsEntry): number {
-    return POINTS[r.kind] * r.delta;
+    const each = r.points ?? Math.abs(POINTS[r.kind]);
+    return (r.kind === 'failed' ? -each : each) * r.delta;
   }
 
   protected when(iso: string): string {

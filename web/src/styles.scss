@@ -550,6 +550,12 @@ html[data-app-wall='aurora']::before {
       transparent 70%
     );
 }
+// A chat's own wallpaper photo (set by anyone in the chat; the scrim comes from the page).
+.chat-wall[data-wall='photo'] {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
 // The message list sits inside the wallpaper box.
 .chat-wall-box {
   display: flex;
@@ -826,6 +832,13 @@ html[data-app-wall='paint']::after {
 }
 
 /* Pinned messages: a bar under the chat header. */
+.chat-clear-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 8px;
+  border-block-end: 1px solid var(--mat-sys-outline-variant);
+}
+
 .chat-pin-bar {
   display: flex;
   align-items: center;

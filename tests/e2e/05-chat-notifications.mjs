@@ -14,8 +14,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Overview as the list page loads it
 let ov = (await tomas.rpc('chat_overview', { p_club_id: CLUB })).data;
 const gen = ov.find((c) => c.slug === 'general');
-ok(ov.length === 4 && gen.unread === 3, `overview: 4 channels (${ov.length}), General unread for Tomas = ${gen.unread} (expected 3: Aistė, Admin, dinner announcement)`);
-ok(gen.last_message?.kind === 'system' && gen.last_message?.body?.startsWith('New event: Dinner'), 'overview last message is the event announcement');
+ok(ov.length === 3 && gen.unread === 4, `overview: 3 channels (${ov.length}), General unread for Tomas = ${gen.unread} (expected 4: Aistė, Admin, hike and dinner announcements)`);
+// The seed posts the hike and dinner announcements in the same instant, so either can be last.
+ok(gen.last_message?.kind === 'system' && gen.last_message?.body?.startsWith('New event: '), 'overview last message is an event announcement');
 
 // Channel by slug + first page (newest first)
 const ch = (await tomas.from('chat_channels').select('*').eq('club_id', CLUB).eq('slug', 'general').maybeSingle()).data;
@@ -37,7 +38,7 @@ const p1 = await q(); ok(!p1.error && p1.data.length === 40 && p1.data[0].body =
 const p2 = await q(p1.data[39]);
 ok(!p2.error && p2.data.length > 0 && !p2.data.some((m) => p1.data.some((n) => n.id === m.id)), `page 2 keyset: ${p2.data?.length} older, no overlap ${p2.error?.message ?? ''}`);
 const all = [...p1.data, ...p2.data]; const p3 = p2.data.length === 40 ? await q(p2.data[39]) : { data: [] };
-ok(all.length + p3.data.length === 49, `all messages reachable: ${all.length + p3.data.length} (4 seed + 45)`);
+ok(all.length + p3.data.length === 50, `all messages reachable: ${all.length + p3.data.length} (5 seed + 45)`);
 
 await sleep(1500);
 ok(got.filter((p) => p.eventType === 'INSERT').length === 45, `realtime: Tomas received ${got.length} inserts`);

@@ -179,7 +179,7 @@ update public.chat_read_states r
  where m.sender_id = r.user_id and m.channel_id = r.channel_id and m.kind = 'user';
 
 -- -----------------------------------------------------------------------------
--- Polls demo: an open poll pinned in Trips and activities (inserted directly, so no
+-- Polls demo: an open poll pinned in General (inserted directly, so no
 -- system message or notifications).
 -- -----------------------------------------------------------------------------
 do $$
@@ -196,7 +196,7 @@ begin
   insert into public.polls (id, club_id, channel_id, request_id, created_by, question, closes_at)
   select v_poll, v_club, c.id, gen_random_uuid(), v_tomas, 'Where should we go for the summer trip?',
          now() + interval '5 days'
-  from public.chat_channels c where c.club_id = v_club and c.slug = 'trips';
+  from public.chat_channels c where c.club_id = v_club and c.slug = 'general';
   insert into public.poll_options (id, poll_id, club_id, label, position, created_by) values
     (v_o1, v_poll, v_club, 'Nida', 1, v_tomas),
     (v_o2, v_poll, v_club, 'Riga', 2, v_tomas),

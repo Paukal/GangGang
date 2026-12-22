@@ -12,8 +12,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const admin = await sign('admin'), aiste = await sign('aiste'), tomas = await sign('tomas');
 const aisteId = (await aiste.auth.getUser()).data.user.id;
 
-// Seeded poll pinned in Trips, as the chat page loads it
-const trips = (await tomas.from('chat_channels').select('*').eq('club_id', CLUB).eq('slug', 'trips').single()).data;
+// Seeded poll pinned in General, as the chat page loads it
+const trips = (await tomas.from('chat_channels').select('*').eq('club_id', CLUB).eq('slug', 'general').single()).data;
 const general = (await tomas.from('chat_channels').select('*').eq('club_id', CLUB).eq('slug', 'general').single()).data;
 const pinned = await tomas.from('polls').select(POLL_SELECT).eq('channel_id', trips.id).is('resolved_at', null).order('created_at');
 ok(!pinned.error && pinned.data.length === 1 && pinned.data[0].options.length === 3 && pinned.data[0].votes.length === 4,

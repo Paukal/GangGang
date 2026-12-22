@@ -77,8 +77,8 @@ interface Row {
       </mat-card>
       <p class="rule">
         {{ points.attended }} per event attended · {{ points.organized }} per meet organized ·
-        {{ points.failed }} per failed attempt. Points are never reset; Month and Week show only
-        what happened then.
+        {{ points.failed }} per failed attempt (turns shorter than a week: 5 per event, 10 per meet,
+        no penalty). Points are never reset; Month and Week show only what happened then.
       </p>
     } @else {
       <app-page-state kind="loading" />

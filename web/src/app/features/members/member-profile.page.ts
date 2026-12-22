@@ -343,6 +343,8 @@ export class MemberProfilePage {
 
   /** Route param. */
   readonly userId = input.required<string>();
+  /** ?photo=open|comments from Latest activity: open the profile photo once loaded. */
+  readonly photo = input<string>();
 
   protected readonly member = signal<MemberDetail | null>(null);
   protected readonly error = signal(false);
@@ -354,11 +356,14 @@ export class MemberProfilePage {
   protected readonly name = computed(() => displayName(this.member()?.profile));
   private readonly presence = inject(PresenceService);
   protected readonly online = computed(() => this.presence.isOnline(this.member()?.user_id));
-  protected readonly active = computed(
-    () =>
-      this.presence.activeText(this.member()?.user_id) ??
-      activeLabel(this.online(), this.member()?.profile.last_seen_at, this.presence.now()),
-  );
+  protected readonly active = computed(() => {
+    const id = this.member()?.user_id;
+    const text =
+      this.presence.activeText(id) ??
+      activeLabel(this.online(), this.member()?.profile.last_seen_at, this.presence.now());
+    const phone = this.presence.reachableText(id);
+    return text && phone ? `${text} · ${phone.toLowerCase()}` : (text ?? phone);
+  });
   protected readonly real = computed(() => realName(this.member()?.profile));
   protected readonly isMe = computed(() => this.member()?.user_id === this.auth.user()?.id);
   /** Private chat: you're active, they're still in the club, and it isn't you. */
@@ -472,6 +477,11 @@ export class MemberProfilePage {
       const m = await this.data.get(clubId, this.userId());
       this.member.set(m);
       this.notFound.set(!m);
+      const photo = untracked(() => this.photo());
+      if (m && photo) {
+        void this.router.navigate([], { queryParams: { photo: null }, replaceUrl: true });
+        void this.openPhoto(photo === 'comments');
+      }
     } catch (e) {
       console.error(e);
       this.error.set(true);

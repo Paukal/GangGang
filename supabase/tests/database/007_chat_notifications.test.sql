@@ -40,7 +40,7 @@ grant execute on function pg_temp.ch(text) to authenticated;
 
 select is((select array_agg(slug order by position) from public.chat_channels
            where club_id = '00000000-0000-4000-8000-00000000c0a1'),
-  array['general', 'weekly', 'trips', 'announcements'], 'new clubs get the default channels');
+  array['general', 'weekly', 'announcements'], 'new clubs get the default channels');
 
 -- Only C has a push subscription.
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
@@ -130,9 +130,9 @@ select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'announ
 
 -- ---------------------------------------------------------------- mute & preferences
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
-select public.set_channel_muted(pg_temp.ch('trips'), true);
+select public.set_channel_muted(pg_temp.ch('weekly'), true);
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');
-select public.send_message(pg_temp.ch('trips'), 'Hike on Saturday?');
+select public.send_message(pg_temp.ch('weekly'), 'Hike on Saturday?');
 reset role;
 select is(pg_temp.deliveries('00000000-0000-4000-8000-0000000007c1'), 3, 'muted channels send no push');
 
@@ -161,8 +161,8 @@ values ('00000000-0000-4000-8000-00000000c0a1', gen_random_uuid(),
         public.club_week_start('00000000-0000-4000-8000-00000000c0a1', now() + interval '2 days'),
         'trip', 'Kayaking', now() + interval '2 days', 'River');
 select ok((select body like 'New event: Kayaking%' and payload ? 'url' and sender_id is null
-           from public.chat_messages where channel_id = pg_temp.ch('trips') and kind = 'system'),
-  'new events are announced in the matching channel');
+           from public.chat_messages where channel_id = pg_temp.ch('general') and kind = 'system'),
+  'trip events are announced in General');
 select public.assign_organizer((public.ensure_week('00000000-0000-4000-8000-00000000c0a1',
   public.club_week_start('00000000-0000-4000-8000-00000000c0a1'))).id);
 select is((select count(*)::int from public.chat_messages where channel_id = pg_temp.ch('weekly') and body like '%is organizing%'),

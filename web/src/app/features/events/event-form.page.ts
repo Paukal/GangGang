@@ -47,7 +47,7 @@ interface Suggestion {
   ],
   template: `
     <header class="page-header">
-      <h1>{{ id() ? 'Edit event' : 'New event' }}</h1>
+      <h1>{{ id() ? 'Edit event' : pastMode() ? 'Add a past event' : 'New event' }}</h1>
     </header>
 
     @if (state() === 'loading') {
@@ -103,8 +103,10 @@ interface Suggestion {
                   [max]="maxDate()"
                   required
                 />
-                @if (scope()?.admin === false && scope()?.organizerWeek) {
-                  <mat-hint>Within your organizing week</mat-hint>
+                @if (scope()?.admin === false && scope()?.organizerFrom) {
+                  <mat-hint>Within your organizing turn</mat-hint>
+                } @else if (inPast()) {
+                  <mat-hint>Already happened: no notifications or chat post</mat-hint>
                 }
               </mat-form-field>
               <mat-form-field>
@@ -216,6 +218,9 @@ export class EventFormPage {
   readonly id = input<string>();
   /** Optional ?category= preset for new events. */
   readonly category$ = input<string>(undefined, { alias: 'category' });
+  /** ?past=1 from Events → Past: an event that already happened (admins). */
+  readonly past = input<string>();
+  protected readonly pastMode = computed(() => !!this.past() && !this.id());
 
   protected readonly meta = CATEGORY_META;
   protected readonly state = signal<'loading' | 'ready' | 'denied' | 'error'>('loading');
@@ -243,7 +248,12 @@ export class EventFormPage {
       validators: (g) => {
         const { date, start } = g.getRawValue() as { date: string; start: string };
         if (!date || !start) return null;
-        if (Date.parse(clubInstant(date, start)) < Date.now() - 3_600_000 && !this.editing())
+        // Admins can add events that already happened (for the history and photos).
+        if (
+          Date.parse(clubInstant(date, start)) < Date.now() - 3_600_000 &&
+          !this.editing() &&
+          !this.club.isAdmin()
+        )
           return { range: 'The event can’t start in the past.' };
         return null;
       },
@@ -254,15 +264,22 @@ export class EventFormPage {
   });
 
   protected readonly categories = computed(() => CATEGORIES);
+  private readonly when = toSignal(this.form.valueChanges, {
+    initialValue: this.form.getRawValue(),
+  });
+  protected readonly inPast = computed(() => {
+    const { date, start } = this.when();
+    return !!date && !!start && Date.parse(clubInstant(date, start)) < Date.now() - 3_600_000;
+  });
   protected readonly minDate = computed(() => {
     const s = this.scope();
     const today = localDate();
-    if (s && !s.admin && s.organizerWeek) return s.organizerWeek > today ? s.organizerWeek : today;
-    return this.editing() ? '' : today;
+    if (s && !s.admin && s.organizerFrom) return s.organizerFrom > today ? s.organizerFrom : today;
+    return this.editing() || s?.admin ? '' : today;
   });
   protected readonly maxDate = computed(() => {
     const s = this.scope();
-    return s && !s.admin && s.organizerWeek ? addDays(s.organizerWeek, 6) : '';
+    return s && !s.admin && s.organizerTo ? s.organizerTo : '';
   });
 
   constructor() {
@@ -298,7 +315,7 @@ export class EventFormPage {
           pinned: event.pinned,
         });
       } else {
-        if (!scope.admin && !scope.organizerWeek) {
+        if (!scope.admin && !scope.organizerFrom) {
           this.state.set('denied');
           return;
         }
@@ -308,8 +325,11 @@ export class EventFormPage {
       }
       await this.loadSuggestions(clubId);
       // New event: start on the best day, so the organizer only adds a title and place.
+      // A past event starts on yesterday instead.
       const best = this.suggestions()[0];
-      if (!this.editing() && best && !this.form.controls.date.value)
+      if (this.pastMode() && scope.admin && !this.form.controls.date.value)
+        this.form.controls.date.setValue(addDays(localDate(), -1));
+      else if (!this.editing() && best && !this.form.controls.date.value)
         this.form.controls.date.setValue(best.date);
       this.state.set('ready');
     } catch (e) {

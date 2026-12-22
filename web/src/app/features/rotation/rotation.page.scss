@@ -93,3 +93,19 @@
 .cdk-drag-placeholder {
   opacity: 0.3;
 }
+
+.turn-length {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+
+  mat-form-field {
+    inline-size: 9rem;
+  }
+}
+
+.hint {
+  margin: 12px 0 0;
+  font: var(--mat-sys-body-small);
+}

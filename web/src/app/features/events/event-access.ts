@@ -1,7 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
-import { AvailabilityData } from '../availability/availability.data';
 import { RotationData } from '../rotation/rotation.data';
 import type { ClubEvent } from './events.model';
 
@@ -9,26 +8,29 @@ import type { ClubEvent } from './events.model';
 export interface CreateScope {
   /** Admins: any category, any date. */
   admin: boolean;
-  /** Monday of the week the user organizes, if any. */
-  organizerWeek: string | null;
+  /** First and last day of the turn the user organizes now, if any. */
+  organizerFrom: string | null;
+  organizerTo: string | null;
 }
 
 @Injectable({ providedIn: 'root' })
 export class EventAccess {
   private readonly club = inject(ClubService);
   private readonly auth = inject(AuthService);
-  private readonly availability = inject(AvailabilityData);
   private readonly rotation = inject(RotationData);
 
   async createScope(): Promise<CreateScope> {
     const clubId = this.club.clubId();
     const admin = this.club.isAdmin();
     if (!clubId || this.club.membership()?.status !== 'active')
-      return { admin, organizerWeek: null };
-    const week = await this.availability.ensureCurrentWeek(clubId);
-    const assignment = await this.rotation.assignmentForWeek(week.id);
-    const mine = assignment && assignment.user_id === this.auth.user()?.id;
-    return { admin, organizerWeek: mine ? week.week_start : null };
+      return { admin, organizerFrom: null, organizerTo: null };
+    const turn = await this.rotation.currentTurn(clubId);
+    const mine = !!turn && turn.user_id === this.auth.user()?.id;
+    return {
+      admin,
+      organizerFrom: mine ? turn.starts_on : null,
+      organizerTo: mine ? turn.ends_on : null,
+    };
   }
 
   canManage(e: Pick<ClubEvent, 'organizer_id'>): boolean {

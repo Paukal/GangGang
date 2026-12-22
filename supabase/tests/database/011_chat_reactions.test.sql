@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(17);
+select plan(19);
 
 -- Club: A admin, B and C members. E in another club.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -83,6 +83,28 @@ select public.set_reaction((select id from msg), '🔥');
 reset role;
 select is((select count(*)::int from public.notifications where category = 'reaction'), 1,
   'authors who muted the channel aren''t notified');
+
+-- Looking at the chat: no notification; after leaving it, notified again.
+select pg_temp.login('00000000-0000-4000-8000-0000000011b1');
+select public.set_channel_muted(pg_temp.general(), false);
+select public.touch_chat_view(pg_temp.general());
+select pg_temp.login('00000000-0000-4000-8000-0000000011c1');
+select public.set_reaction((select id from msg), null);
+reset role;
+delete from public.notifications where category = 'reaction';
+select pg_temp.login('00000000-0000-4000-8000-0000000011a1');
+select public.set_reaction((select id from msg), null);
+select public.set_reaction((select id from msg), '😂');
+reset role;
+select is((select count(*)::int from public.notifications where category = 'reaction'), 0,
+  'no reaction notification while the author is looking at the chat');
+select pg_temp.login('00000000-0000-4000-8000-0000000011b1');
+select public.touch_chat_view(pg_temp.general(), false);
+select pg_temp.login('00000000-0000-4000-8000-0000000011c1');
+select public.set_reaction((select id from msg), '😮');
+reset role;
+select is((select count(*)::int from public.notifications where category = 'reaction'), 1,
+  'after leaving the chat, reactions notify again');
 
 -- ---------------------------------------------------------------- other clubs, system messages
 select pg_temp.login('00000000-0000-4000-8000-0000000011e1');

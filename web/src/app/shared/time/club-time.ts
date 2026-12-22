@@ -43,16 +43,30 @@ export function isoWeekNumber(monday: string): number {
 
 /** e.g. "14 – 20 Dec 2026" or "28 Dec 2026 – 3 Jan 2027". */
 export function formatWeekRange(monday: string, locale = 'en-GB'): string {
-  const sunday = addDays(monday, 6);
+  return formatDateRange(monday, addDays(monday, 6), locale);
+}
+
+/** "24 Dec 2026", "21 – 23 Dec 2026", "28 Dec 2026 – 17 Jan 2027". Dates are YYYY-MM-DD. */
+export function formatDateRange(from: string, to: string, locale = 'en-GB'): string {
   const fmt = (date: string, opts: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...opts }).format(toUtc(date));
-  const sameYear = monday.slice(0, 4) === sunday.slice(0, 4);
-  const sameMonth = sameYear && monday.slice(5, 7) === sunday.slice(5, 7);
-  if (sameMonth)
-    return `${fmt(monday, { day: 'numeric' })} – ${fmt(sunday, { day: 'numeric', month: 'short', year: 'numeric' })}`;
-  if (sameYear)
-    return `${fmt(monday, { day: 'numeric', month: 'short' })} – ${fmt(sunday, { day: 'numeric', month: 'short', year: 'numeric' })}`;
-  return `${fmt(monday, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmt(sunday, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const full: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
+  if (from === to) return fmt(from, full);
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  const sameMonth = sameYear && from.slice(5, 7) === to.slice(5, 7);
+  if (sameMonth) return `${fmt(from, { day: 'numeric' })} – ${fmt(to, full)}`;
+  if (sameYear) return `${fmt(from, { day: 'numeric', month: 'short' })} – ${fmt(to, full)}`;
+  return `${fmt(from, full)} – ${fmt(to, full)}`;
+}
+
+/** For "until …" / "from …": "today", "tomorrow", "Thu", or "3 Jan" when more than 6 days away. */
+export function formatUntil(date: string, today = localDate(), locale = 'en-GB'): string {
+  const days = Math.round((toUtc(date).getTime() - toUtc(today).getTime()) / 86_400_000);
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  const opts: Intl.DateTimeFormatOptions =
+    days >= 0 && days <= 6 ? { weekday: 'short' } : { day: 'numeric', month: 'short' };
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...opts }).format(toUtc(date));
 }
 
 function toUtc(date: string): Date {

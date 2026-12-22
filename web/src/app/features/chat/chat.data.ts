@@ -38,6 +38,8 @@ export interface ChannelOverview {
   visibility: 'everyone' | 'members';
   /** Temporary channels are deleted at this time. */
   expires_at: string | null;
+  /** Meet: emptied when a new organizer turn starts. */
+  clears_each_turn: boolean;
   created_by: string | null;
   /** Channel photo in the avatars bucket. */
   photo_path: string | null;
@@ -79,7 +81,7 @@ export interface ReadState {
 }
 
 /** The club's own channels: always for everyone and permanent. */
-export const PROTECTED_CHANNELS = ['general', 'weekly', 'trips', 'announcements'];
+export const PROTECTED_CHANNELS = ['general', 'weekly', 'announcements'];
 
 export function isProtectedChannel(c: Pick<Channel, 'slug' | 'kind'>): boolean {
   return c.kind === 'announcements' || PROTECTED_CHANNELS.includes(c.slug);
@@ -389,6 +391,13 @@ export class ChatData {
     return data as Message;
   }
 
+  /** Admins: deletes every message (and its files) in the Announcements chat. */
+  async clearChannel(channelId: string): Promise<number> {
+    const { data, error } = await this.supabase.rpc('clear_channel', { p_channel_id: channelId });
+    if (error) throw error;
+    return data ?? 0;
+  }
+
   /**
    * Sets a channel's photo: uploads it into my avatars folder (fellow members can read it),
    * then the database checks I may change it. Removes the old file when it was mine.
@@ -417,6 +426,38 @@ export class ChatData {
       throw error;
     }
     const old = channel.photo_path;
+    if (old?.startsWith(`${userId}/`)) await this.supabase.storage.from('avatars').remove([old]);
+    return path;
+  }
+
+  /**
+   * Sets a chat's wallpaper photo for everyone in it (null removes it). Same storage as
+   * channel photos; removes the old file when it was mine.
+   */
+  async setChannelWallpaper(
+    channel: Channel,
+    userId: string,
+    file: File | null,
+  ): Promise<string | null> {
+    let path: string | null = null;
+    if (file) {
+      const blob = await resizeImage(file, 1600);
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      path = `${userId}/wall-${channel.id}-${Date.now()}.${ext}`;
+      const { error } = await this.supabase.storage
+        .from('avatars')
+        .upload(path, blob, { contentType: blob.type, upsert: false });
+      if (error) throw error;
+    }
+    const { error } = await this.supabase.rpc('set_channel_wallpaper', {
+      p_channel_id: channel.id,
+      p_path: path as string,
+    });
+    if (error) {
+      if (path) await this.supabase.storage.from('avatars').remove([path]);
+      throw error;
+    }
+    const old = channel.wallpaper_path;
     if (old?.startsWith(`${userId}/`)) await this.supabase.storage.from('avatars').remove([old]);
     return path;
   }
@@ -610,6 +651,15 @@ export class ChatData {
         .subscribe();
       return () => void this.supabase.removeChannel(channel);
     });
+  }
+
+  /** "I'm looking at this chat" (every 20 s while on screen) or "I left it". Best effort. */
+  async touchChatView(channelId: string, viewing: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('touch_chat_view', {
+      p_channel_id: channelId,
+      p_viewing: viewing,
+    });
+    if (error) console.warn('touch_chat_view failed', error.message);
   }
 
   async markRead(channelId: string, at?: string): Promise<void> {
