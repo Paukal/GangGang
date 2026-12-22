@@ -7,6 +7,14 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 7.9.0 · 2026-12-22
+
+- Dismissing an older alert leaves newer notifications unread.
+- Added optional encrypted text messages with a key you share outside the app.
+- Chat previews hide timed messages.
+- Chat warns you if a timed message expires before delivery is confirmed.
+- Drafts and queued messages stay with your account. Old drafts with no account are cleared.
+
 ## 7.8.0 · 2026-12-21
 
 - Swiping a notification away on your phone (or tapping "Clear all") now marks it read in the app too. For a chat, that marks its mentions and reactions read, not the messages. Android only: iPhones don't tell the app.

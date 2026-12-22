@@ -1,3 +1,4 @@
+import { isEncryptedText } from './encrypted-text';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { LongPress } from '../../shared/ui/long-press';
 import {
@@ -490,6 +491,7 @@ export class ChatListPage {
     const m = c.last_message;
     if (!m) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
+    if (isEncryptedText(m.body)) return 'Encrypted text';
     // Photo-only messages have no text.
     const text =
       m.media === 'location'
