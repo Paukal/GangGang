@@ -1376,6 +1376,7 @@ export type Database = {
           last_error: string | null;
           next_attempt_at: string;
           notification_id: string | null;
+          reached_at: string | null;
           sent_at: string | null;
           status: string;
           title: string;
@@ -1398,6 +1399,7 @@ export type Database = {
           last_error?: string | null;
           next_attempt_at?: string;
           notification_id?: string | null;
+          reached_at?: string | null;
           sent_at?: string | null;
           status?: string;
           title: string;
@@ -1418,6 +1420,7 @@ export type Database = {
           last_error?: string | null;
           next_attempt_at?: string;
           notification_id?: string | null;
+          reached_at?: string | null;
           sent_at?: string | null;
           status?: string;
           title?: string;
@@ -3628,6 +3631,7 @@ export type Database = {
         };
         Returns: Json;
       };
+      push_delay_status: { Args: Record<PropertyKey, never>; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
@@ -3855,6 +3859,7 @@ export type Database = {
         };
       };
       send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
+      send_lock_test: { Args: Record<PropertyKey, never>; Returns: string };
       send_message: {
         Args: {
           p_body: string;

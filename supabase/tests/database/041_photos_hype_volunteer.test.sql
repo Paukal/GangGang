@@ -24,11 +24,11 @@ create function pg_temp.login(p_user uuid) returns void language sql as $$
   set local role authenticated;
 $$;
 
--- Events: a tournament that started, and one next month.
+-- Keep the past tournament outside the current turn to leave it open to volunteers.
 insert into public.events (id, club_id, request_id, week_start, category, title, starts_at, organizer_id, created_by) values
   ('00000000-0000-4000-8000-0000000041e1', '00000000-0000-4000-8000-0000000041f1', gen_random_uuid(),
-   public.club_week_start('00000000-0000-4000-8000-0000000041f1', now() - interval '2 days'), 'tournament', 'Darts cup',
-   now() - interval '2 days', '00000000-0000-4000-8000-0000000041a1', '00000000-0000-4000-8000-0000000041a1'),
+   public.club_week_start('00000000-0000-4000-8000-0000000041f1', now() - interval '8 days'), 'tournament', 'Darts cup',
+   now() - interval '8 days', '00000000-0000-4000-8000-0000000041a1', '00000000-0000-4000-8000-0000000041a1'),
   ('00000000-0000-4000-8000-0000000041e2', '00000000-0000-4000-8000-0000000041f1', gen_random_uuid(),
    public.club_week_start('00000000-0000-4000-8000-0000000041f1', now() + interval '30 days'), 'trip', 'Later',
    now() + interval '30 days', '00000000-0000-4000-8000-0000000041a1', '00000000-0000-4000-8000-0000000041a1');

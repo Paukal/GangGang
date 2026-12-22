@@ -120,6 +120,31 @@ it('resumes delivery after a reloaded client supplies its session ID', async () 
   expect(notes).toHaveLength(1);
 });
 
+it('reports every lock-screen test for the owner while throttling ordinary receipts', async () => {
+  const { push, fetch } = fixture();
+  await rememberPreviewSession(alice);
+  const ordinary = { owner: alice.user, notification: alert };
+  const test = {
+    owner: alice.user,
+    notification: {
+      ...alert,
+      tag: 'test',
+      data: { forceReach: true, reach: 'https://example.test/lock-test' },
+    },
+  };
+  await push(ordinary);
+  await push(ordinary);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await push(test);
+  await push(test);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenLastCalledWith(test.notification.data.reach, { method: 'POST' });
+  await push({ ...test, owner: 'bob' });
+  await retirePushSession(alice.id);
+  await push(test);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 it('preserves ordinary notifications for the current browser and rejects old actions after sign-out', async () => {
   const { self, fetch, notes, push, send } = fixture();
   await rememberPreviewSession({ ...alice, expires: 1 });

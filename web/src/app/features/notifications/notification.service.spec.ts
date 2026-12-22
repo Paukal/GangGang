@@ -10,7 +10,8 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationService } from './notification.service';
-import { NotificationsData } from './notifications.data';
+import { LatePushDialog } from './late-push.dialog';
+import { NotificationsData, type PushDelayStatus } from './notifications.data';
 
 const originalKey = environment.vapidPublicKey;
 
@@ -71,7 +72,13 @@ async function setup() {
     }),
     unsubscribe: vi.fn(async () => subscription.next(null)),
   };
-  const data = { saveSubscription: vi.fn(), deleteSubscription: vi.fn().mockResolvedValue(null) };
+  const data = {
+    saveSubscription: vi.fn(),
+    deleteSubscription: vi.fn().mockResolvedValue(null),
+    pushDelayStatus: vi.fn<() => Promise<PushDelayStatus>>(),
+  };
+  const hasAccess = vi.fn(() => false);
+  const openDialog = vi.fn();
   TestBed.configureTestingModule({
     providers: [
       {
@@ -84,17 +91,28 @@ async function setup() {
           session: () => ({ user: user(), access_token: 'fixture' }),
         },
       },
-      { provide: ClubService, useValue: { hasAccess: () => false } },
+      { provide: ClubService, useValue: { hasAccess } },
       { provide: SwPush, useValue: sw },
       { provide: NotificationsData, useValue: data },
       { provide: Router, useValue: {} },
-      { provide: MatDialog, useValue: {} },
+      { provide: MatDialog, useValue: { open: openDialog } },
     ],
   });
   const service = TestBed.inject(NotificationService);
   TestBed.tick();
   await vi.waitFor(() => expect(service.previews()).toBe(true));
-  return { service, sw, data, user, choices, stopPushForCurrentSession, sub, ensurePushSession };
+  return {
+    service,
+    sw,
+    data,
+    user,
+    choices,
+    stopPushForCurrentSession,
+    sub,
+    ensurePushSession,
+    hasAccess,
+    openDialog,
+  };
 }
 afterEach(() => {
   Object.assign(environment, { vapidPublicKey: originalKey });
@@ -221,3 +239,32 @@ it('reports when neither the worker setting nor browser unsubscription could be 
   sub.unsubscribe.mockRejectedValueOnce(new Error('unavailable'));
   await expect(service.forgetDevice()).resolves.toBe(false);
 });
+
+it.each([false, true])(
+  'opens the notification delay guide only if its account is current (%s)',
+  async (switchAccount) => {
+    const { service, user, data, hasAccess, openDialog } = await setup();
+    vi.stubGlobal('navigator', { userAgent: 'Android' });
+    hasAccess.mockReturnValue(true);
+    let finish!: (status: PushDelayStatus) => void;
+    data.pushDelayStatus.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await service.promptOnOpen();
+    await vi.waitFor(() => expect(data.pushDelayStatus).toHaveBeenCalledOnce());
+    if (switchAccount) user.set({ id: 'bob' });
+    finish({
+      measured: 5,
+      late: 3,
+      last_late_at: new Date().toISOString(),
+      typical_late_minutes: 4,
+      last_good_test_at: null,
+      test: null,
+    });
+    await Promise.resolve();
+    if (switchAccount) expect(openDialog).not.toHaveBeenCalled();
+    else
+      expect(openDialog).toHaveBeenCalledWith(
+        LatePushDialog,
+        expect.objectContaining({ data: { lateMinutes: 4, auto: true } }),
+      );
+  },
+);

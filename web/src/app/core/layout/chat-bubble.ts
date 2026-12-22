@@ -86,7 +86,7 @@ type Panel = 'closed' | 'opening' | 'open' | 'closing';
         [class.left]="pos().side === 'left'"
         [style.inset-block-end.px]="pos().bottom + 4"
         [attr.aria-label]="
-          unread() ? 'Show the chat bubble, unread messages' : 'Show the chat bubble'
+          unread() ? 'Show the chat bubble, unread in General' : 'Show the chat bubble'
         "
         (pointerup)="hidden.set(false)"
         (keydown.enter)="hidden.set(false)"
@@ -348,7 +348,8 @@ export class ChatBubble {
   protected readonly general = computed(
     () => this.chat.channels()?.find((c) => c.slug === 'general') ?? null,
   );
-  protected readonly unread = computed(() => this.chat.unreadTotal());
+  /** General's unread messages only (other chats count on the Chat tab). */
+  protected readonly unread = computed(() => this.general()?.unread ?? 0);
   protected readonly label = computed(() => {
     const n = this.unread();
     return n ? `Open General chat, ${n} unread` : 'Open General chat';
@@ -487,7 +488,7 @@ export class ChatBubble {
     if (this.overClose()) {
       this.overClose.set(false);
       this.hidden.set(true);
-      this.notify.undoable('Chat bubble hidden', () => this.hidden.set(false));
+      this.notify.undoable('Chat bubble hidden', () => this.hidden.set(false), 3000);
       return;
     }
     const next: Position = {
