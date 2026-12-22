@@ -15,11 +15,13 @@ const LABEL: Record<PointsEntry['kind'], string> = {
   attended: 'Attended',
   organized: 'Organized',
   failed: 'Failed to organize',
+  photo: 'Event photos',
 };
 const ICON: Record<PointsEntry['kind'], string> = {
   attended: 'how_to_reg',
   organized: 'star',
   failed: 'event_busy',
+  photo: 'photo_camera',
 };
 
 /** Every change to a member's points, with the reason. */

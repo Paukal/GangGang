@@ -255,7 +255,7 @@ import { EventPhotos } from './event-photos';
       }
 
       @if (showCheckins()) {
-        <app-event-photos [eventId]="e.id" />
+        <app-event-photos [eventId]="e.id" [pointsUntil]="photoPointsUntil()" />
       }
 
       @if (polls().length || (canManage() && !cancelled())) {
@@ -484,6 +484,17 @@ export class EventDetailPage {
   protected readonly showCheckins = computed(() => {
     const e = this.event();
     return !!e && !this.cancelled() && this.now() >= Date.parse(e.starts_at) - 3_600_000;
+  });
+  /** +5 for a photo within 48 h of the end, if I was there (organizer, checked in or going). */
+  protected readonly photoPointsUntil = computed(() => {
+    const e = this.event();
+    const me = this.myId();
+    if (!e || !me || this.cancelled()) return null;
+    const there = e.organizer_id === me || this.checkedIn() || this.myRsvp() === 'attending';
+    if (!there) return null;
+    const end = e.ends_at ? Date.parse(e.ends_at) : Date.parse(e.starts_at) + 4 * 3_600_000;
+    const until = end + 48 * 3_600_000;
+    return this.now() < until ? new Date(until).toISOString() : null;
   });
   protected readonly checkedIn = computed(
     () => !!this.event()?.checkins.some((c) => c.user_id === this.myId()),

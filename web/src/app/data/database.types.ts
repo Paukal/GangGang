@@ -2871,6 +2871,7 @@ export type Database = {
         };
         Returns: string;
       };
+      award_event_photo: { Args: { p_event_id: string; p_user_id: string }; Returns: undefined };
       badge_count: { Args: { p_user_id: string }; Returns: number };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       call_heartbeat: { Args: { p_call_id: string }; Returns: boolean };
@@ -3669,6 +3670,7 @@ export type Database = {
       run_event_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_missed_messages: { Args: { p_club_id: string; p_now: string }; Returns: number };
       run_organizer_offer_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
+      run_photo_reminders: { Args: { p_club_id: string; p_now?: string }; Returns: number };
       run_push_action: { Args: { p_token: string }; Returns: Json };
       run_reminder_jobs: { Args: { p_club_id: string; p_now: string }; Returns: Json };
       run_scheduled_jobs: { Args: { p_now?: string }; Returns: Json };
@@ -4317,6 +4319,16 @@ export type Database = {
       volunteer_state: { Args: { p_week_id: string }; Returns: Json };
       volunteer_to_organize: { Args: { p_week_id: string }; Returns: string };
       wants_push: { Args: { p_category: string; p_user_id: string }; Returns: boolean };
+      was_at_event: {
+        Args: {
+          p_event: Omit<
+            Database['public']['Tables']['events']['Row'],
+            Database['public']['Tables']['events']['ComputedFields']
+          >;
+          p_user_id: string;
+        };
+        Returns: boolean;
+      };
       week_summary: { Args: { p_week_id: string }; Returns: Json };
     };
     Enums: {

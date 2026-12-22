@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.2.0 · 2026-12-22
+
+- A General chat bubble floats at the bottom right on every screen except Chat, with your unread count. Tap it to jump into General. Drag it anywhere (it snaps to the nearest side), or drop it on the × to hide it until you next open the app.
+- Event photos earn points: +5 for adding a photo of an event you were at, within 48 hours after it ends (once per event). The event page shows how long you have left.
+- The morning after an event, the organizer and everyone who was there get a reminder to add photos.
+- Fixed: chats you started typing in didn't show as "Draft:" in the chat list.
+
 ## 8.1.0 · 2026-12-22
 
 - Admins can pick who organized an event, for example a past event someone else ran (Organizer, when adding or editing an event).

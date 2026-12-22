@@ -14,6 +14,8 @@ import {
   computed,
   inject,
   signal,
+  effect,
+  untracked,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -569,12 +571,15 @@ export class ChatListPage {
   protected readonly drafts = signal<ReadonlyMap<string, string>>(new Map());
   private readDrafts(): void {
     const map = new Map<string, string>();
+    // Drafts are saved per account: "gg-draft:<my id>:<chat id>".
+    const me = this.club.membership()?.user_id;
+    const prefix = me ? `gg-draft:${me}:` : null;
     try {
-      for (let i = 0; i < localStorage.length; i++) {
+      for (let i = 0; prefix && i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (!key?.startsWith('gg-draft:')) continue;
+        if (!key?.startsWith(prefix)) continue;
         const text = localStorage.getItem(key)?.trim();
-        if (text) map.set(key.slice('gg-draft:'.length), text.replace(/\s+/g, ' ').slice(0, 120));
+        if (text) map.set(key.slice(prefix.length), text.replace(/\s+/g, ' ').slice(0, 120));
       }
     } catch {
       // Storage blocked: no drafts to show.
@@ -648,7 +653,11 @@ export class ChatListPage {
 
   constructor() {
     void this.chat.refresh();
-    this.readDrafts();
+    // Again once my account is known (drafts are saved per account).
+    effect(() => {
+      this.club.membership();
+      untracked(() => this.readDrafts());
+    });
     const onVisible = () => {
       if (document.visibilityState === 'visible') this.readDrafts();
     };

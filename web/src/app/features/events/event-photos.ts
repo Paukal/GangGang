@@ -19,6 +19,7 @@ import { SUPABASE } from '../../core/supabase';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { openPhotoViewer } from '../../shared/ui/photo-viewer';
 import { shrinkPhoto } from '../chat/shrink-image';
+import { formatClubInstant } from '../../shared/time/club-time';
 
 const BUCKET = 'event-photos';
 const MAX_AT_ONCE = 20;
@@ -43,6 +44,12 @@ interface Photo {
           {{ photos().length ? photos().length + ' from the club' : 'Share how it went' }}
         </mat-card-subtitle>
       </mat-card-header>
+      @if (pointsHint(); as hint) {
+        <p class="points-hint">
+          <mat-icon aria-hidden="true">stars</mat-icon>
+          {{ hint }}
+        </p>
+      }
       <mat-card-content>
         @if (photos().length) {
           <div class="grid">
@@ -108,6 +115,19 @@ interface Photo {
     </mat-card>
   `,
   styles: `
+    .points-hint {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 16px 8px;
+      color: var(--mat-sys-primary);
+      font: var(--mat-sys-label-large);
+    }
+    .points-hint mat-icon {
+      font-size: 18px;
+      inline-size: 18px;
+      block-size: 18px;
+    }
     .grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -163,6 +183,14 @@ interface Photo {
 })
 export class EventPhotos {
   readonly eventId = input.required<string>();
+  /** Until when my first photo earns +5 (null: no points to get). */
+  readonly pointsUntil = input<string | null>(null);
+  protected readonly pointsHint = computed(() => {
+    const until = this.pointsUntil();
+    const me = this.myId();
+    if (!until || this.photos().some((p) => p.user_id === me)) return null;
+    return `+5 points if you add a photo by ${formatClubInstant(until, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  });
 
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);

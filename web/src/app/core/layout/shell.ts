@@ -23,6 +23,7 @@ import { ThemeService } from '../theme.service';
 import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
+import { ChatBubble } from './chat-bubble';
 import { PullToRefresh } from './pull-to-refresh';
 import { OutService } from '../../features/out/out.service';
 import { InstallService } from '../install.service';
@@ -60,6 +61,7 @@ interface NavItem {
     CallScreen,
     IncomingCall,
     PullToRefresh,
+    ChatBubble,
   ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',

@@ -10,7 +10,7 @@ export interface Score {
 }
 
 /** Points per thing (same rule as the database's club_scores()). */
-export const POINTS = { attended: 10, organized: 20, failed: -20 } as const;
+export const POINTS = { attended: 10, organized: 20, failed: -20, photo: 5 } as const;
 
 export type Period = 'all' | 'month' | 'week';
 
@@ -24,7 +24,7 @@ export interface Standing extends Score {
 /** One change to someone's points. */
 export interface PointsEntry {
   id: string;
-  kind: 'attended' | 'organized' | 'failed';
+  kind: 'attended' | 'organized' | 'failed' | 'photo';
   delta: number;
   /** Points per unit when not the usual (day turns: 5 attended, 10 organized). */
   points: number | null;
