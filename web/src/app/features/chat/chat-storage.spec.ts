@@ -150,6 +150,15 @@ describe('chat storage', () => {
     expect(outboxFor('alice', 'chat')).toEqual([]);
   });
 
+  it('reports an expired timer even when a different chat opens first', () => {
+    const expired = vi.fn();
+    outboxAdd('alice', message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() }));
+    expect(outboxFor('alice', 'other', expired)).toEqual([]);
+    expect(expired).toHaveBeenCalledWith(['client-id']);
+    expect(outboxFor('alice', 'chat', expired)).toEqual([]);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
   it('drops timed sends after their deadline, including legacy queue entries', () => {
     const elapsed = message('alice', { expires_at: new Date(Date.now() - 1000).toISOString() });
     localStorage.setItem('gg-outbox', JSON.stringify([elapsed]));

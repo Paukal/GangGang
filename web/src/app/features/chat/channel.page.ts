@@ -2716,7 +2716,7 @@ export class ChannelPage {
       if (local.length) setTimeout(() => local.forEach((p) => URL.revokeObjectURL(p.url)), 30_000);
       if (!this.destroyRef.destroyed && session === this.chatSession()) this.upsert(saved);
     } catch (e) {
-      if (e instanceof ChatRetryExpired) {
+      if (e instanceof ChatRetryExpired || (deadline !== undefined && !(deadline > chatNow()))) {
         const confirmed = this.messages().some(
           (m) =>
             m.client_id === draft.client_id && m.sender_id === sender && !m.pending && !m.failed,

@@ -159,33 +159,37 @@ describe('chat composer ownership', () => {
     expect(outboxFor('alice', 'room')).toEqual([]);
   });
 
-  it('warns when an upload outlasts the timer and releases its preview', async () => {
-    const { page, send, uploadPhoto } = await setup();
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { revokeObjectURL });
-    page['setTimer'](60);
-    page['picked'].set([
-      { url: 'blob:timed', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
-    ]);
-    const now = Date.now();
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
-    try {
-      uploadPhoto.mockImplementationOnce(async () => {
-        clock.mockReturnValue(now + 61000);
-        return 'path';
-      });
-      await page.submit();
-      expect(send).not.toHaveBeenCalled();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:timed');
-      expect(TestBed.inject(NotifyService).error).toHaveBeenCalledWith(
-        null,
-        expect.stringContaining('expired'),
-      );
-      expect(page['messages']()).toEqual([]);
-    } finally {
-      clock.mockRestore();
-    }
-  });
+  it.each([true, false])(
+    'warns and frees the preview after a slow upload (failure: %s)',
+    async (failed) => {
+      const { page, send, uploadPhoto } = await setup();
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', { revokeObjectURL });
+      page['setTimer'](60);
+      page['picked'].set([
+        { url: 'blob:timed', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+      ]);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        uploadPhoto.mockImplementationOnce(async () => {
+          clock.mockReturnValue(now + 61000);
+          if (failed) throw new Error('Upload failed');
+          return 'path';
+        });
+        await page.submit();
+        expect(send).not.toHaveBeenCalled();
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:timed');
+        expect(TestBed.inject(NotifyService).error).toHaveBeenCalledWith(
+          null,
+          expect.stringContaining('expired'),
+        );
+        expect(page['messages']()).toEqual([]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   it('does not report a timeout after realtime already confirmed delivery', async () => {
     const { page, send } = await setup();

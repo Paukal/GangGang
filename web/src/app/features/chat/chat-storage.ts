@@ -131,7 +131,7 @@ export function outboxFor(
     const kept = rows.filter((row) => {
       if (!belongsTo(row, userId)) return true;
       if (row.expires_at && !(Date.parse(row.expires_at) > chatNow())) {
-        if (row.channel_id === channelId) expired.add(row.client_id);
+        expired.add(row.client_id);
         return false;
       }
       if (!(Date.parse(row.created_at) > cutoff)) return false;
