@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { DeliveryService } from './delivery.service';
 import { TestBed } from '@angular/core/testing';
 import { afterAll, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
@@ -97,6 +98,21 @@ async function setup() {
   };
   TestBed.configureTestingModule({
     providers: [
+      // Audience and media fixtures use the historical wire codec. The real
+      // delivery service and IDB lifecycle are exercised in delivery.spec.ts.
+      {
+        provide: DeliveryService,
+        useValue: {
+          availability: async () => ({}),
+          seal: (
+            identity: Parameters<typeof sealMessage>[0],
+            roster: Parameters<typeof sealMessage>[1],
+            _directory: unknown,
+            context: Parameters<typeof sealMessage>[2],
+            content: unknown,
+          ) => sealMessage(identity, roster, context, content),
+        },
+      },
       { provide: ChatKeyStore, useValue: store },
       { provide: AuthService, useValue: { user: () => ({ id: alice }) } },
       { provide: SUPABASE, useValue: db },

@@ -5,6 +5,7 @@ export type Database = {
     Tables: {
       call_participants: {
         Row: {
+          admission_id: string | null;
           call_id: string;
           club_id: string;
           created_at: string;
@@ -17,6 +18,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          admission_id?: string | null;
           call_id: string;
           club_id: string;
           created_at?: string;
@@ -28,6 +30,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          admission_id?: string | null;
           call_id?: string;
           club_id?: string;
           created_at?: string;
@@ -2989,6 +2992,21 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      chat_claim_keys: {
+        Args: {
+          p_channel_id: string;
+          p_roster: Json;
+          p_users: string[];
+          p_request_id: string;
+          p_client_id: string;
+        };
+        Returns: Json;
+      };
+      chat_delivery_status: { Args: { p_channel_id: string }; Returns: Json };
+      chat_device_keys: {
+        Args: { p_device: string; p_keys: Json; p_packages: Json };
+        Returns: Json;
+      };
       chat_key_backup: { Args: Record<PropertyKey, never>; Returns: Json };
       chat_key_roster: { Args: { p_channel_id: string }; Returns: Json };
       chat_key_set: {
@@ -3002,6 +3020,7 @@ export type Database = {
         Returns: undefined;
       };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
+      chat_remove_device: { Args: { p_device: string }; Returns: Json };
       chat_server_time: { Args: Record<PropertyKey, never>; Returns: string };
       chat_unread_for: { Args: { p_channel_id: string; p_user_id: string }; Returns: number };
       chat_unread_lines: {
@@ -3445,7 +3464,7 @@ export type Database = {
       is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
       is_viewing_chat: { Args: { p_channel_id: string; p_user_id: string }; Returns: boolean };
       join_call: {
-        Args: { p_call_id: string };
+        Args: { p_admission_id?: string; p_call_id: string };
         Returns: {
           answered_at: string | null;
           channel_id: string;
@@ -3465,7 +3484,15 @@ export type Database = {
         };
       };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
-      leave_call: { Args: { p_call_id: string; p_decline?: boolean }; Returns: undefined };
+      leave_call: {
+        Args: {
+          p_admission_id?: string;
+          p_call_id: string;
+          p_decline?: boolean;
+          p_notify_peers?: boolean;
+        };
+        Returns: undefined;
+      };
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
@@ -3827,6 +3854,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
       send_message: {
         Args: {
           p_body: string;
@@ -4206,7 +4234,7 @@ export type Database = {
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       start_call: {
-        Args: { p_channel_id: string; p_video?: boolean };
+        Args: { p_admission_id?: string; p_channel_id: string; p_video?: boolean };
         Returns: {
           answered_at: string | null;
           channel_id: string;

@@ -94,6 +94,14 @@ describe('encrypted push previews', () => {
   });
 });
 
+it('renders a locally decrypted preview over the private chat fallback', async () => {
+  const { read, get } = await fixture('Meet at five');
+  const snippet = await readPreview(request, read, get);
+  expect(snippet && previewBody('Open the private chat to view the message.', snippet)).toBe(
+    'Meet at five',
+  );
+});
+
 it('keeps prior unread lines and the final sender label in a group', () => {
   const earlier = 'Tom: Encrypted message\nSam: A photo\n';
   expect(previewBody(earlier + 'Alex: Encrypted message', 'See you')).toBe(

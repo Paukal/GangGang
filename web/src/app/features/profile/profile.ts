@@ -2,6 +2,7 @@ import { VersionService } from '../../core/version.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
@@ -27,6 +28,7 @@ import { PhotoStats } from '../members/photo-stats';
 import { openProfilePhoto } from '../members/profile-photo.dialog';
 import { MatDialog } from '@angular/material/dialog';
 import { NotificationService } from '../notifications/notification.service';
+import { SignOutService } from '../auth/sign-out.service';
 import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
 import { ScoreCard } from '../scores/score-card';
@@ -60,8 +62,13 @@ export class ProfilePage {
       })
     : '';
   protected readonly notifications = inject(NotificationService);
+  protected readonly signOutService = inject(SignOutService);
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);
+  private readonly destroyed = inject(DestroyRef);
+  private readonly generation = this.auth.generation();
+  private readonly active = () =>
+    !this.destroyed.destroyed && this.generation === this.auth.generation();
   protected readonly club = inject(ClubService);
   protected readonly theme = inject(ThemeService);
   private readonly notify = inject(NotifyService);
@@ -77,7 +84,7 @@ export class ProfilePage {
   protected readonly photoVersion = signal(0);
   protected async openPhoto(comments = false): Promise<void> {
     const p = this.profile();
-    if (!p) return;
+    if (!p || !this.active()) return;
     await openProfilePhoto(
       this.dialog,
       this.avatarUrls,
@@ -85,8 +92,9 @@ export class ProfilePage {
       p.avatar_path,
       p.avatar_url,
       comments,
+      this.active,
     );
-    this.photoVersion.update((v) => v + 1);
+    if (this.active()) this.photoVersion.update((v) => v + 1);
   }
 
   protected readonly profile = this.club.profile;
@@ -116,6 +124,8 @@ export class ProfilePage {
   }
 
   async save(): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid || !this.active()) return;
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
@@ -128,15 +138,18 @@ export class ProfilePage {
         last_name: v.last_name.trim(),
         birthday: v.birthday || null,
       });
+      if (!this.active()) return;
       const nick = v.nickname.trim();
       if (nick !== (this.profile()?.nickname ?? '')) {
-        await this.members.setNickname(this.profile()!.id, nick || null);
+        await this.members.setNickname(uid, nick || null);
+        if (!this.active()) return;
         await this.club.reloadProfile();
       }
+      if (!this.active()) return;
       this.form.markAsPristine();
       this.notify.success('Profile saved');
     } catch (e) {
-      this.notify.error(e);
+      if (this.active()) this.notify.error(e);
     } finally {
       this.saving.set(false);
     }
@@ -147,42 +160,43 @@ export class ProfilePage {
     const file = input.files?.[0];
     input.value = '';
     const uid = this.auth.user()?.id;
-    if (!file || !uid) return;
+    if (!file || !uid || !this.active()) return;
 
     this.uploading.set(true);
     try {
       const blob = await resizeImage(file, 256);
+      if (!this.active()) return;
       const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
       const path = `${uid}/${Date.now()}.${ext}`;
       const { error } = await this.supabase.storage
         .from('avatars')
         .upload(path, blob, { contentType: blob.type, upsert: false });
       if (error) throw error;
+      if (!this.active()) return;
 
       const previous = this.profile()?.avatar_path;
       await this.club.updateProfile({ avatar_path: path });
+      if (!this.active()) return;
       if (previous) await this.supabase.storage.from('avatars').remove([previous]);
-      this.notify.success('Photo updated');
+      if (this.active()) this.notify.success('Photo updated');
     } catch (e) {
-      this.notify.error(e, 'Could not upload photo.');
+      if (this.active()) this.notify.error(e, 'Could not upload photo.');
     } finally {
       this.uploading.set(false);
     }
   }
 
   async setTheme(pref: ThemePref): Promise<void> {
+    if (!this.active()) return;
     this.theme.set(pref);
     try {
       await this.club.updateProfile({ theme: pref });
     } catch (e) {
-      this.notify.error(e);
+      if (this.active()) this.notify.error(e);
     }
   }
 
   async signOut(): Promise<void> {
-    // Stop this device getting the signed-out user's pushes.
-    await this.notifications.forgetDevice();
-    await this.auth.signOut();
-    await this.router.navigateByUrl('/auth/login');
+    if (await this.signOutService.signOut()) await this.router.navigateByUrl('/auth/login');
   }
 }

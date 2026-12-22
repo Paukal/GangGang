@@ -73,6 +73,11 @@ interface Tile {
           Open in Maps
         </a>
         @if (mine() && isLive()) {
+          @if (canContinue()) {
+            <button type="button" class="open" (click)="continueSharing.emit()">
+              Continue on this device
+            </button>
+          }
           <button type="button" class="stop" (click)="stop.emit()">Stop sharing</button>
         }
       </span>
@@ -184,6 +189,8 @@ export class LocationCard implements OnDestroy {
   readonly at = input<string | null>(null);
   /** Live shares: when it ends (ISO). */
   readonly liveUntil = input<string | null>(null);
+  readonly canContinue = input(false);
+  readonly continueSharing = output();
   readonly mine = input(false);
   readonly privateMap = input(false);
   protected readonly showMap = signal(false);

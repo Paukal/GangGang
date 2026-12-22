@@ -89,6 +89,49 @@ assert.equal((await send(group, before)).error?.code, 'P7502');
 await send(dm, await roster(dm)).throwOnError();
 console.log('ok   Partial group, stale roster and direct chat registration');
 
+// Exercise the exact client RPC arguments against the local PostgREST schema.
+// Public-package signature verification is covered by the browser tests.
+const audience = await roster(dm);
+const publish = async (client, user) => {
+  const request = {
+    p_device: randomUUID(),
+    p_keys: audience[user],
+    p_packages: [{ id: randomUUID(), signed: 'header.package.signature' }],
+  };
+  const { data } = await client.rpc('chat_device_keys', request).throwOnError();
+  assert.equal(data.remaining, 1);
+  return request;
+};
+const phone = await publish(sender, id);
+const tablet = await publish(peer, peerId);
+const ready = async () =>
+  (await sender.rpc('chat_delivery_status', { p_channel_id: dm.id }).throwOnError()).data;
+assert.deepEqual(await ready(), { [id]: true, [peerId]: true });
+const claimClient = randomUUID();
+const claim = (request = randomUUID()) =>
+  sender.rpc('chat_claim_keys', {
+    p_channel_id: dm.id,
+    p_roster: audience,
+    p_users: [id, peerId],
+    p_client_id: claimClient,
+    p_request_id: request,
+  });
+const requestId = randomUUID();
+const { data: devices } = await claim(requestId).throwOnError();
+assert.deepEqual((await claim(requestId).throwOnError()).data, devices);
+assert.equal(devices.length, 2);
+for (const [user, request] of [[id, phone], [peerId, tablet]]) {
+  assert.deepEqual(devices.find((row) => row.user === user), {
+    user,
+    device: request.p_device,
+    ...request.p_packages[0],
+  });
+}
+assert.equal((await claim()).error?.code, 'P7505');
+await sender.rpc('chat_remove_device', { p_device: phone.p_device }).throwOnError();
+assert.equal((await sender.rpc('chat_device_keys', phone)).error?.code, 'P7506');
+console.log('ok   One-use chat delivery, exhaustion and retirement of a signed-out device');
+
 const next = { ...registration().args, p_expected: first.args.p_keys };
 assert.equal((await sender.rpc('chat_key_set', next)).error?.code, '42501');
 await sender.rpc('chat_key_set', { ...next, p_rotation_secret: first.secret }).throwOnError();

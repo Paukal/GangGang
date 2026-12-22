@@ -81,6 +81,21 @@ interface Pref {
               then come back.
             </p>
           }
+          @case ('degraded') {
+            <p>
+              Push notifications need attention. If GangGang just updated, close other GangGang tabs
+              and reload this one. If the problem continues, allow site storage in your browser and
+              try again.
+            </p>
+            <div class="push-actions">
+              <button mat-flat-button type="button" (click)="retryPush()" [disabled]="busy()">
+                Try again
+              </button>
+              <button mat-stroked-button type="button" (click)="disable()" [disabled]="busy()">
+                Turn off
+              </button>
+            </div>
+          }
           @case ('not-configured') {
             <p class="muted">Push isn't set up on this server yet.</p>
           }
@@ -427,11 +442,21 @@ export class SettingsPage {
     this.busy.set(true);
     try {
       await this.service.enablePush();
-      this.notify.success('Push notifications are on for this device');
+      if (this.service.pushState() === 'on')
+        this.notify.success('Push notifications are on for this device');
     } catch (e) {
       await this.service.refreshPushState();
       if (this.service.pushState() !== 'denied')
         this.notify.error(e, 'Could not turn on push notifications.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async retryPush(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.service.syncDevice();
     } finally {
       this.busy.set(false);
     }

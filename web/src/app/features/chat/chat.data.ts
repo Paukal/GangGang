@@ -441,15 +441,21 @@ export class ChatData {
   }
 
   async updateLiveLocation(
+    senderId: string,
     messageId: string,
     pos: { lat: number; lng: number; acc: number },
+    current: () => boolean,
   ): Promise<void> {
-    const { error } = await this.supabase.rpc('update_live_location', {
-      p_message_id: messageId,
-      p_lat: pos.lat,
-      p_lng: pos.lng,
-      p_accuracy: pos.acc,
-    });
+    const authorization = await this.senderAuthorization(senderId);
+    if (!current()) return;
+    const { error } = await this.supabase
+      .rpc('update_live_location', {
+        p_message_id: messageId,
+        p_lat: pos.lat,
+        p_lng: pos.lng,
+        p_accuracy: pos.acc,
+      })
+      .setHeader('Authorization', authorization);
     if (error) throw error;
   }
 
@@ -587,13 +593,6 @@ export class ChatData {
       .upload(path, blob, { contentType: blob.type, upsert: false });
     if (error) throw error;
     return path;
-  }
-
-  /** Deletes my own uploaded photos (e.g. after deleting the message). */
-  async removePhotos(paths: string[]): Promise<void> {
-    if (!paths.length) return;
-    const { error } = await this.supabase.storage.from('chat-photos').remove(paths);
-    if (error) throw error;
   }
 
   /** Visual media candidates, including encrypted rows whose media type is private. */

@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(24);
+select plan(27);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000043' || suffix)::uuid
@@ -76,7 +76,9 @@ select pg_temp.login('b1');
 select set_config('test.second',pg_temp.queue('02',current_setting('test.first')::uuid)::text,true);
 select is((select sealed_client_id from public.chat_scheduled_messages),pg_temp.ident('02'),'edit replaces old request');
 select throws_ok($$ select pg_temp.queue('03',current_setting('test.first')::uuid) $$,'P0001',null,'stale tab cannot undo an edit');
+select throws_ok($$ select pg_temp.queue('01') $$,'P0001',null,'lost original acknowledgement cannot undo a replacement');
 select public.cancel_scheduled_message(pg_temp.queue('04'));
+select throws_ok($$ select pg_temp.queue('04') $$,'P0001',null,'retry cannot revive a cancellation');
 reset role;
 select is(public.send_scheduled_messages(now()+interval '1 hour'),0,'nothing delivered early');
 select is(public.send_scheduled_messages(now()+interval '3 hours'),1,'only latest edit delivered in encrypted-only chat');
@@ -89,6 +91,7 @@ select is((select mentions from public.chat_messages where client_id=pg_temp.ide
 select is((select count(*) from public.chat_scheduled_messages where sealed_envelope is not null),0::bigint,'no second ciphertext after delivery');
 select is(public.send_scheduled_messages(now()+interval '3 hours'),0,'subsequent worker does not send twice');
 select pg_temp.login('b1');
+select throws_ok($$ select pg_temp.queue('02') $$,'P0001',null,'worker completion keeps a terminal receipt');
 select set_config('test.stale',pg_temp.queue('05')::text,true);
 select pg_temp.login('c1');
 select public.chat_key_set(pg_temp.bundle('c'), pg_temp.backup(), pg_temp.verifier('c'));

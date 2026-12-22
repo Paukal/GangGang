@@ -54,8 +54,12 @@ export const RSVP_META: Record<RsvpState, { label: string; short: string; icon: 
 };
 
 /** Open-ended events count as 4 hours (same rule as the database). */
+export const DEFAULT_EVENT_DURATION_MS = 4 * 3_600_000;
+
 export function eventEnd(e: Pick<ClubEvent, 'starts_at' | 'ends_at'>): Date {
-  return e.ends_at ? new Date(e.ends_at) : new Date(Date.parse(e.starts_at) + 4 * 3_600_000);
+  return e.ends_at
+    ? new Date(e.ends_at)
+    : new Date(Date.parse(e.starts_at) + DEFAULT_EVENT_DURATION_MS);
 }
 
 export function isOver(e: Pick<ClubEvent, 'starts_at' | 'ends_at'>, now = Date.now()): boolean {

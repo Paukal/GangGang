@@ -1,8 +1,9 @@
 // The same IndexedDB as ChatKeyStore. A service worker cannot read the page's
-// localStorage. Mirror only account ID and expiry, never a bearer/refresh token.
+// localStorage. Mirror only account ID, session ID and expiry, never a bearer or refresh token.
 export interface PreviewSession {
   user: string;
   expires: number;
+  id?: string;
 }
 
 export const previewSession = ['push-preview-session'];
@@ -58,12 +59,55 @@ export function pushPaused(user: string, value?: boolean): Promise<boolean> {
   });
 }
 
-export function rememberPreviewSession(session: PreviewSession | null) {
+export function rememberPreviewSession(
+  session: PreviewSession | null,
+  ended?: string,
+  repairing = false,
+) {
   return previewStorage('readwrite', (store) => {
-    if (session) store.put(session, previewSession);
-    else store.delete(previewSession);
+    if (ended) store.put(true, ['push-ended-session', ended]);
+    const current = store.get(previewSession);
+    current.onsuccess = () => {
+      if (!session) {
+        if (!ended || current.result?.id === ended) store.delete(previewSession);
+        return;
+      }
+      const saved: PreviewSession | undefined = current.result;
+      if (
+        repairing &&
+        saved &&
+        (saved.user !== session.user || (saved.id && saved.id !== session.id))
+      )
+        return;
+      const blocked = store.get(['push-ended-session', session.id ?? '']);
+      blocked.onsuccess = () => {
+        if (!blocked.result) store.put(session, previewSession);
+      };
+    };
     return () => {};
   });
+}
+
+/** Remove worker access even if a full store cannot record a session revocation. */
+export async function retirePushSession(id?: string): Promise<boolean> {
+  try {
+    await rememberPreviewSession(null, id);
+    return true;
+  } catch {
+    try {
+      await previewStorage('readwrite', (store) => {
+        const current = store.get(previewSession);
+        current.onsuccess = () => {
+          // A different sign-in may have installed its own worker state.
+          if (!id || current.result?.id === id) store.delete(previewSession);
+        };
+        return () => {};
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 /** Drop already displayed message text when the owner leaves this device. */
@@ -77,4 +121,55 @@ export async function closeOtherPreviews(keep?: string): Promise<void> {
   } catch {
     // Showing or clearing notifications must never block sign-out.
   }
+}
+
+/** Generic notifications may still arrive while the browser is closed and its session expires. */
+export async function activePushSession(user: string): Promise<string | null> {
+  if (typeof user !== 'string' || !user) return null;
+  try {
+    return await previewStorage('readonly', (store) => {
+      const current = store.get(previewSession);
+      const paused = store.get(pushPausedKey(user));
+      return () => {
+        const session: PreviewSession | undefined = current.result;
+        return session?.user === user && paused.result === undefined ? (session.id ?? null) : null;
+      };
+    });
+  } catch {
+    // When browser storage is unavailable, the worker cannot confirm an owner.
+    return null;
+  }
+}
+
+/** Close notifications that belong to a prior sign-in, including older untagged alerts. */
+export async function closeOtherNotifications(sessionId?: string): Promise<void> {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (registration?.getNotifications) {
+      for (const note of await registration.getNotifications()) {
+        if (!sessionId || note.data?.pushSession !== sessionId) note.close();
+      }
+    }
+    await navigator.clearAppBadge?.();
+  } catch {
+    // Notification APIs may be unavailable.
+  }
+}
+
+export function retiredPushEndpoints(user: string): Promise<string[]> {
+  return previewStorage('readonly', (store) => {
+    const request = store.getAllKeys(
+      IDBKeyRange.bound(['push-retired', user], ['push-retired', user, []]),
+    );
+    return () => (request.result as string[][]).map((key) => key[2]);
+  });
+}
+
+export function markPushEndpointRetired(user: string, endpoint: string, retired = true) {
+  return previewStorage('readwrite', (store) => {
+    const key = ['push-retired', user, endpoint];
+    if (retired) store.put(true, key);
+    else store.delete(key);
+    return () => {};
+  });
 }

@@ -49,7 +49,7 @@ function metres(a: Position, b: Position): number {
 
 /**
  * Keeps your live location share moving while GangGang is open (phones pause web apps in the
- * background, so the pin waits there). Encrypted shares resume only in the tab that started them.
+ * background, so the pin waits there). A share resumes only in a tab that opted in.
  */
 @Injectable({ providedIn: 'root' })
 export class LiveLocationService {
@@ -57,9 +57,13 @@ export class LiveLocationService {
 
   private readonly auth = inject(AuthService);
   private readonly secure = inject(SealedChatService);
-  readonly active = signal<{ messageId: string; until: number; user: string; row: Message } | null>(
-    null,
-  );
+  readonly active = signal<{
+    messageId: string;
+    until: number;
+    user: string;
+    session: number;
+    row: Message;
+  } | null>(null);
   private updating?: object;
 
   private watchGeneration = 0;
@@ -83,10 +87,10 @@ export class LiveLocationService {
       });
     });
     effect(() => {
-      const me = this.auth.user()?.id;
+      const session = this.auth.generation();
       untracked(() => {
-        if (this.active()?.user !== me) this.clear();
-        if (!me) this.resumedFor = null;
+        const active = this.active();
+        if (active && active.session !== session) this.clear();
       });
     });
   }
@@ -94,18 +98,27 @@ export class LiveLocationService {
   private watchId: number | null = null;
   private endTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSent: { at: number; pos: Position } | null = null;
-  private resumedFor: string | null = null;
+  private resumedSession: number | null = null;
 
-  /** On app start: continue a share that's still running. */
+  /** On app start: continue only the share this tab chose to transmit. */
   async resume(userId: string): Promise<void> {
-    if (this.resumedFor === userId) return;
-    this.resumedFor = userId;
+    const session = this.auth.generation();
+    if (this.resumedSession === session || this.auth.user()?.id !== userId) return;
+    const rememberedShare = this.remembered(userId);
+    if (!rememberedShare) return;
+    this.resumedSession = session;
+    const generation = this.watchGeneration;
     try {
       const shares = await this.data.myLiveShares(userId);
-      const share = shares.find((row) =>
-        isSealed(row) ? row.id === this.remembered(userId) : !!row.location,
-      );
-      if (share && !this.active() && this.auth.user()?.id === userId && this.resumedFor === userId)
+      const share = shares.find((row) => row.id === rememberedShare);
+      if (
+        share &&
+        generation === this.watchGeneration &&
+        !this.active() &&
+        this.auth.generation() === session &&
+        this.auth.user()?.id === userId &&
+        this.remembered(userId) === rememberedShare
+      )
         this.start(share);
     } catch {
       // Not critical: the share just won't move until it's opened again.
@@ -118,18 +131,15 @@ export class LiveLocationService {
     if (!isSealed(row) && !row.location) return;
     const until = Date.parse(deadline);
     this.clear();
-    if (until <= chatNow() || !('geolocation' in navigator)) return;
-    if (isSealed(row)) {
-      // Only this tab may resume the share. Another signed-in device has
-      // the same account key, but has never agreed to transmit its position.
-      try {
-        sessionStorage.setItem('gg-live:' + row.sender_id, row.id);
-      } catch {
-        /* No automatic resume. */
-      }
+    if (!Number.isFinite(until) || until <= chatNow() || !('geolocation' in navigator)) return;
+    try {
+      sessionStorage.setItem('gg-live:' + row.sender_id, row.id);
+    } catch {
+      /* No automatic resume. */
     }
     const generation = this.watchGeneration;
-    this.active.set({ messageId: row.id, until, user: row.sender_id, row });
+    const session = this.auth.generation();
+    this.active.set({ messageId: row.id, until, user: row.sender_id, session, row });
     this.lastSent = first ? { at: chatNow(), pos: first } : null;
     this.watchId = navigator.geolocation.watchPosition(
       (p) =>
@@ -150,24 +160,26 @@ export class LiveLocationService {
   async stop(): Promise<void> {
     const a = this.active();
     this.clear();
-    if (a) await this.data.stopLiveLocation(a.messageId);
+    if (a && a.session === this.auth.generation()) await this.data.stopLiveLocation(a.messageId);
   }
 
   private async onPosition(pos: Position): Promise<void> {
     const a = this.active();
-    if (!a || this.updating || a.user !== this.auth.user()?.id) return;
+    if (!a || this.updating || a.session !== this.auth.generation()) return;
     if (chatNow() >= a.until) {
       this.clear();
       return;
     }
     const last = this.lastSent;
     const gap = last ? chatNow() - last.at : Infinity;
-    if (last && (gap < MIN_GAP_MS || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M)))
-      return;
+    // Keep an hour of continuous movement under a full 256-key pool,
+    // including for a recipient who is asleep throughout the share.
+    const spacing = isSealed(a.row) ? 20_000 : MIN_GAP_MS;
+    if (last && (gap < spacing || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M))) return;
     this.lastSent = { at: chatNow(), pos };
     const updating = (this.updating = {});
     const current = () =>
-      this.active() === a && a.user === this.auth.user()?.id && chatNow() < a.until;
+      this.active() === a && a.session === this.auth.generation() && chatNow() < a.until;
     try {
       if (isSealed(a.row)) {
         const row = await this.secure.revise(
@@ -179,11 +191,12 @@ export class LiveLocationService {
         if (current()) this.active.set({ ...a, row });
       } else if (a.row.location) {
         // Only a previously started, explicitly plaintext pin uses the old API.
-        await this.data.updateLiveLocation(a.messageId, pos);
+        await this.data.updateLiveLocation(a.user, a.messageId, pos, current);
       }
     } catch (e) {
       if (this.active() !== a) return;
-      if (isSealed(a.row) && (e as { code?: string })?.code === 'P7503') {
+      const code = (e as { code?: string })?.code;
+      if (isSealed(a.row) && code === 'P7503') {
         // A timed-out request may have committed. Refresh only the original share.
         this.lastSent = null;
         try {
@@ -203,6 +216,11 @@ export class LiveLocationService {
         } catch {
           /* Retry on the next position after a connection loss. */
         }
+        return;
+      }
+      if (isSealed(a.row) && (code === 'P7505' || code === 'P7507')) {
+        // Wait for the next eligible position. Never skip a member of
+        // the approved audience or switch to unencrypted updates.
         return;
       }
       const status = (e as { status?: number })?.status;

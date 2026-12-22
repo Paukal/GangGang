@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, vi } from 'vitest';
+import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { SUPABASE } from '../../core/supabase';
 import { ChatData, ChatSessionChanged } from '../chat/chat.data';
@@ -16,6 +17,7 @@ function setup() {
     providers: [
       { provide: SUPABASE, useValue: { storage: { from }, rpc } },
       { provide: ClubService, useValue: { clubId: () => null } },
+      { provide: AuthService, useValue: { generation: () => 1 } },
       { provide: ChatData, useValue: { senderAuthorization } },
     ],
   });

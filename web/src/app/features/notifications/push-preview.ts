@@ -1,3 +1,5 @@
+import { usesDeliveryKeys, openDelivery } from '../chat/delivery.crypto';
+import { deliveryVault } from '../chat/delivery-vault';
 import { environment } from '../../../environments/environment';
 import { containsChatKey } from '../chat/encrypted-text';
 import { openMessage, type Binding, type Identity, type PublicKeys } from '../chat/sealed.crypto';
@@ -101,7 +103,9 @@ export async function readPreview(
       keys.peer.retired
     )
       return null;
-    const content = (await openMessage(keys.own.value, user, keys.peer.value, row, row.sealed)) as {
+    const content = (await (usesDeliveryKeys(row.sealed)
+      ? openDelivery(keys.own.value, user, keys.peer.value, row, row.sealed, deliveryVault)
+      : openMessage(keys.own.value, user, keys.peer.value, row, row.sealed))) as {
       text?: string;
       version?: number;
     };
@@ -130,6 +134,9 @@ export async function readPreview(
 // Only substitute the final complete placeholder. A body at the cutoff can
 // end with a different sender's complete line, so leave it generic too.
 export function previewBody(original: string, snippet: string): string | null {
+  // A direct-chat delivery never stores a prior line or a sender prefix.
+  // sw.js calls this only after opening the ticketed message locally.
+  if (original === 'Open the private chat to view the message.') return snippet;
   const marker = 'Encrypted message';
   if (!original || Array.from(original).length >= 650) return null;
   if (original !== marker && !original.endsWith('\n' + marker) && !original.endsWith(': ' + marker))
@@ -146,3 +153,5 @@ export async function previewStillAllowed(user: string): Promise<boolean> {
     return false;
   }
 }
+
+export { activePushSession } from '../../core/preview-settings';

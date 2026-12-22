@@ -42,7 +42,7 @@ function setup(read: SealedChatService['readDraft'], list = [dm]) {
 
   TestBed.configureTestingModule({
     providers: [
-      { provide: AuthService, useValue: { user } },
+      { provide: AuthService, useValue: { user, generation: () => 1 } },
       {
         provide: ClubService,
         useValue: { membership, clubId: () => membership().club_id, hasAccess: () => true },
@@ -124,7 +124,7 @@ it.each(['account', 'key'] as const)(
       .mockRejectedValue(new Error('Draft unavailable'));
     channels.set([dm]);
     fixture.detectChanges();
-    expect(finish).toBeTypeOf('function');
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
 
     if (change === 'account') {
       user.set({ id: 'bob' });
@@ -138,10 +138,12 @@ it.each(['account', 'key'] as const)(
     finish('Late Alice draft');
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(readDraft).toHaveBeenLastCalledWith(
-      change === 'account' ? 'bob' : 'alice',
-      dm.id,
-      undefined,
+    await vi.waitFor(() =>
+      expect(readDraft).toHaveBeenLastCalledWith(
+        change === 'account' ? 'bob' : 'alice',
+        dm.id,
+        undefined,
+      ),
     );
     expect(page['draftOf'](dm.id)).toBeNull();
   },

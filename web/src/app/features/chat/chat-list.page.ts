@@ -497,6 +497,10 @@ export class ChatListPage {
   private readonly sheet = inject(MatBottomSheet);
   private readonly data = inject(ChatData);
   private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyed = inject(DestroyRef);
+  private readonly current = () =>
+    !this.destroyed.destroyed && this.generation === this.auth.generation();
   private readonly secure = inject(SealedChatService);
   private readonly reader = inject(LocalChatReader);
 
@@ -516,6 +520,7 @@ export class ChatListPage {
   }
 
   private async apply(c: ChannelOverview, action: ChannelAction): Promise<void> {
+    if (!this.current()) return;
     try {
       if (action === 'read') {
         this.chat.clearUnread(c.id);
@@ -524,11 +529,12 @@ export class ChatListPage {
         await this.data.markUnread(c.id);
       } else {
         await this.data.setMuted(c.id, action === 'mute');
+        if (!this.current()) return;
         this.chat.setMutedLocally(c.id, action === 'mute');
       }
-      await this.chat.refresh();
+      if (this.current()) await this.chat.refresh();
     } catch (e) {
-      this.notify.error(e, 'Could not update the channel.');
+      if (this.current()) this.notify.error(e, 'Could not update the channel.');
     }
   }
 
@@ -544,13 +550,14 @@ export class ChatListPage {
     const names: Record<string, string> = {};
     for (const m of this.members()) names[m.user_id] = displayName(m.profile);
     const { openSearch } = await import('./search.dialog');
+    if (!this.current()) return;
     const pick = await openSearch(this.dialog, {
       clubId,
       chats,
       names,
       myId: this.club.membership()?.user_id ?? null,
     });
-    if (pick)
+    if (pick && this.current())
       void this.router.navigate(['/chat', pick.slug], { queryParams: { m: pick.messageId } });
   }
 
@@ -629,7 +636,7 @@ export class ChatListPage {
 
   private async readDrafts(user: string, channels: ChannelOverview[]) {
     const previews = new Map<string, string>();
-    const submitted = outboxSubmittedDrafts(user);
+    const submitted = await outboxSubmittedDrafts(user);
     await Promise.all(
       channels
         .filter((c) => !c.is_archived && (c.visibility === 'everyone' || c.is_member))
@@ -678,9 +685,9 @@ export class ChatListPage {
     if (!clubId) return;
     try {
       const channel = await this.data.openDirect(clubId, m.user_id);
-      void this.router.navigate(['/chat', channel.slug]);
+      if (this.current()) void this.router.navigate(['/chat', channel.slug]);
     } catch (e) {
-      this.notify.error(e, 'Could not open the chat.');
+      if (this.current()) this.notify.error(e, 'Could not open the chat.');
     }
   }
   private readonly members = signal<MemberRow[]>([]);
@@ -782,8 +789,12 @@ export class ChatListPage {
     if (clubId)
       inject(MembersData)
         .list(clubId, ['active', 'paused', 'former'])
-        .then((list) => this.members.set(list))
-        .catch((e) => console.warn('Could not load members', e));
+        .then((list) => {
+          if (this.current()) this.members.set(list);
+        })
+        .catch((e) => {
+          if (this.current()) console.warn('Could not load members', e);
+        });
   }
 
   protected icon(c: ChannelOverview): string {
@@ -867,12 +878,12 @@ export class ChatListPage {
       { data: { clubId }, autoFocus: 'first-tabbable' },
     );
     const channel = await firstValueFrom(ref.afterClosed());
-    if (!channel) return;
+    if (!channel || !this.current()) return;
     try {
       await this.chat.refresh();
-      await this.router.navigate(['/chat', channel.slug]);
+      if (this.current()) await this.router.navigate(['/chat', channel.slug]);
     } catch (e) {
-      this.notify.error(e);
+      if (this.current()) this.notify.error(e);
     }
   }
 }

@@ -35,7 +35,7 @@ import {
   type ScheduleData,
   type ScheduleItem,
 } from './encrypted-schedules.service';
-import { SealedChatService } from './sealed-chat.service';
+import { SealedChatService, canReceive } from './sealed-chat.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -115,7 +115,7 @@ import { SealedChatService } from './sealed-chat.service';
         <p class="muted">
           Encrypted on this device. If members or keys change, the message stays here for review.
         </p>
-        @if (onlyMe) {
+        @if (needsConfirmation) {
           <label>
             <input
               type="checkbox"
@@ -123,7 +123,11 @@ import { SealedChatService } from './sealed-chat.service';
               [ngModel]="confirmed()"
               (ngModelChange)="confirmed.set($event)"
             />
-            Only I can read this. Others can see that I posted and may get an alert.
+            {{
+              onlyMe
+                ? 'Only I can read this. Others can see that I posted and may get an alert.'
+                : 'I understand that members without a ready device won’t be able to read this message.'
+            }}
           </label>
         }
         @if (containsKey()) {
@@ -252,7 +256,9 @@ export class ScheduleDialog {
   protected readonly canSchedule =
     !!this.data.status?.unlocked && !this.data.status.peers.some((p) => p.changed);
   protected readonly onlyMe =
-    !!this.data.status?.peers.length && this.data.status.peers.every((p) => !p.fingerprint);
+    !!this.data.status?.peers.length && !this.data.status.peers.some(canReceive);
+  protected readonly needsConfirmation =
+    this.onlyMe || this.data.status?.peers.some((p) => p.needsDevice);
   protected readonly today = localDate(new Date(chatNow()));
   protected readonly lastDay = addDays(this.today, 30);
   protected readonly date = signal(this.today);
@@ -266,7 +272,7 @@ export class ScheduleDialog {
       !!this.sendAt() &&
       !!this.text().trim() &&
       !this.containsKey() &&
-      (!this.onlyMe || this.confirmed()),
+      (!this.needsConfirmation || this.confirmed()),
   );
 
   private quickPicks() {

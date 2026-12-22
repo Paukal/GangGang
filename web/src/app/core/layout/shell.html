@@ -1,46 +1,48 @@
-<a class="skip-link" href="#main">Skip to content</a>
+@if (accountIsCurrent()) {
+  <a class="skip-link" href="#main">Skip to content</a>
 
-<nav class="nav" aria-label="Main">
-  @for (item of nav; track item.path) {
-    <a
-      class="nav-item"
-      [routerLink]="item.path"
-      routerLinkActive="active"
-      [routerLinkActiveOptions]="{ exact: !!item.exact }"
-      #rla="routerLinkActive"
-      [attr.aria-current]="rla.isActive ? 'page' : null"
-    >
-      <span class="indicator">
-        <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
-        @if (badgeCount(item); as n) {
-          <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
-        }
-      </span>
-      <span class="label">
-        {{ item.label }}
-        @if (badgeCount(item); as n) {
-          <span class="visually-hidden">, {{ n }} unread</span>
-        }
-      </span>
-    </a>
-  }
-</nav>
-
-<main id="main" class="content" tabindex="-1" [appTabSwipe]="tabPaths">
-  @if (!inChat() && recoveryAvailable()) {
-    <button class="recovery-reminder" mat-button type="button" (click)="saveRecovery()">
-      <mat-icon aria-hidden="true">lock</mat-icon>
-      Save your chat recovery code
-    </button>
-  }
-  <app-pull-to-refresh [disabled]="inChat()" (refresh)="refreshPage()">
-    <!-- A new key re-creates the page, so it loads its data again. -->
-    @for (k of [pageKey()]; track k) {
-      <router-outlet />
+  <nav class="nav" aria-label="Main">
+    @for (item of nav; track item.path) {
+      <a
+        class="nav-item"
+        [routerLink]="item.path"
+        routerLinkActive="active"
+        [routerLinkActiveOptions]="{ exact: !!item.exact }"
+        #rla="routerLinkActive"
+        [attr.aria-current]="rla.isActive ? 'page' : null"
+      >
+        <span class="indicator">
+          <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
+          @if (badgeCount(item); as n) {
+            <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
+          }
+        </span>
+        <span class="label">
+          {{ item.label }}
+          @if (badgeCount(item); as n) {
+            <span class="visually-hidden">, {{ n }} unread</span>
+          }
+        </span>
+      </a>
     }
-  </app-pull-to-refresh>
-</main>
+  </nav>
 
-<app-chat-bubble />
-<app-incoming-call />
-<app-call-screen />
+  <main id="main" class="content" tabindex="-1" [appTabSwipe]="tabPaths">
+    @if (!inChat() && recoveryAvailable()) {
+      <button class="recovery-reminder" mat-button type="button" (click)="saveRecovery()">
+        <mat-icon aria-hidden="true">lock</mat-icon>
+        Save your chat recovery code
+      </button>
+    }
+    <app-pull-to-refresh [disabled]="inChat()" (refresh)="refreshPage()">
+      <!-- A new key re-creates the page, so it loads its data again. -->
+      @for (k of [pageKey()]; track k) {
+        <router-outlet />
+      }
+    </app-pull-to-refresh>
+  </main>
+
+  <app-chat-bubble />
+  <app-incoming-call />
+  <app-call-screen />
+}

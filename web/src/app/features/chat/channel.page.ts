@@ -86,6 +86,7 @@ export { linkParts } from './chat-text';
 import { SealedMessage } from './sealed-message';
 import {
   SealedChatService,
+  canReceive,
   isSealed,
   type KeyStatus,
   type Opened,
@@ -99,7 +100,13 @@ import {
   type MessageActionsData,
 } from './message-actions.sheet';
 import { ChatService } from './chat.service';
-import { outboxAdd, outboxRemove, outboxFor, type OutboxMessage } from './chat-storage';
+import {
+  outboxAdd,
+  outboxRemove,
+  outboxFor,
+  restoreQueued,
+  type OutboxMessage,
+} from './chat-storage';
 import { containsChatKey, isEncryptedText } from './encrypted-text';
 import type { EncryptedTextData, EncryptedTextDialog } from './encrypted-text.dialog';
 
@@ -662,6 +669,8 @@ interface BodyPart {
                               [at]="loc.at"
                               [liveUntil]="m.live_until"
                               [mine]="m.sender_id === myId()"
+                              [canContinue]="live.active()?.messageId !== m.id"
+                              (continueSharing)="continueLegacyLive(m)"
                               (stop)="stopLive(m)"
                             />
                           }
@@ -1666,8 +1675,7 @@ export class ChannelPage {
     return (
       !!keys?.unlocked &&
       !keys.peers.some((p) => p.changed) &&
-      (this.channel()?.kind !== 'direct' ||
-        (keys.peers.length === 1 && !!keys.peers[0].fingerprint))
+      (this.channel()?.kind !== 'direct' || (keys.peers.length === 1 && canReceive(keys.peers[0])))
     );
   });
   protected readonly startingKeys = signal(false);
@@ -1680,8 +1688,8 @@ export class ChannelPage {
     if (!status.unlocked) return 'Restore your chat key';
     if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
     if (this.channel()?.kind === 'direct' && !this.keysReady()) return 'Waiting for their chat key';
-    const missing = status.peers.filter((p) => !p.fingerprint).length;
-    const unverified = status.peers.filter((p) => p.fingerprint && !p.verified).length;
+    const missing = status.peers.filter((p) => !canReceive(p)).length;
+    const unverified = status.peers.filter((p) => canReceive(p) && !p.verified).length;
     if (missing && missing === status.peers.length)
       return 'Only you can read new messages · Chat keys';
     if (missing && unverified) return missing + ' can’t read · ' + unverified + ' unverified';
@@ -1711,7 +1719,7 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   protected readonly preparing = signal(false);
-  private readonly live = inject(LiveLocationService);
+  protected readonly live = inject(LiveLocationService);
   private readonly clubEmoji = inject(ClubEmojiService);
 
   /** Voice message recorder (one at a time). */
@@ -1959,10 +1967,11 @@ export class ChannelPage {
       !this.startingKeys() &&
       (!keys?.registered ||
         keys.setupPending ||
+        keys.peers.some((p) => p.needsDevice) ||
         (this.channel()?.kind === 'direct' &&
           keys.unlocked &&
           !this.keysReady() &&
-          keys.peers.some((p) => !p.fingerprint)))
+          keys.peers.some((p) => !canReceive(p))))
     )
       void this.refreshKeys();
   }
@@ -2720,7 +2729,8 @@ export class ChannelPage {
       const t = setInterval(() => {
         touch();
         // Another member might have just opened the app for the first time.
-        if (this.channel()?.kind === 'direct' && !this.keysReady()) this.refreshMissingKeys();
+        if (!this.keysReady() || this.status()?.peers.some((p) => p.needsDevice))
+          this.refreshMissingKeys();
       }, 20_000);
       onCleanup(() => {
         clearInterval(t);
@@ -2839,7 +2849,8 @@ export class ChannelPage {
       this.openedSession = this.chatSession();
       this.pendingShare = untracked(() => this.overlay()) ? null : this.share.take();
       this.messages.set(page.reverse());
-      this.restoreOutbox(channel);
+      await this.restoreOutbox(channel);
+      if (!current()) return null;
       void this.refreshKeys();
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
@@ -3015,7 +3026,7 @@ export class ChannelPage {
       isSealed(m) &&
       m.sender_id &&
       m.sender_id !== this.myId() &&
-      !status.peers.some((p) => p.user === m.sender_id && p.fingerprint)
+      !status.peers.some((p) => p.user === m.sender_id && canReceive(p))
     ) {
       this.incomingKeysPending = true;
       void this.refreshKeys().finally(() => (this.incomingKeysPending = false));
@@ -3288,7 +3299,7 @@ export class ChannelPage {
     return status.peers
       .filter(
         (p) =>
-          p.fingerprint &&
+          canReceive(p) &&
           this.mentionIds.has(p.user) &&
           body.includes('@' + this.mentionName(p.user)),
       )
@@ -3299,13 +3310,17 @@ export class ChannelPage {
   async submit(): Promise<void> {
     const status = this.status();
     if (!status) return;
-    if (status.peers.length && status.peers.every((p) => !p.fingerprint)) {
+    const missing = status.peers.filter((p) => !canReceive(p)).length;
+    if (missing && (missing === status.peers.length || status.peers.some((p) => p.needsDevice))) {
       if (!this.canSubmit() || this.channel()?.kind === 'direct') return;
       const session = this.chatSession();
       const confirmed = await confirmAction(this.dialog, {
         title: 'Post to the group?',
         message:
-          'Only you can read this message. Other members can see that you posted and may get an alert. Setting up a key later won’t let them read it.',
+          missing === status.peers.length
+            ? 'Only you can read this message. Other members can see that you posted and may get an alert. Setting up a key later won’t let them read it.'
+            : missing +
+              ' members don’t have a device ready and won’t be able to read this message later.',
         confirmLabel: 'Post to group',
       });
       if (!confirmed || session !== this.chatSession() || !this.composerOwner()) return;
@@ -3319,7 +3334,7 @@ export class ChannelPage {
   /** Serialize decisions about the same failed send across browser tabs. */
   private async withReviewLock(row: Row, action: () => Promise<void>): Promise<void> {
     const run = async () => {
-      if (this.reviewAvailable(row)) await action();
+      if (await this.reviewAvailable(row)) await action();
     };
     if (!navigator.locks || row.memoryOnly) return run();
     await navigator.locks.request(
@@ -3332,14 +3347,18 @@ export class ChannelPage {
     );
   }
 
-  private reviewAvailable(row: Row): boolean {
+  private async reviewAvailable(row: Row): Promise<boolean> {
     const user = this.composerOwner();
     if (!user || row.sender_id !== user || !row.failed || !this.messages().includes(row))
       return false;
     if (row.memoryOnly) return true;
-    const current = outboxFor(user, row.channel_id, () => {
-      this.notify.error(null, 'A queued message expired without confirmation.');
-    }).find((item) => item.client_id === row.client_id);
+    const rows = await outboxFor(user, row.channel_id).catch(() => null);
+    if (user !== this.composerOwner() || !this.messages().includes(row)) return false;
+    if (!rows) {
+      this.notify.error(null, 'Could not check this message. Check browser storage and try again.');
+      return false;
+    }
+    const current = rows.find((item) => item.client_id === row.client_id);
     if (current && (current.blocked || !isSealed(current))) return true;
     this.messages.update((list) => list.filter((item) => item !== row));
     if (this.reviewed() === row) this.cancelReview();
@@ -3359,7 +3378,8 @@ export class ChannelPage {
         status.peers.some(
           (peer, i) =>
             current.peers[i].user !== peer.user ||
-            current.peers[i].fingerprint !== peer.fingerprint,
+            current.peers[i].fingerprint !== peer.fingerprint ||
+            current.peers[i].needsDevice !== peer.needsDevice,
         ))
     ) {
       this.notify.error(null, 'Chat keys changed. Review the recipients before sending again.');
@@ -3398,12 +3418,13 @@ export class ChannelPage {
         this.takeEmojiSize(body),
         timer,
         status,
-        { mentions },
+        { mentions, queueOffline: true },
       );
       const draftCiphertext = await snapshot;
       if (
         this.myId() !== me ||
-        (reviewed && (!active() || this.reviewed() !== reviewed || !this.reviewAvailable(reviewed)))
+        (reviewed &&
+          (!active() || this.reviewed() !== reviewed || !(await this.reviewAvailable(reviewed))))
       )
         return;
       // Start the send window after media processing, never extend it on retries.
@@ -3440,7 +3461,7 @@ export class ChannelPage {
       // storage size, even if the device has filled up during delivery.
       // Replace the reviewed entry in the same write. Closing this tab during
       // the request must leave only one message available for retry.
-      const stored = outboxAdd(
+      const stored = await outboxAdd(
         me,
         {
           ...draft,
@@ -3448,14 +3469,26 @@ export class ChannelPage {
           recipientsChanged: false,
           deliveryUnknown: false,
         },
-        reviewed?.client_id,
+        reviewed?.memoryOnly ? null : reviewed?.client_id,
+        () => this.myId() === me && (!reviewed || (active() && this.reviewed() === reviewed)),
       );
-      if (reviewed && !stored && !reviewed.memoryOnly) {
+      if (
+        !stored &&
+        (this.myId() !== me || (reviewed && (!active() || this.reviewed() !== reviewed)))
+      ) {
         this.secure.releaseUploads(draft);
-        this.notify.error(null, 'Storage is full. Free some space before resending.');
         return;
       }
-      if (reviewed && stored) this.removeLocal(reviewed, active());
+      if (reviewed && !stored && !reviewed.memoryOnly) {
+        this.secure.releaseUploads(draft);
+        if (await this.reviewAvailable(reviewed))
+          this.notify.error(
+            null,
+            'Could not save your message. Check browser storage before resending.',
+          );
+        return;
+      }
+      if (reviewed && stored) this.forgetLocal(reviewed, active());
       // Transfer the exact saved draft to the durable queue before any server
       // acknowledgement can remove that queue entry.
       if (stored && draftCiphertext)
@@ -3473,7 +3506,7 @@ export class ChannelPage {
       }
       if (!stored && draftCiphertext)
         await this.secure.clearSubmittedDraft(me, channel.id, draftCiphertext);
-      if (reviewed && !stored) this.removeLocal(reviewed, active());
+      if (reviewed && !stored) this.forgetLocal(reviewed, active());
       if (!active()) return;
       if (reviewed) this.timer.set(this.previousTimer);
       this.reviewed.set(null);
@@ -3483,9 +3516,20 @@ export class ChannelPage {
       this.replyingTo.set(null);
       this.clearPicked();
       afterNextRender(() => this.autosize(), { injector: this.injector });
-    } catch {
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (active() && (code === 'P7502' || code === 'P7505')) void this.refreshKeys();
       if (active())
-        this.notify.error(null, 'Message not sent. Check your connection and chat keys.');
+        this.notify.error(
+          null,
+          code === 'P7502'
+            ? 'Recipients changed. Check chat keys before sending again.'
+            : code === 'P7505'
+              ? 'A member needs to reopen GG on a device with chat keys. Your message is still here.'
+              : code === 'P7507'
+                ? 'Too many unfinished sends. Your message is still here. Try again later.'
+                : 'Message not sent. Check your connection and chat keys.',
+        );
     } finally {
       if (active()) this.sealing.set(false);
     }
@@ -3499,9 +3543,13 @@ export class ChannelPage {
     return !this.timer() && size && body === this.quickEmoji() ? size : null;
   }
 
-  private removeLocal(row: Row, visible: boolean): void {
-    if (!row.sender_id || !row.client_id) return;
-    outboxRemove(row.sender_id, row.client_id);
+  private removeLocal(row: Row, visible: boolean): Promise<boolean> {
+    if (!row.sender_id || !row.client_id) return Promise.resolve(false);
+    this.forgetLocal(row, visible);
+    return outboxRemove(row.sender_id, row.client_id);
+  }
+
+  private forgetLocal(row: Row, visible: boolean): void {
     this.secure.releaseUploads(row);
     if (visible)
       this.messages.update((list) =>
@@ -3526,12 +3574,28 @@ export class ChannelPage {
     if (!firstAttempt && !active()) return 'rejected';
     // The outbox is shared between tabs. A background tab may still have a
     // waiting bubble after another tab blocked, delivered or discarded it.
-    const stillQueued = () => {
-      const current = outboxFor(sender, draft.channel_id, () => {
-        if (this.myId() === sender)
-          this.notify.error(null, 'A queued message expired without confirmation.');
-      }).find((row) => row.client_id === draft.client_id);
+    const waitForRetry = () => {
+      if (active()) {
+        this.messages.update((list) =>
+          list.map((row) =>
+            row.pending && row.client_id === draft.client_id ? { ...row, waiting: true } : row,
+          ),
+        );
+        this.scheduleResend();
+      }
+      return 'queued' as const;
+    };
+    let unreadable = false;
+    const stillQueued = async () => {
+      const rows = await outboxFor(sender, draft.channel_id).catch(() => null);
+      unreadable = !rows;
+      if (this.myId() !== sender || !rows) return false;
+      const current = rows.find((row) => row.client_id === draft.client_id);
       if (current && !current.blocked && isSealed(current)) return true;
+      if (!current && draft.expires_at && Date.parse(draft.expires_at) <= chatNow()) {
+        void outboxRemove(sender, draft.client_id!);
+        if (active()) this.notify.error(null, 'A queued message expired without confirmation.');
+      }
       if (active()) {
         this.messages.update((list) =>
           list.flatMap((row) => {
@@ -3544,13 +3608,13 @@ export class ChannelPage {
       }
       return false;
     };
-    if (stored && !stillQueued()) return 'rejected';
+    if (stored && !(await stillQueued())) return unreadable ? waitForRetry() : 'rejected';
     try {
       if (draft.expires_at && Date.parse(draft.expires_at) <= chatNow())
         throw new ChatRetryExpired();
       const saved = await this.secure.deliver(draft, stored ? stillQueued : undefined);
-      if (!saved) return 'rejected';
-      this.removeLocal(draft, false);
+      if (!saved) return unreadable ? waitForRetry() : 'rejected';
+      await this.removeLocal(draft, false);
       if (active()) {
         this.resendDelay = 2000;
         this.upsert(saved);
@@ -3568,28 +3632,19 @@ export class ChannelPage {
         )
       )
         return 'sent';
-      if (stored && !stillQueued()) return 'rejected';
+      if (stored && !(await stillQueued()) && !unreadable) return 'rejected';
       const code = (e as { code?: string })?.code;
       if (code === 'P7504') {
         // Already delivered and subsequently cleared. Never offer a fresh send.
-        this.removeLocal(draft, active());
+        await this.removeLocal(draft, active());
         if (active()) this.notify.success('A queued message was already delivered and cleared.');
         return 'sent';
       }
       if (
         stored &&
         (code === 'PGRST202' || e instanceof ChatSessionChanged || isTransientSendError(e))
-      ) {
-        if (active()) {
-          this.messages.update((list) =>
-            list.map((x) =>
-              x.client_id === draft.client_id && x.pending ? { ...x, waiting: true } : x,
-            ),
-          );
-          this.scheduleResend();
-        }
-        return 'queued';
-      }
+      )
+        return waitForRetry();
       const recipientsChanged = code === 'P7502';
       const expired = e instanceof ChatRetryExpired;
       if (expired && !firstAttempt && draft.client_id) {
@@ -3597,11 +3652,11 @@ export class ChannelPage {
           .byClientId(draft.channel_id, sender, draft.client_id)
           .catch(() => null);
         if (saved) {
-          this.removeLocal(draft, false);
+          await this.removeLocal(draft, false);
           if (active()) this.upsert(saved);
           return 'sent';
         }
-        if (!stillQueued()) return 'rejected';
+        if (!(await stillQueued()) && !unreadable) return 'rejected';
       }
       if (active()) {
         if (recipientsChanged) void this.refreshKeys();
@@ -3621,7 +3676,7 @@ export class ChannelPage {
       if ((firstAttempt && active() && !replacement) || (expired && !!draft.expires_at)) {
         if (firstAttempt && active() && stored && draft.draftCiphertext)
           await this.secure.restoreRefusedDraft(sender, draft.channel_id, draft.draftCiphertext);
-        this.removeLocal(draft, active());
+        await this.removeLocal(draft, active());
         if (replacement && active()) this.cancelReview();
       } else {
         const failed: Row = {
@@ -3633,10 +3688,11 @@ export class ChannelPage {
           recipientsChanged,
           deliveryUnknown: expired,
         };
-        if (!outboxAdd(sender, failed)) {
+        if (!(await outboxAdd(sender, failed, stored ? draft.client_id : null))) {
+          if (stored && !(await stillQueued()) && !unreadable) return 'rejected';
           failed.memoryOnly = true;
           // A pending entry must never auto-send after the roster changed.
-          outboxRemove(sender, draft.client_id!);
+          await outboxRemove(sender, draft.client_id!);
           if (active())
             this.notify.error(
               null,
@@ -3677,21 +3733,31 @@ export class ChannelPage {
   }
 
   /** Messages this phone couldn't send last time (e.g. the app was closed offline). */
-  private restoreOutbox(channel: Channel): void {
-    const have = new Set(this.messages().map((m) => m.client_id));
+  private async restoreOutbox(channel: Channel): Promise<void> {
+    const session = this.chatSession();
+    const current = () => !this.destroyRef.destroyed && session === this.chatSession();
     const me = this.composerOwner();
     if (!me) return;
     // Queue exact-match cleanup before refreshKeys reads the saved draft.
     // This also covers a reload while the original request was in flight.
-    const pending = outboxFor(
+    const pending = await restoreQueued(
       me,
       channel.id,
       (ids) => {
-        if (ids.some((id) => !have.has(id)))
+        if (current() && ids.some((id) => !this.messages().some((m) => m.client_id === id)))
           this.notify.error(null, 'A queued message expired without confirmation.');
       },
       (id, ciphertext) => void this.secure.clearSubmittedDraft(me, id, ciphertext),
-    );
+    ).catch(() => {
+      if (current())
+        this.notify.error(
+          null,
+          'Could not load unsent messages. Check browser storage and reopen this chat.',
+        );
+      return [];
+    });
+    if (!current() || me !== this.composerOwner()) return;
+    const have = new Set(this.messages().map((m) => m.client_id));
     for (const o of pending) {
       if (have.has(o.client_id)) {
         if (this.messages().some((m) => m.client_id === o.client_id && !m.pending && !m.failed))
@@ -3720,7 +3786,16 @@ export class ChannelPage {
       return;
     if (session !== this.chatSession() || this.destroyRef.destroyed) return;
     await this.withReviewLock(row, async () => {
-      this.removeLocal(row, true);
+      const removed = row.memoryOnly || (await outboxRemove(row.sender_id!, row.client_id!));
+      if (session !== this.chatSession() || this.destroyRef.destroyed) return;
+      if (!removed) {
+        this.notify.error(
+          null,
+          'Could not discard the message. Check browser storage and try again.',
+        );
+        return;
+      }
+      this.forgetLocal(row, true);
       if (row === this.reviewed()) this.cancelReview();
     });
   }
@@ -3731,10 +3806,10 @@ export class ChannelPage {
       !user ||
       user !== row.sender_id ||
       !row.failed ||
+      !(await this.reviewAvailable(row)) ||
       !this.keysReady() ||
       this.sealing() ||
-      this.reviewed() ||
-      !this.reviewAvailable(row)
+      this.reviewed()
     )
       return;
     if (
@@ -3760,9 +3835,9 @@ export class ChannelPage {
       if (
         this.destroyRef.destroyed ||
         session !== this.chatSession() ||
+        !(await this.reviewAvailable(row)) ||
         revision !== this.secure.revision() ||
-        !this.keysReady() ||
-        !this.reviewAvailable(row)
+        !this.keysReady()
       )
         return;
       if (row.expires_at && Date.parse(row.expires_at) <= chatNow()) throw new ChatRetryExpired();
@@ -4327,12 +4402,12 @@ export class ChannelPage {
         !status.unlocked ||
         status.peers.some((p) => p.changed) ||
         (target.kind === 'person' &&
-          !status.peers.some((p) => p.user === target.userId && p.fingerprint))
+          !status.peers.some((p) => p.user === target.userId && canReceive(p)))
       ) {
         this.notify.error(null, 'Open the destination chat and check its keys first.');
         return;
       }
-      const missing = status.peers.filter((p) => !p.fingerprint).length;
+      const missing = status.peers.filter((p) => !canReceive(p)).length;
       if (
         missing &&
         !(await confirmAction(this.dialog, {
@@ -4405,10 +4480,12 @@ export class ChannelPage {
     try {
       if (
         status.peers.length &&
-        !status.peers.some((p) => p.fingerprint) &&
+        (!status.peers.some(canReceive) || status.peers.some((p) => p.needsDevice)) &&
         !(await confirmAction(this.dialog, {
           title: 'Share a location?',
-          message: 'Only you can see this location. Other members may get an alert.',
+          message: status.peers.some(canReceive)
+            ? 'Some members have no device ready and won’t see this location.'
+            : 'Only you can see this location. Other members may get an alert.',
           confirmLabel: 'Share',
         }))
       )
@@ -4445,6 +4522,31 @@ export class ChannelPage {
           null,
           'Could not confirm location sharing. Check this chat before trying again.',
         );
+    } finally {
+      this.sharingLocation.set(false);
+    }
+  }
+
+  protected async continueLegacyLive(m: Row): Promise<void> {
+    const user = this.composerOwner();
+    const session = this.chatSession();
+    if (
+      !user ||
+      m.sender_id !== user ||
+      m.channel_id !== this.channelId() ||
+      this.sharingLocation()
+    )
+      return;
+    const active = () => session === this.chatSession() && this.composerOwner() === user;
+    this.sharingLocation.set(true);
+    try {
+      await currentPosition();
+      if (active()) {
+        const latest = this.messages().find((row) => row.id === m.id);
+        if (latest && !latest.deleted_at && !isSealed(latest)) this.live.start(latest);
+      }
+    } catch (e) {
+      if (active()) this.notify.error(null, locationError(e));
     } finally {
       this.sharingLocation.set(false);
     }
@@ -5030,9 +5132,6 @@ export class ChannelPage {
         } catch (e) {
           throw new Error(errorMessage(e, 'Could not delete the message.'));
         }
-        const paths = photosOf(m).map((p) => p.path);
-        if (paths.length && m.sender_id === this.myId())
-          void this.data.removePhotos(paths).catch((e) => console.warn('Photo cleanup failed', e));
       },
       restore,
     );

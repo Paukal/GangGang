@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
 import { displayName } from '../../core/club.service';
+import { AuthService } from '../../core/auth.service';
 import type { Enums, Tables } from '../../data/database.types';
 
 export type MemberRow = Pick<
@@ -28,12 +29,18 @@ export type MemberDetail = MemberRow & {
 @Injectable({ providedIn: 'root' })
 export class MembersData {
   private readonly supabase = inject(SUPABASE);
+  private readonly auth = inject(AuthService);
 
   /**
    * The club's whole roster, shared by every screen for 30 s (Home, chat, stories… each asked
    * for it separately before). Concurrent calls share one request.
    */
-  private cache: { clubId: string; at: number; rows: Promise<MemberRow[]> } | null = null;
+  private cache: {
+    generation: number;
+    clubId: string;
+    at: number;
+    rows: Promise<MemberRow[]>;
+  } | null = null;
   private static readonly TTL = 30_000;
 
   /** Members with these statuses, sorted by name. `fresh` skips the shared copy (admin pages). */
@@ -43,15 +50,24 @@ export class MembersData {
     fresh = false,
   ): Promise<MemberRow[]> {
     const c = this.cache;
-    if (fresh || !c || c.clubId !== clubId || Date.now() - c.at > MembersData.TTL) {
+    const generation = this.auth.generation();
+    if (
+      fresh ||
+      !c ||
+      c.generation !== generation ||
+      c.clubId !== clubId ||
+      Date.now() - c.at > MembersData.TTL
+    ) {
       const rows = this.fetchAll(clubId);
-      this.cache = { clubId, at: Date.now(), rows };
+      this.cache = { generation, clubId, at: Date.now(), rows };
       rows.catch(() => {
         if (this.cache?.rows === rows) this.cache = null;
       });
     }
     const all = await this.cache!.rows;
-    return all.filter((m) => statuses.includes(m.status));
+    return generation === this.auth.generation()
+      ? all.filter((m) => statuses.includes(m.status))
+      : [];
   }
 
   /** Drop the shared copy after a change (nickname, admin edits). */

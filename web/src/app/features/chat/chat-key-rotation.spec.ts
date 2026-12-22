@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { DeliveryService } from './delivery.service';
 import { Injector, type DestroyableInjector } from '@angular/core';
 import { afterEach, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
@@ -26,6 +27,7 @@ function setup(
   initialIdentity?: Identity,
 ) {
   vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('localStorage', { length: 0 });
   let local = initialIdentity;
   const user = vi.fn<() => { id: string } | null>().mockReturnValue({ id: userId });
   const write = vi.fn().mockResolvedValue({ error: null });
@@ -47,6 +49,7 @@ function setup(
   };
   injector = Injector.create({
     providers: [
+      DeliveryService,
       SealedChatService,
       { provide: AuthService, useValue: { user } },
       { provide: ChatData, useValue: { senderAuthorization: async () => 'Bearer local-session' } },
