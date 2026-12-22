@@ -353,6 +353,29 @@ h3 {
   align-items: center;
   gap: 4px;
 }
+.chat-message-body.failed {
+  .meta {
+    opacity: 1;
+    justify-content: flex-end;
+    inline-size: 100%;
+    gap: 0;
+  }
+  .failed-label {
+    flex-basis: 100%;
+    text-align: end;
+    color: var(--mat-sys-error);
+    margin-block-start: 4px;
+  }
+  .retry {
+    border: none;
+    background: none;
+    padding: 0 8px;
+    min-block-size: 40px;
+    font: var(--mat-sys-label-large);
+    color: var(--mat-sys-primary);
+    cursor: pointer;
+  }
+}
 .chat-menu-emoji {
   // lines up with the menu's other icons (24px + their 16px gap)
   flex-shrink: 0;

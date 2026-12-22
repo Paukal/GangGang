@@ -1,10 +1,12 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { SUPABASE } from '../../core/supabase';
 import { CLUB_TIME_ZONE } from '../../shared/time/club-time';
 import type { Json, Tables } from '../../data/database.types';
-import type { ChatPhoto } from '../chat/chat.data';
+import { ChatData } from '../chat/chat.data';
+import type { ShrunkPhoto } from '../chat/shrink-image';
 
 export type OutMode = 'out' | 'free';
 export type OutAnswer = 'coming' | 'cant';
@@ -29,7 +31,9 @@ export const OUT_ICON: Record<OutMode, string> = { out: '🍻', free: '🙋' };
 @Injectable({ providedIn: 'root' })
 export class OutService {
   private readonly supabase = inject(SUPABASE);
+  private readonly auth = inject(AuthService);
   private readonly club = inject(ClubService);
+  private readonly chat = inject(ChatData);
 
   private readonly all = signal<OutStatus[]>([]);
   /** Ticks every 30 s so statuses disappear when their time is up. */
@@ -49,34 +53,35 @@ export class OutService {
     setInterval(() => this.now.set(Date.now()), 30_000);
     effect((onCleanup) => {
       const clubId = this.club.clubId();
-      if (!clubId) {
-        this.all.set([]);
-        return;
-      }
+      const generation = this.auth.generation();
+      this.all.set([]);
+      if (!clubId) return;
       void this.load(clubId);
+      const reload = () => {
+        if (generation === this.auth.generation()) this.reloadSoon(clubId);
+      };
       let connected = 0;
       this.channel = this.supabase
         .channel(`out:${clubId}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'out_statuses', filter: `club_id=eq.${clubId}` },
-          () => this.reloadSoon(clubId),
+          reload,
         )
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'out_responses' }, () =>
-          this.reloadSoon(clubId),
-        )
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'out_responses' }, reload)
         // (Re)connected, e.g. after the phone slept: changes made meanwhile weren't sent.
         .subscribe((status) => {
-          if (status === 'SUBSCRIBED' && connected++) this.reloadSoon(clubId);
+          if (status === 'SUBSCRIBED' && connected++) reload();
         });
       // Back in the app or back online: catch up on stories posted while away.
       const onVisible = () => {
-        if (document.visibilityState === 'visible') this.reloadSoon(clubId);
+        if (document.visibilityState === 'visible') reload();
       };
-      const onOnline = () => this.reloadSoon(clubId);
+      const onOnline = reload;
       document.addEventListener('visibilitychange', onVisible);
       window.addEventListener('online', onOnline);
       onCleanup(() => {
+        clearTimeout(this.reloadTimer);
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);
         if (this.channel) void this.supabase.removeChannel(this.channel);
@@ -91,7 +96,8 @@ export class OutService {
   }
 
   async load(clubId = this.club.clubId()): Promise<void> {
-    if (!clubId) return;
+    if (!clubId || clubId !== this.club.clubId()) return;
+    const generation = this.auth.generation();
     const { data, error } = await this.supabase
       .from('out_statuses')
       .select('*, responses:out_responses(user_id, answer)')
@@ -99,6 +105,7 @@ export class OutService {
       .is('ended_at', null)
       .gt('until', new Date().toISOString())
       .order('created_at', { ascending: false });
+    if (generation !== this.auth.generation() || clubId !== this.club.clubId()) return;
     if (error) {
       console.warn('Could not load statuses', error);
       return;
@@ -109,53 +116,67 @@ export class OutService {
 
   /** A status by id, active or not (from what's loaded, else the database). */
   async find(id: string): Promise<OutStatus | null> {
-    const hit = this.all().find((s) => s.id === id);
+    const generation = this.auth.generation();
+    const hit = this.active().find((s) => s.id === id);
     if (hit) return hit;
     const { data } = await this.supabase
       .from('out_statuses')
       .select('*, responses:out_responses(user_id, answer)')
       .eq('id', id)
       .maybeSingle();
+    if (generation !== this.auth.generation()) return null;
     return (data as OutStatus | null) ?? null;
   }
 
-  /** The chat the status is posted in (Meet, else General): photos are uploaded there. */
-  async postChannel(clubId: string): Promise<{ id: string; slug: string } | null> {
-    const { data, error } = await this.supabase
-      .from('chat_channels')
-      .select('id, slug')
-      .eq('club_id', clubId)
-      .in('slug', ['weekly', 'general'])
-      .eq('is_archived', false);
-    if (error) throw error;
-    return data.find((c) => c.slug === 'weekly') ?? data[0] ?? null;
+  async statusPhoto(path: string): Promise<Blob | null> {
+    const generation = this.auth.generation();
+    const { data } = await this.supabase.storage.from('out-photos').download(path);
+    return generation === this.auth.generation() ? data : null;
   }
 
   async start(
     clubId: string,
+    poster: string,
     mode: OutMode,
     note: string,
     minutes: number,
-    photo: ChatPhoto | null,
+    photo: ShrunkPhoto | null,
     tipsy: number | null = null,
     hype: number | null = null,
   ): Promise<OutStatus> {
-    const { data, error } = await this.supabase.rpc('start_out', {
-      p_club_id: clubId,
-      p_mode: mode,
-      p_note: note,
-      p_minutes: minutes,
-      p_photo: (photo as unknown as Json) ?? undefined,
-      p_tipsy: tipsy ?? undefined,
-      p_hype: hype ?? undefined,
-    });
+    const generation = this.auth.generation();
+    let attachment: Json | undefined;
+    if (photo) {
+      // Storage policies require the same poster and club as the status RPC.
+      const path = [clubId, poster, crypto.randomUUID() + '.' + photo.ext].join('/');
+      const { error } = await this.supabase.storage.from('out-photos').upload(path, photo.blob, {
+        contentType: photo.blob.type,
+        upsert: false,
+      });
+      if (error) throw error;
+      attachment = { path, w: photo.width, h: photo.height };
+    }
+    const token = await this.chat.senderAuthorization(poster);
+    const { data, error } = await this.supabase
+      .rpc('start_out', {
+        p_club_id: clubId,
+        p_mode: mode,
+        p_note: note,
+        p_minutes: minutes,
+        p_photo: attachment,
+        p_tipsy: tipsy ?? undefined,
+        p_hype: hype ?? undefined,
+        p_mirror: false,
+      })
+      .setHeader('Authorization', token);
     if (error) throw error;
-    await this.load(clubId);
+    if (generation === this.auth.generation()) await this.load(clubId);
     return { ...(data as Tables<'out_statuses'>), responses: [] };
   }
 
   /** Change my drunk-o-meter (0–100). Updates the screen straight away. */
   async setTipsy(id: string, tipsy: number): Promise<void> {
+    const generation = this.auth.generation();
     const before = this.all();
     this.all.update((list) => list.map((s) => (s.id === id ? { ...s, tipsy } : s)));
     const { error } = await this.supabase.rpc('set_out_tipsy', {
@@ -163,37 +184,42 @@ export class OutService {
       p_tipsy: tipsy,
     });
     if (error) {
-      this.all.set(before);
+      if (generation === this.auth.generation()) this.all.set(before);
       throw error;
     }
   }
 
   /** Change my hype meter (0–100). Updates the screen straight away. */
   async setHype(id: string, hype: number): Promise<void> {
+    const generation = this.auth.generation();
     const before = this.all();
     this.all.update((list) => list.map((s) => (s.id === id ? { ...s, hype } : s)));
     const { error } = await this.supabase.rpc('set_out_hype', { p_status_id: id, p_hype: hype });
     if (error) {
-      this.all.set(before);
+      if (generation === this.auth.generation()) this.all.set(before);
       throw error;
     }
   }
 
   async end(id: string): Promise<void> {
+    const generation = this.auth.generation();
     const { error } = await this.supabase.rpc('end_out', { p_status_id: id });
     if (error) throw error;
-    this.all.update((list) => list.filter((s) => s.id !== id));
+    if (generation === this.auth.generation())
+      this.all.update((list) => list.filter((s) => s.id !== id));
   }
 
   /** Undo right after ending it (the database allows this for a few minutes). */
   async reopen(id: string): Promise<void> {
+    const generation = this.auth.generation();
     const { error } = await this.supabase.rpc('reopen_out', { p_status_id: id });
     if (error) throw error;
-    await this.load();
+    if (generation === this.auth.generation()) await this.load();
   }
 
   /** My answer; null takes it back. Updates the screen straight away. */
   async respond(id: string, me: string, answer: OutAnswer | null): Promise<void> {
+    const generation = this.auth.generation();
     const before = this.all();
     this.all.update((list) =>
       list.map((s) =>
@@ -214,7 +240,7 @@ export class OutService {
       p_answer: answer as string,
     });
     if (error) {
-      this.all.set(before);
+      if (generation === this.auth.generation()) this.all.set(before);
       throw error;
     }
   }

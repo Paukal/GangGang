@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { AuthService } from './auth.service';
 import { ClubService } from './club.service';
 import { SUPABASE } from './supabase';
 
@@ -24,6 +25,7 @@ const REACHABLE_MAX_MS = 12 * 60 * 60_000;
  */
 @Injectable({ providedIn: 'root' })
 export class PresenceService {
+  private readonly auth = inject(AuthService);
   private readonly supabase = inject(SUPABASE);
   private readonly club = inject(ClubService);
 
@@ -55,11 +57,15 @@ export class PresenceService {
     effect((onCleanup) => {
       const clubId = this.club.hasAccess() ? this.club.clubId() : null;
       const me = this.club.profile()?.id;
+      const generation = this.auth.generation();
+      this.lastSeen.set(new Map());
+      this.reachable.set(new Map());
       if (!clubId || !me) return;
       const ch = this.supabase.channel(`presence:${clubId}`, {
         config: { private: true, presence: { key: me } },
       });
       ch.on('presence', { event: 'sync' }, () => {
+        if (generation !== this.auth.generation()) return;
         const next = new Set(Object.keys(ch.presenceState()));
         // Whoever just left was active until now.
         const left = [...this.ids()].filter((id) => !next.has(id));
@@ -70,7 +76,9 @@ export class PresenceService {
         }
         this.ids.set(next);
       });
-      ch.subscribe((status) => this.subscribed.set(status === 'SUBSCRIBED'));
+      ch.subscribe((status) => {
+        if (generation === this.auth.generation()) this.subscribed.set(status === 'SUBSCRIBED');
+      });
       this.channel.set(ch);
       onCleanup(() => {
         this.channel.set(null);
@@ -94,9 +102,12 @@ export class PresenceService {
 
     // Everyone's last active time: on start and every couple of minutes while visible.
     effect((onCleanup) => {
+      const generation = this.auth.generation();
       if (!this.club.hasAccess() || !this.visible()) return;
       void this.loadLastSeen();
-      const timer = setInterval(() => void this.loadLastSeen(), RELOAD_EVERY_MS);
+      const timer = setInterval(() => {
+        if (generation === this.auth.generation()) void this.loadLastSeen();
+      }, RELOAD_EVERY_MS);
       const tick = setInterval(() => this.now.set(Date.now()), 30_000);
       this.now.set(Date.now());
       onCleanup(() => {
@@ -107,10 +118,13 @@ export class PresenceService {
 
     // Last seen: now, every few minutes while visible, and when the app is hidden.
     effect((onCleanup) => {
+      const generation = this.auth.generation();
       if (!this.club.hasAccess()) return;
       void this.touch();
       if (!this.visible()) return;
-      const timer = setInterval(() => void this.touch(), LAST_SEEN_EVERY_MS);
+      const timer = setInterval(() => {
+        if (generation === this.auth.generation()) void this.touch();
+      }, LAST_SEEN_EVERY_MS);
       onCleanup(() => clearInterval(timer));
     });
   }
@@ -162,9 +176,11 @@ export class PresenceService {
   }
 
   private async loadLastSeen(): Promise<void> {
+    const generation = this.auth.generation();
     const { data, error } = await this.supabase
       .from('profiles')
       .select('id, last_seen_at, reachable_at');
+    if (generation !== this.auth.generation()) return;
     if (error) {
       console.warn('Could not load last seen', error.message);
       return;

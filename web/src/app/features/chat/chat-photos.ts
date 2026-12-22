@@ -1,5 +1,6 @@
 import {
   ChangeDetectionStrategy,
+  DestroyRef,
   Component,
   computed,
   effect,
@@ -142,7 +143,10 @@ export class ChatPhotos {
   protected readonly round = Math.round;
   protected readonly urls = signal<(string | null)[]>([]);
 
+  private viewer?: ReturnType<typeof openPhotoViewer>;
+
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.viewer?.close());
     effect((onCleanup) => {
       const local = this.local();
       const photos = this.photos();
@@ -174,6 +178,6 @@ export class ChatPhotos {
       items.push(poster ? { video: url, poster } : url);
     });
     if (!items.length) return;
-    openPhotoViewer(this.dialog, items, index);
+    this.viewer = openPhotoViewer(this.dialog, items, index);
   }
 }

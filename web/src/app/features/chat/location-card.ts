@@ -28,30 +28,36 @@ interface Tile {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIconModule],
   template: `
-    <a
-      class="map"
-      [href]="mapsUrl()"
-      target="_blank"
-      rel="noopener"
-      [attr.aria-label]="'Open ' + title() + ' in Maps'"
-    >
-      @for (t of tiles(); track t.key) {
-        <img
-          [src]="t.src"
-          alt=""
-          width="256"
-          height="256"
-          loading="lazy"
-          draggable="false"
-          [style.left]="'calc(50% + ' + t.dx + 'px)'"
-          [style.top]="'calc(50% + ' + t.dy + 'px)'"
-        />
-      }
-      <span class="pin" [class.live]="isLive()" aria-hidden="true">
-        <mat-icon>location_on</mat-icon>
-      </span>
-      <span class="credit">© OpenStreetMap</span>
-    </a>
+    @if (privateMap() && !showMap()) {
+      <button type="button" class="open" (click)="showMap.set(true)">
+        Show area on OpenStreetMap
+      </button>
+    } @else {
+      <a
+        class="map"
+        [href]="mapsUrl()"
+        target="_blank"
+        rel="noopener noreferrer"
+        [attr.aria-label]="'Open ' + title() + ' in Maps'"
+      >
+        @for (t of tiles(); track t.key) {
+          <img
+            [src]="t.src"
+            alt=""
+            width="256"
+            height="256"
+            loading="lazy"
+            draggable="false"
+            [style.left]="'calc(50% + ' + t.dx + 'px)'"
+            [style.top]="'calc(50% + ' + t.dy + 'px)'"
+          />
+        }
+        <span class="pin" [class.live]="isLive()" aria-hidden="true">
+          <mat-icon>location_on</mat-icon>
+        </span>
+        <span class="credit">© OpenStreetMap</span>
+      </a>
+    }
     <div class="info">
       <span class="title">
         @if (isLive()) {
@@ -63,8 +69,15 @@ interface Tile {
         <span class="sub">{{ s }}</span>
       }
       <span class="actions">
-        <a class="open" [href]="mapsUrl()" target="_blank" rel="noopener">Open in Maps</a>
+        <a class="open" [href]="mapsUrl()" target="_blank" rel="noopener noreferrer">
+          Open in Maps
+        </a>
         @if (mine() && isLive()) {
+          @if (canContinue()) {
+            <button type="button" class="open" (click)="continueSharing.emit()">
+              Continue on this device
+            </button>
+          }
           <button type="button" class="stop" (click)="stop.emit()">Stop sharing</button>
         }
       </span>
@@ -176,7 +189,11 @@ export class LocationCard implements OnDestroy {
   readonly at = input<string | null>(null);
   /** Live shares: when it ends (ISO). */
   readonly liveUntil = input<string | null>(null);
+  readonly canContinue = input(false);
+  readonly continueSharing = output();
   readonly mine = input(false);
+  readonly privateMap = input(false);
+  protected readonly showMap = signal(false);
   readonly stop = output<void>();
 
   /** Re-evaluates "live" and "updated … ago" every 20 s. */

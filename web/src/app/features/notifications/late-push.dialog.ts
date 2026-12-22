@@ -10,6 +10,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { isIos } from '../../core/install.service';
 import { NotificationsData, type PushDelayStatus } from './notifications.data';
@@ -277,6 +278,12 @@ export class LatePushDialog {
   private readonly ref = inject(MatDialogRef<LatePushDialog>);
   private readonly api = inject(NotificationsData);
   private readonly notify = inject(NotifyService);
+  private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyRef = inject(DestroyRef);
+  private current(): boolean {
+    return !this.destroyRef.destroyed && this.generation === this.auth.generation();
+  }
 
   protected readonly kind = signal<PhoneKind>(isIos() ? 'iphone' : 'android');
   protected readonly status = signal<PushDelayStatus | null>(null);
@@ -310,7 +317,9 @@ export class LatePushDialog {
   });
 
   constructor() {
-    void phoneKind().then((k) => k && this.kind.set(k));
+    void phoneKind().then((k) => {
+      if (k && this.current()) this.kind.set(k);
+    });
     void this.refresh();
     // While a test is under way, check for its result (and right when the app comes back).
     const poll = setInterval(() => {
@@ -319,21 +328,22 @@ export class LatePushDialog {
     }, 4000);
     const onVisible = () => document.visibilityState === 'visible' && void this.refresh();
     document.addEventListener('visibilitychange', onVisible);
-    inject(DestroyRef).onDestroy(() => {
+    this.destroyRef.onDestroy(() => {
       clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
     });
   }
 
   protected async test(): Promise<void> {
+    if (!this.current()) return;
     this.testing.set(true);
     try {
       await this.api.sendLockTest();
       await this.refresh();
     } catch (e) {
-      this.notify.error(e, 'Could not start the test.');
+      if (this.current()) this.notify.error(e, 'Could not start the test.');
     } finally {
-      this.testing.set(false);
+      if (this.current()) this.testing.set(false);
     }
   }
 
@@ -343,8 +353,10 @@ export class LatePushDialog {
   }
 
   private async refresh(): Promise<void> {
+    if (!this.current()) return;
     try {
-      this.status.set(await this.api.pushDelayStatus());
+      const status = await this.api.pushDelayStatus();
+      if (this.current()) this.status.set(status);
     } catch {
       // Keep what's shown.
     }

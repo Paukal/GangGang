@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { AuthService } from './auth.service';
 
 const UNDO_MS = 5000;
 
@@ -7,6 +8,7 @@ const UNDO_MS = 5000;
 @Injectable({ providedIn: 'root' })
 export class NotifyService {
   private readonly snackBar = inject(MatSnackBar);
+  private readonly auth = inject(AuthService);
   /** Deferred actions still waiting for their Undo time to pass. */
   private readonly pending = new Set<() => void>();
 
@@ -86,8 +88,11 @@ export class NotifyService {
 
   /** Already done: shows "message · Undo" for a few seconds and calls `undo` if tapped. */
   undoable(message: string, undo: () => unknown, duration = UNDO_MS): void {
+    const generation = this.auth.generation();
     const ref = this.snackBar.open(message, 'Undo', { duration });
-    ref.onAction().subscribe(() => void undo());
+    ref.onAction().subscribe(() => {
+      if (generation === this.auth.generation()) void undo();
+    });
   }
 
   /**
@@ -95,13 +100,17 @@ export class NotifyService {
    * seconds (or as soon as the app goes to the background); tapping Undo runs `cancel` instead.
    */
   deferred(message: string, commit: () => Promise<unknown>, cancel: () => void): void {
+    const generation = this.auth.generation();
+    const active = () => generation === this.auth.generation();
     let settled = false;
     const run = () => {
       if (settled) return;
       settled = true;
       this.pending.delete(run);
       clearTimeout(timer);
+      if (!active()) return;
       commit().catch((e) => {
+        if (!active()) return;
         cancel();
         this.error(e);
       });
@@ -114,7 +123,7 @@ export class NotifyService {
       settled = true;
       this.pending.delete(run);
       clearTimeout(timer);
-      cancel();
+      if (active()) cancel();
     });
   }
 }

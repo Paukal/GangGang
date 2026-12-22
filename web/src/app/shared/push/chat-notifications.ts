@@ -1,3 +1,5 @@
+import { activePushSession } from '../../core/preview-settings';
+
 /**
  * Phone notifications for chats (shown by our service worker, see public/sw.js).
  * Each chat has one notification, tagged "chat:<channel id without dashes>". When 3 or more
@@ -45,7 +47,26 @@ export async function dismissChatNotifications(channelId: string): Promise<void>
 
     const [summary] = await reg.getNotifications({ tag: SUMMARY });
     const chats = { ...((summary?.data?.chats ?? {}) as Record<string, ChatNote>) };
-    if (!summary || !(tag in chats)) return;
+    const { pushOwner, pushSession } = summary?.data ?? {};
+    if (
+      !summary ||
+      !(tag in chats) ||
+      !pushSession ||
+      (await activePushSession(pushOwner)) !== pushSession
+    )
+      return;
+    const show = async (title: string, options: NotificationOptions) => {
+      if ((await activePushSession(pushOwner)) !== pushSession) return;
+      await reg.showNotification(title, {
+        ...options,
+        data: { ...options.data, pushOwner, pushSession },
+      });
+      if ((await activePushSession(pushOwner)) !== pushSession) {
+        for (const note of await reg.getNotifications({ tag: options.tag })) {
+          if (note.data?.pushSession === pushSession) note.close();
+        }
+      }
+    };
     delete chats[tag];
     summary.close();
     const left = Object.entries(chats);
@@ -58,7 +79,7 @@ export async function dismissChatNotifications(channelId: string): Promise<void>
     if (left.length === 1) {
       // One chat left: show it on its own again.
       const [leftTag, c] = left[0];
-      await reg.showNotification(c.label, {
+      await show(c.label, {
         ...options,
         tag: leftTag,
         body: c.latest ?? `${c.count >= 100 ? '99+' : c.count} new messages`,
@@ -71,7 +92,7 @@ export async function dismissChatNotifications(channelId: string): Promise<void>
       return;
     }
     const text = summaryText(left.map(([, c]) => c));
-    await reg.showNotification(text.title, {
+    await show(text.title, {
       ...options,
       tag: SUMMARY,
       body: text.body,

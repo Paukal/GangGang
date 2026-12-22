@@ -36,6 +36,8 @@ create function pg_temp.photo_pts(p_user uuid, p_event uuid) returns int languag
    where user_id = p_user and event_id = p_event and kind = 'photo';
 $$;
 create function pg_temp.add_photo(p_user uuid, p_event uuid, p_name text) returns void language sql as $$
+  insert into storage.objects (bucket_id, name, owner_id)
+  values ('event-photos', '00000000-0000-4000-8000-0000000049f1/' || p_event || '/' || p_user || '/' || p_name, p_user::text);
   insert into public.event_photos (club_id, event_id, user_id, path, w, h)
   values ('00000000-0000-4000-8000-0000000049f1', p_event, p_user,
           '00000000-0000-4000-8000-0000000049f1/' || p_event || '/' || p_user || '/' || p_name, 10, 10);

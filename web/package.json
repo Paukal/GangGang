@@ -1,11 +1,11 @@
 {
   "name": "ganggang-web",
-  "version": "8.4.0",
+  "version": "8.5.0",
   "scripts": {
     "ng": "ng",
     "prestart": "node scripts/set-env.mjs",
     "start": "ng serve",
-    "prebuild": "node scripts/set-env.mjs",
+    "prebuild": "node scripts/set-env.mjs && node scripts/build-preview.mjs",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "pretest": "node scripts/set-env.mjs",
@@ -39,6 +39,8 @@
     "@angular/cli": "^21.2.34",
     "@angular/compiler-cli": "^21.2.0",
     "@angular/pwa": "^21.2.34",
+    "esbuild": "0.28.1",
+    "fake-indexeddb": "^6.2.4",
     "jsdom": "^28.0.0",
     "prettier": "^3.8.1",
     "typescript": "~5.9.2",

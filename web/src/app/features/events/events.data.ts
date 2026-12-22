@@ -1,7 +1,13 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
-import type { ClubEvent, EventCategory, EventView, RsvpState } from './events.model';
+import {
+  DEFAULT_EVENT_DURATION_MS,
+  type ClubEvent,
+  type EventCategory,
+  type EventView,
+  type RsvpState,
+} from './events.model';
 
 const PROFILE = 'first_name, last_name, nickname, email, avatar_path, avatar_url';
 const EVENT_SELECT =
@@ -9,8 +15,12 @@ const EVENT_SELECT =
   `attendance:event_attendance(user_id, rsvp), checkins:event_checkins(user_id, source), ` +
   `photos:event_photos(count)`;
 
-/** Events still "current" for this long after they start when they have no end time. */
-const ONGOING_MS = 4 * 3_600_000;
+// Match isOver before applying PostgREST pagination. An explicit end always wins.
+function endFilter(past = false, now = Date.now()) {
+  const op = past ? 'lte' : 'gt';
+  const fallback = new Date(now - DEFAULT_EVENT_DURATION_MS).toISOString();
+  return `ends_at.${op}.${new Date(now).toISOString()},and(ends_at.is.null,starts_at.${op}.${fallback})`;
+}
 
 export interface EventInput {
   category: EventCategory;
@@ -32,8 +42,9 @@ export class EventsData {
       .from('events')
       .select(EVENT_SELECT)
       .eq('club_id', clubId)
-      .gte('starts_at', new Date(Date.now() - ONGOING_MS).toISOString())
+      .or(endFilter())
       .order('starts_at')
+      .order('id')
       .limit(limit);
     if (error) throw error;
     return data as unknown as EventView[];
@@ -47,8 +58,9 @@ export class EventsData {
       .eq('club_id', clubId)
       .eq('week_start', weekStart)
       .eq('status', 'scheduled')
-      .gte('starts_at', new Date(Date.now() - ONGOING_MS).toISOString())
-      .order('starts_at');
+      .or(endFilter())
+      .order('starts_at')
+      .order('id');
     if (error) throw error;
     return data as unknown as EventView[];
   }
@@ -67,14 +79,23 @@ export class EventsData {
     return data as unknown as EventView[];
   }
 
-  /** Past events, most recent first; page with `before` = last item's starts_at. */
-  async past(clubId: string, before?: string, limit = 20): Promise<EventView[]> {
+  /** Past events, most recent first; page with the last row to break ties. */
+  async past(
+    clubId: string,
+    before?: Pick<ClubEvent, 'starts_at' | 'id'>,
+    limit = 20,
+  ): Promise<EventView[]> {
     const { data, error } = await this.supabase
       .from('events')
       .select(EVENT_SELECT)
       .eq('club_id', clubId)
-      .lt('starts_at', before ?? new Date(Date.now() - ONGOING_MS).toISOString())
+      .or(
+        before
+          ? `and(or(${endFilter(true)}),or(starts_at.lt.${before.starts_at},and(starts_at.eq.${before.starts_at},id.lt.${before.id})))`
+          : endFilter(true),
+      )
       .order('starts_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
     if (error) throw error;
     return data as unknown as EventView[];
@@ -88,8 +109,9 @@ export class EventsData {
       .eq('club_id', clubId)
       .eq('pinned', true)
       .eq('status', 'scheduled')
-      .gte('starts_at', new Date(Date.now() - ONGOING_MS).toISOString())
-      .order('starts_at');
+      .or(endFilter())
+      .order('starts_at')
+      .order('id');
     if (error) throw error;
     return data as unknown as EventView[];
   }

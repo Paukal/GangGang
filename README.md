@@ -231,9 +231,11 @@ APIs), add its origin to the CSP there, or the browser will block it.
 
 - iOS push notifications require the app to be added to the Home Screen (iOS 16.4+).
 - Supabase free projects pause after a long period of inactivity; regular club use prevents this.
-- Ordinary messages, photos, voice, video and location are readable by the backend. Only
-  **+ → Encrypted text** encrypts a new text on the sender's device with a key shared
-  outside GangGang. See [key sharing and limits](docs/ENCRYPTED-TEXT.md) before use.
+- The app encrypts new chat text, media and locations on the sender’s device. The first signed-in browser sets up the chat key automatically.
+  Save the recovery code before signing out. Sign-out removes local private keys. A new browser restores the account identity but cannot recover earlier messages sent with one-use keys. Direct chats need a ready device for each person. Older clients
+  can still post unencrypted unless an admin requires encryption in a group.
+  Search and previews open locally. Chat previews are on by default. You can hide them per device.
+  See [key setup, recovery and rollout](docs/ENCRYPTED-TEXT.md) before deploying.
 - Calls: when the app is closed, an incoming call is a notification (tap to answer), not a
   full-screen ringing phone. Up to 8 people, with video for all; quality steps down as people join (everyone connects
   to everyone, so each phone sends its video to each person). Bigger calls would need a media server.

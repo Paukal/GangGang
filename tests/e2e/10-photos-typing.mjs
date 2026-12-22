@@ -1,6 +1,7 @@
 // E2E: chat photos (upload, send, read via signed URL, cleanup) and the typing indicator.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
 import crypto from 'node:crypto';
+import pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
 const mk = () => createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -20,6 +21,7 @@ ok(!up.error, `member uploads a photo (${up.error?.message ?? 'ok'})`);
 const bad = await tomas.storage.from('chat-photos').upload(`${CLUB}/${general.id}/${aisteId}/x.png`, new Blob([png], { type: 'image/png' }), { contentType: 'image/png' });
 ok(!!bad.error, 'cannot upload into someone else\'s folder');
 
+ok(!!(await tomas.storage.from('chat-photos').createSignedUrl(path, 60)).error, 'unattached photo is private');
 const sent = await aiste.rpc('send_message', { p_channel_id: general.id, p_body: '', p_client_id: crypto.randomUUID(), p_photos: [{ path, w: 1, h: 1 }] });
 ok(!sent.error && sent.data.photos.length === 1, `photo message sent (${sent.error?.message ?? 'ok'})`);
 
@@ -34,8 +36,16 @@ const ov = (await tomas.rpc('chat_overview', { p_club_id: CLUB })).data.find((c)
 ok(ov.last_message.body === '', 'overview carries the empty caption (shown as 📷 Photo)');
 
 ok(!(await aiste.rpc('delete_message', { p_message_id: sent.data.id })).error, 'message deleted');
-ok(!(await aiste.storage.from('chat-photos').remove([path])).error, 'sender removes the file');
-ok(!!(await tomas.storage.from('chat-photos').createSignedUrl(path, 60)).error, 'file is gone');
+ok(!!(await tomas.storage.from('chat-photos').createSignedUrl(path, 60)).error, 'deletion immediately prevents new signed URLs');
+const db = new pg.Client({ connectionString: (process.env.SUPABASE_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres') });
+await db.connect();
+let left = 1;
+for (let i = 0; i < 30 && left; i++) {
+  await sleep(500);
+  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-photos' and name = $1`, [path])).rows[0].n;
+}
+ok(left === 0, 'server cleanup removes the last attachment without a client delete');
+await db.end();
 
 // Typing: Tomas sees Aistė typing on the private topic; an outsider cannot join.
 const got = [];

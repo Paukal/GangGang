@@ -1,17 +1,47 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { chatNow } from './chat-clock';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { openPhotoViewer, type ViewerItem } from '../../shared/ui/photo-viewer';
-import { ChatData, type ChatPhoto } from './chat.data';
+import { AuthService } from '../../core/auth.service';
+import { ChatData, photosOf, type Message } from './chat.data';
+import { SealedChatService, isSealed, type Opened } from './sealed-chat.service';
 
 export interface ChannelMediaData {
   channelId: string;
   title: string;
+  direct?: boolean;
+  expiresAt?: string | null;
+  clearsMessages?: boolean;
 }
 
 const PAGE = 30;
+const DAY = 86_400_000;
+
+type Media = {
+  path: string;
+  messageId: string;
+  expires: number;
+  video: boolean;
+  poster?: string;
+  sealed?: Opened['files'][number];
+};
 
 /** Channel ⋮ → Media: every photo and video posted in this chat, newest first. Tap to view. */
 @Component({
@@ -22,23 +52,28 @@ const PAGE = 30;
     <mat-dialog-content>
       @if (photos().length) {
         <div class="grid">
-          @for (p of photos(); track p.path; let i = $index) {
+          @for (p of photos(); track p.messageId + '/' + p.path; let i = $index) {
             <button
               type="button"
               class="thumb"
-              (click)="open(i)"
-              [attr.aria-label]="(p.kind === 'video' ? 'Play video ' : 'Open photo ') + (i + 1)"
+              (click)="open(p)"
+              [disabled]="opening()"
+              [attr.aria-label]="(p.video ? 'Play video ' : 'Open photo ') + (i + 1)"
             >
-              @if (p.kind === 'video' && p.poster) {
+              @if (p.video && p.poster) {
                 <img [src]="p.poster" alt="" />
                 <mat-icon class="badge" aria-hidden="true">play_circle</mat-icon>
               } @else if (urls()[p.path]; as url) {
-                <img [src]="url" alt="" loading="lazy" />
+                <img [src]="url" alt="" loading="lazy" referrerpolicy="no-referrer" />
+              } @else if (p.sealed) {
+                <mat-icon aria-hidden="true">
+                  {{ p.video ? 'play_circle' : 'photo_library' }}
+                </mat-icon>
               }
             </button>
           }
         </div>
-      } @else if (!loading()) {
+      } @else if (!loading() && !failed() && !locked() && !more()) {
         <p class="empty">
           <mat-icon aria-hidden="true">photo_library</mat-icon>
           No photos or videos in this chat yet.
@@ -49,8 +84,11 @@ const PAGE = 30;
       } @else if (more()) {
         <button mat-button type="button" class="more" (click)="load()">Show older</button>
       }
+      @if (locked()) {
+        <p>Some attachments are locked. Check chat keys to view them.</p>
+      }
       @if (failed()) {
-        <p class="error">Couldn't load photos. Try again.</p>
+        <p class="error" role="alert">Couldn't open the media or load more. Try again.</p>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -109,54 +147,274 @@ const PAGE = 30;
 export class ChannelMediaDialog {
   protected readonly data = inject<ChannelMediaData>(MAT_DIALOG_DATA);
   private readonly chat = inject(ChatData);
+  private readonly secure = inject(SealedChatService);
+  private readonly revision = this.secure.revision();
+  private readonly auth = inject(AuthService);
+  private readonly account = computed(() => this.auth.user()?.id ?? null);
+  private readonly user = this.account();
   private readonly dialog = inject(MatDialog);
+  private readonly ref = inject(MatDialogRef<ChannelMediaDialog>);
+  private readonly destroy = inject(DestroyRef);
 
-  protected readonly photos = signal<ChatPhoto[]>([]);
+  protected readonly photos = signal<Media[]>([]);
   protected readonly urls = signal<Record<string, string>>({});
   protected readonly loading = signal(false);
-  protected readonly more = signal(false);
+  protected readonly opening = signal(false);
+  protected readonly more = signal(true);
   protected readonly failed = signal(false);
-  private before: string | undefined;
+  protected readonly locked = signal(false);
+
+  private before: Pick<Message, 'id' | 'created_at'> | undefined;
+  private generation = 0;
+  private refreshVersion = 0;
+  private pendingRows: Message[] = [];
+  private readonly revalidations = new Set<Promise<void>>();
+  private deadline?: ReturnType<typeof setTimeout>;
+  private viewer?: {
+    ref: NonNullable<ReturnType<typeof openPhotoViewer>>;
+    media: Media;
+    url?: string;
+  };
+  private readonly deleted = new Set<string>();
 
   constructor() {
+    effect(() => {
+      if (this.account() !== this.user || this.secure.revision() !== this.revision) this.close();
+    });
+    this.chat
+      .channelChanges(
+        this.data.channelId,
+        (connected) => {
+          if (connected) this.refresh();
+        },
+        `chat-media:${crypto.randomUUID()}`,
+      )
+      .pipe(takeUntilDestroyed())
+      .subscribe((row) => {
+        if (!row.deleted_at) return;
+        this.deleted.add(row.id);
+        this.prune();
+      });
+    const resume = () => {
+      this.prune();
+      if (document.visibilityState === 'visible') this.refresh();
+    };
+    document.addEventListener('visibilitychange', resume);
+    const heartbeat = this.data.clearsMessages
+      ? setInterval(() => {
+          if (document.visibilityState === 'visible' && !this.revalidations.size)
+            this.refresh(true);
+        }, 20_000)
+      : undefined;
+    this.destroy.onDestroy(() => {
+      clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', resume);
+      this.clear();
+    });
     void this.load();
   }
 
+  private clear() {
+    this.generation++;
+    clearTimeout(this.deadline);
+    this.pendingRows = [];
+    this.revalidations.clear();
+    this.closeViewer();
+    this.photos.set([]);
+    this.urls.set({});
+  }
+
+  private close() {
+    this.clear();
+    this.ref.close();
+  }
+
+  private closeViewer() {
+    const viewer = this.viewer;
+    this.viewer = undefined;
+    if (viewer?.url) URL.revokeObjectURL(viewer.url);
+    viewer?.ref.close();
+  }
+
+  private active(generation: number) {
+    return (
+      !this.destroy.destroyed &&
+      generation === this.generation &&
+      this.user === this.account() &&
+      this.revision === this.secure.revision()
+    );
+  }
+
+  private visible(p: Pick<Media, 'messageId' | 'expires'>, now = chatNow()) {
+    return p.expires > now && !this.deleted.has(p.messageId);
+  }
+
+  private prune() {
+    clearTimeout(this.deadline);
+    const now = chatNow();
+    const available = this.photos().filter((p) => this.visible(p, now));
+    this.photos.set(available);
+    const urls = this.urls();
+    this.urls.set(
+      Object.fromEntries(available.flatMap((p) => (urls[p.path] ? [[p.path, urls[p.path]]] : []))),
+    );
+    if (this.viewer && !this.visible(this.viewer.media, now)) this.closeViewer();
+    const until = Math.min(...available.map((p) => p.expires)) - now;
+    if (Number.isFinite(until) && until > 0)
+      this.deadline = setTimeout(() => this.prune(), Math.min(until, 2_147_483_647));
+  }
+
+  private refresh(probeOldest = false) {
+    if (!this.user || !this.active(this.generation)) return;
+    this.refreshVersion++;
+    const ids = [
+      ...new Set([
+        ...this.photos().map((p) => p.messageId),
+        ...this.pendingRows.map((row) => row.id),
+      ]),
+    ].filter((id) => !this.deleted.has(id));
+    if (!ids.length) return;
+    const probe = probeOldest && ids.length > PAGE ? ids.at(-1) : undefined;
+    const refresh = this.revalidate(this.user, ids, this.generation, probe).finally(() => {
+      this.revalidations.delete(refresh);
+    });
+    this.revalidations.add(refresh);
+  }
+
+  private async revalidate(user: string, ids: string[], generation: number, probe?: string) {
+    try {
+      // Photos and pending rows are in newest-first order. A bulk clear
+      // removes a prefix of older messages, so check the last photo first.
+      if (probe) {
+        const rows = await this.chat.messageLifetimes(this.data.channelId, user, [probe]);
+        if (!this.active(generation) || rows.some((row) => !row.deleted_at)) return;
+      }
+      const rows = await this.chat.messageLifetimes(this.data.channelId, user, ids);
+      if (!this.active(generation)) return;
+      const now = chatNow();
+      const available = new Set(
+        rows.filter((row) => !row.deleted_at && this.expiration(row) > now).map((row) => row.id),
+      );
+      for (const id of ids) if (!available.has(id)) this.deleted.add(id);
+      this.prune();
+    } catch {
+      // A failed read cannot establish that a message was removed.
+    }
+  }
+
   protected async load(): Promise<void> {
+    if (this.loading() || !this.user) return;
+    const generation = this.generation;
+    const refreshVersion = this.refreshVersion;
     this.loading.set(true);
     this.failed.set(false);
     try {
-      const page = await this.chat.channelPhotos(this.data.channelId, PAGE, this.before);
+      const page = await this.chat.channelMediaMessages(this.data.channelId, PAGE, this.before);
+      if (!this.active(generation)) return;
+      this.pendingRows = page;
+      // A refresh during the page request could not check that page's IDs.
+      if (refreshVersion !== this.refreshVersion) this.refresh();
+      const items = await Promise.all(page.map((row) => this.mediaOf(row, this.user!)));
+      while (this.revalidations.size && this.active(generation))
+        await Promise.all(this.revalidations);
+      if (!this.active(generation)) return;
+      this.pendingRows = [];
       this.more.set(page.length === PAGE);
-      this.before = page.at(-1)?.created_at ?? this.before;
-      // Voice messages aren't media to look at.
-      const added = page.flatMap((m) => m.photos).filter((p) => p.kind !== 'audio');
-      this.photos.update((p) => [...p, ...added]);
-      const urls = await Promise.all(added.map((p) => this.chat.photoUrl(p.path)));
-      this.urls.update((u) => {
-        const next = { ...u };
-        added.forEach((p, i) => {
-          if (urls[i]) next[p.path] = urls[i];
+      const last = page.at(-1);
+      if (last) this.before = { id: last.id, created_at: last.created_at };
+      if (items.some((item) => item === null)) this.locked.set(true);
+      const added = items.flatMap((item) => item ?? []);
+      this.photos.update((previous) => [...previous, ...added]);
+      this.prune();
+
+      // Legacy thumbnails use signed links. Encrypted files are only downloaded
+      // and decrypted when a member opens one.
+      const legacyPhotos = added.filter((p) => !p.sealed && !p.poster && this.visible(p));
+      const urls = await Promise.all(legacyPhotos.map((p) => this.chat.photoUrl(p.path)));
+      if (!this.active(generation)) return;
+      this.urls.update((old) => {
+        const next = { ...old };
+        legacyPhotos.forEach((p, i) => {
+          if (urls[i] && this.visible(p)) next[p.path] = urls[i];
         });
         return next;
       });
     } catch {
-      this.failed.set(true);
+      if (this.active(generation)) this.failed.set(true);
     } finally {
-      this.loading.set(false);
+      if (this.active(generation)) {
+        this.pendingRows = [];
+        this.loading.set(false);
+      }
     }
   }
 
-  protected open(index: number): void {
-    const items: (ViewerItem | null)[] = this.photos().map((p) => {
-      const url = this.urls()[p.path];
-      if (!url) return null;
-      return p.kind === 'video' ? { video: url, poster: p.poster } : url;
-    });
-    const loaded = items.filter((u): u is ViewerItem => !!u);
-    if (!loaded.length) return;
-    // Index among the loaded ones (all are, unless a link failed).
-    const at = items.slice(0, index).filter(Boolean).length;
-    openPhotoViewer(this.dialog, loaded, at);
+  private expiration(row: Pick<Message, 'created_at' | 'expires_at'>) {
+    return Math.min(
+      row.expires_at ? Date.parse(row.expires_at) : Infinity,
+      this.data.expiresAt ? Date.parse(this.data.expiresAt) : Infinity,
+      this.data.direct ? Date.parse(row.created_at) + DAY : Infinity,
+    );
+  }
+
+  private async mediaOf(row: Message, user: string): Promise<Media[] | null> {
+    const expires = this.expiration(row);
+    const context = { messageId: row.id, expires };
+    if (row.deleted_at || !this.visible(context)) return [];
+    if (!isSealed(row)) {
+      return photosOf(row)
+        .filter((p) => p.kind !== 'audio')
+        .map((p) => ({ ...context, path: p.path, video: p.kind === 'video', poster: p.poster }));
+    }
+    try {
+      const content = await this.secure.open(user, row);
+      return content.files
+        .filter((file) => !file.mime.startsWith('audio/'))
+        .map((file) => ({
+          ...context,
+          path: file.path,
+          video: file.mime.startsWith('video/'),
+          poster: file.poster,
+          sealed: file,
+        }));
+    } catch {
+      return null;
+    }
+  }
+
+  protected async open(p: Media): Promise<void> {
+    if (this.opening() || !this.visible(p) || !this.user) return;
+    const generation = this.generation;
+    this.opening.set(true);
+    this.failed.set(false);
+    let blobUrl: string | undefined;
+    try {
+      let url: string | null;
+      if (p.sealed) {
+        const blob = await this.secure.download(this.user, p.sealed);
+        if (!this.active(generation) || !this.visible(p)) return;
+        url = blobUrl = URL.createObjectURL(blob);
+      } else {
+        url = this.urls()[p.path] ?? (await this.chat.photoUrl(p.path));
+      }
+      if (!this.active(generation) || !this.visible(p)) return;
+      if (!url) throw new Error('Attachment unavailable');
+      this.closeViewer();
+      const item: ViewerItem = p.video ? { video: url, poster: p.poster } : url;
+      const ref = openPhotoViewer(this.dialog, [item], 0);
+      if (!ref) return;
+      this.viewer = { ref, url: blobUrl, media: p };
+      blobUrl = undefined;
+      ref.afterClosed().subscribe(() => {
+        if (this.viewer?.ref !== ref) return;
+        if (this.viewer.url) URL.revokeObjectURL(this.viewer.url);
+        this.viewer = undefined;
+      });
+    } catch {
+      if (this.active(generation)) this.failed.set(true);
+    } finally {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (this.active(generation)) this.opening.set(false);
+    }
   }
 }

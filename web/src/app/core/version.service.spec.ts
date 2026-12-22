@@ -3,6 +3,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 import { VersionService } from './version.service';
+import { AuthService } from './auth.service';
 
 const seenKey = 'gg-seen-version';
 const notes = (version: string) => ({ version, date: null, items: ['Release ' + version] });
@@ -15,7 +16,12 @@ function setup(previous?: string) {
     setItem: (key: string, value: string) => values.set(key, value),
   });
   const open = vi.fn().mockReturnValue({ afterClosed: () => of(undefined) });
-  const injector = Injector.create({ providers: [{ provide: MatDialog, useValue: { open } }] });
+  const injector = Injector.create({
+    providers: [
+      { provide: MatDialog, useValue: { open } },
+      { provide: AuthService, useValue: { generation: () => 1 } },
+    ],
+  });
   const versions = runInInjectionContext(injector, () => new VersionService());
   const current = versions.version;
   const manifest = {

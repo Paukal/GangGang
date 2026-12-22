@@ -57,6 +57,7 @@ export class VoiceRecorder {
   readonly active = signal(false);
 
   private stream: MediaStream | null = null;
+  private generation = 0;
   private recorder: MediaRecorder | null = null;
   private audio: AudioContext | null = null;
   private chunks: Blob[] = [];
@@ -68,17 +69,40 @@ export class VoiceRecorder {
   onLimit: (() => void) | null = null;
 
   async start(): Promise<void> {
+    if (this.active()) return;
+    const generation = ++this.generation;
     this.format = voiceFormat();
     if (!this.format) throw new Error("This phone can't record voice messages here.");
     // Speech: keep the phone's voice processing (echo cancellation, noise suppression).
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (generation !== this.generation) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.stream = stream;
+    try {
+      this.begin(this.format.mimeType, stream);
+    } catch (error) {
+      this.release();
+      throw error;
+    }
+  }
+
+  private begin(mimeType: string, stream: MediaStream): void {
     this.chunks = [];
     this.levels = [];
-    this.recorder = new MediaRecorder(this.stream, {
-      mimeType: this.format.mimeType,
+    this.recorder = new MediaRecorder(stream, {
+      mimeType,
       audioBitsPerSecond: BITS,
     });
-    this.recorder.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
+    const chunks = this.chunks;
+    this.recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    // Permission revocation or a disconnected microphone can end recording
+    // without a user action. Explicit stop() installs its own completion handler.
+    const recorder = this.recorder;
+    recorder.onstop = () => {
+      if (this.recorder === recorder) this.release();
+    };
 
     // Level meter (and the waveform): loudness every 100 ms.
     let read: () => number = () => 0;
@@ -86,7 +110,7 @@ export class VoiceRecorder {
       this.audio = new AudioContext();
       const analyser = this.audio.createAnalyser();
       analyser.fftSize = 512;
-      this.audio.createMediaStreamSource(this.stream).connect(analyser);
+      this.audio.createMediaStreamSource(stream).connect(analyser);
       const buf = new Uint8Array(analyser.fftSize);
       read = () => {
         analyser.getByteTimeDomainData(buf);
@@ -116,11 +140,12 @@ export class VoiceRecorder {
   async stop(): Promise<VoiceClip | null> {
     const recorder = this.recorder;
     const format = this.format;
-    if (!recorder || !format) return null;
+    if (!recorder || !format || recorder.state === 'inactive') return null;
     const duration = Math.min(MAX_VOICE_SECONDS, (performance.now() - this.startedAt) / 1000);
     const stopped = new Promise<void>((resolve) => (recorder.onstop = () => resolve()));
-    if (recorder.state !== 'inactive') recorder.stop();
+    recorder.stop();
     await stopped;
+    if (this.recorder !== recorder) return null;
     const blob = new Blob(this.chunks, { type: format.mimeType.split(';')[0] });
     const peaks = toPeaks(this.levels);
     this.release();
@@ -129,6 +154,7 @@ export class VoiceRecorder {
   }
 
   cancel(): void {
+    this.generation++;
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.recorder.onstop = null;
       this.recorder.stop();

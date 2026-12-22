@@ -160,7 +160,7 @@ export class EventsPage {
     this.loadingPast.set(true);
     try {
       const current = more ? (this.past() ?? []) : [];
-      const page = await this.data.past(clubId, current.at(-1)?.starts_at);
+      const page = await this.data.past(clubId, current.at(-1));
       this.past.set([...current, ...page]);
       this.morePast.set(page.length === 20);
     } catch (e) {
