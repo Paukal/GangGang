@@ -22,10 +22,16 @@ function setup() {
   const close = vi.fn();
   const addTrack = vi.fn();
   const replaceTrack = vi.fn().mockResolvedValue(undefined);
+  const connections: PeerConnection[] = [];
   class PeerConnection {
+    constructor() {
+      connections.push(this);
+    }
+    connectionState = 'connected';
+    onconnectionstatechange?: () => void;
     addTrack = addTrack;
     close = close;
-    getSenders = () => [{ track: { kind: 'video' }, replaceTrack }];
+    getSenders = () => [{ track: { kind: 'video' }, replaceTrack, getParameters: () => ({}) }];
     addTransceiver = vi.fn();
     localDescription = { sdp: 'test description' };
     createOffer = async () => ({ type: 'offer', sdp: 'test description' });
@@ -33,10 +39,13 @@ function setup() {
   }
   vi.stubGlobal('RTCPeerConnection', PeerConnection);
   const stream = {
+    getAudioTracks: () => [{ enabled: true }],
     getTracks: () => [{ stop }],
     getVideoTracks: (): { stop: () => void }[] => [],
   };
-  const getUserMedia = vi.fn<() => Promise<typeof stream>>().mockResolvedValue(stream);
+  const getUserMedia = vi
+    .fn<() => Promise<Pick<typeof stream, 'getTracks' | 'getVideoTracks'>>>()
+    .mockResolvedValue(stream);
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: { getUserMedia },
@@ -72,6 +81,7 @@ function setup() {
   };
   return {
     calls,
+    connections,
     user,
     membership,
     data,
@@ -193,4 +203,102 @@ it('stops capture when call admission stalls and ignores the late reply', async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('keeps early media state without creating a peer and resends local state on connection', async () => {
+  const { calls, connections, data } = setup();
+  await calls.accept(call);
+  const [, , receive, status] = data.signals.mock.calls[0];
+  status(true);
+  receive({ type: 'media', from: 'bob', mic: false, cam: true });
+  expect(connections).toHaveLength(0);
+  receive({ type: 'join', from: 'bob' });
+  expect(calls.peers()[0]).toMatchObject({ mic: false, cam: true });
+  await vi.waitFor(() =>
+    expect(data.send).toHaveBeenCalledWith(call.id, expect.objectContaining({ type: 'offer' })),
+  );
+  data.send.mockClear();
+  connections[0].onconnectionstatechange!();
+  await vi.waitFor(() =>
+    expect(data.send).toHaveBeenCalledWith(call.id, { type: 'media', mic: true, cam: false }),
+  );
+});
+
+it('serializes media announcements and discards queued changes on hang-up', async () => {
+  const { calls, data } = setup();
+  await calls.accept(call);
+  const [, , , status] = data.signals.mock.calls[0];
+  let release!: () => void;
+  data.send
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));
+  status(true);
+  calls.toggleMic();
+  const updates = () => data.send.mock.calls.filter(([, signal]) => signal.type === 'media');
+  expect(updates()).toHaveLength(1);
+  let finish!: () => void;
+  data.send.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+  release();
+  await vi.waitFor(() => expect(updates()).toHaveLength(2));
+  expect(updates()[1][1]).toMatchObject({ mic: false });
+  calls.toggleMic();
+  calls.stopForSignOut();
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(updates()).toHaveLength(2);
+});
+
+it('keeps the replacement camera muted if the user switches it off mid-flip', async () => {
+  const { calls, data, getUserMedia, replaceTrack } = setup();
+  const old = { stop: vi.fn(), enabled: true, readyState: 'live' };
+  const replacement = { stop: vi.fn(), enabled: true, readyState: 'live' };
+  const tracks = [old];
+  const local = {
+    getTracks: () => tracks,
+    getVideoTracks: () => tracks,
+    removeTrack: (track: typeof old) => tracks.splice(tracks.indexOf(track), 1),
+    addTrack: (track: typeof old) => tracks.push(track),
+  };
+  vi.stubGlobal(
+    'MediaStream',
+    class {
+      getTracks = () => tracks;
+      getVideoTracks = () => tracks;
+    },
+  );
+  getUserMedia.mockResolvedValueOnce(local).mockResolvedValueOnce({
+    getVideoTracks: () => [replacement],
+    getTracks: () => [replacement],
+  });
+  await calls.accept({ ...call, video: true });
+  const [, , receive, status] = data.signals.mock.calls[0];
+  status(true);
+  receive({ type: 'join', from: 'bob' });
+  let finish!: () => void;
+  replaceTrack.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+  const flipping = calls.flipCam();
+  await vi.waitFor(() => expect(replaceTrack).toHaveBeenCalledOnce());
+  await calls.toggleCam();
+  expect(old.enabled).toBe(false);
+  expect(replacement.enabled).toBe(false);
+  finish();
+  await flipping;
+  expect(calls.local()?.getVideoTracks()[0]).toBe(replacement);
+  expect(replacement.enabled).toBe(false);
+  expect(calls.camOn()).toBe(false);
+  expect(old.stop).toHaveBeenCalledOnce();
+});
+
+it('allows just one camera switch while the browser is acquiring a camera', async () => {
+  const { calls, stream, begin, getUserMedia } = setup();
+  vi.spyOn(stream, 'getVideoTracks').mockReturnValue([{ stop: vi.fn() }]);
+  await begin();
+  let resolve!: (value: typeof stream) => void;
+  getUserMedia.mockReturnValue(new Promise((done) => (resolve = done)));
+  const first = calls.flipCam();
+  const second = calls.flipCam();
+  calls.stopForSignOut();
+  resolve(stream);
+  await Promise.all([first, second]);
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
 });

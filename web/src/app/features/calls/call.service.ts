@@ -115,7 +115,10 @@ export class CallService {
   private connectionTimeout: ReturnType<typeof setTimeout> | null = null;
   private heartbeatRunning = false;
   private readonly conns = new Map<string, Peer>();
-  private readonly pendingCameraStreams = new Set<MediaStream>();
+  private cameraChanging = false;
+  private pendingCamera: MediaStream | null = null;
+  private readonly earlyMedia = new Map<string, Pick<Peer, 'mic' | 'cam'>>();
+  private mediaUpdate: { queued: boolean } | null = null;
   private ice: RTCIceServer[] = [];
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private ringTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -441,7 +444,10 @@ export class CallService {
     const stream = this.local();
     if (!stream) return;
     if (this.camOn()) {
+      // A replacement may already be sending to some peers while replaceTrack
+      // is pending for others. Mute both cameras before returning to the UI.
       stream.getVideoTracks().forEach((t) => (t.enabled = false));
+      this.pendingCamera?.getVideoTracks().forEach((t) => (t.enabled = false));
       this.camOn.set(false);
       this.announceMedia();
       return;
@@ -454,7 +460,10 @@ export class CallService {
     const existing = stream.getVideoTracks()[0];
     if (existing && existing.readyState === 'live') {
       existing.enabled = true;
+      this.pendingCamera?.getVideoTracks().forEach((t) => (t.enabled = true));
     } else {
+      if (this.cameraChanging) return;
+      this.cameraChanging = true;
       try {
         const cam = await navigator.mediaDevices.getUserMedia({ video: this.videoConstraints() });
         if (this.local() !== stream || !this.current(generation)) {
@@ -470,8 +479,10 @@ export class CallService {
           void this.offer(userId, peer);
         }
       } catch (e) {
-        this.notify.error(e, 'Could not turn the camera on.');
+        if (this.current(generation)) this.notify.error(e, 'Could not turn the camera on.');
         return;
+      } finally {
+        if (this.generation === generation) this.cameraChanging = false;
       }
     }
     this.camOn.set(true);
@@ -482,7 +493,8 @@ export class CallService {
   async flipCam(): Promise<void> {
     const stream = this.local();
     const old = stream?.getVideoTracks()[0];
-    if (!stream || !old) return;
+    if (!stream || !old || this.cameraChanging) return;
+    this.cameraChanging = true;
     const facing = this.facing() === 'user' ? 'environment' : 'user';
     const generation = this.generation;
     let cam: MediaStream | undefined;
@@ -494,7 +506,7 @@ export class CallService {
         cam.getTracks().forEach((track) => track.stop());
         return;
       }
-      this.pendingCameraStreams.add(cam);
+      this.pendingCamera = cam;
       const track = cam.getVideoTracks()[0];
       track.enabled = this.camOn();
       for (const peer of this.conns.values()) {
@@ -503,17 +515,21 @@ export class CallService {
         if (!this.current(generation)) return;
         void this.applyQuality();
       }
+      track.enabled = this.camOn();
       stream.removeTrack(old);
       old.stop();
       stream.addTrack(track);
       this.local.set(new MediaStream(stream.getTracks()));
       this.facing.set(facing);
-      this.pendingCameraStreams.delete(cam);
+      this.pendingCamera = null;
     } catch (e) {
       if (this.current(generation)) this.notify.error(e, 'Could not switch the camera.');
     } finally {
-      if (cam && this.pendingCameraStreams.delete(cam))
+      if (this.generation === generation) this.cameraChanging = false;
+      if (cam && this.pendingCamera === cam) {
+        this.pendingCamera = null;
         cam.getTracks().forEach((track) => track.stop());
+      }
     }
   }
 
@@ -566,8 +582,25 @@ export class CallService {
       void this.data.send(call.id, signal).catch(() => {});
   }
 
-  private announceMedia(): void {
-    this.send({ type: 'media', mic: this.micOn(), cam: this.camOn() });
+  private announceMedia(generation = this.generation): void {
+    const call = this.call();
+    if (!call || !this.signalingReady || !this.current(generation)) return;
+    // The relay uses separate HTTP requests. Send one at a time so an old
+    // mute state cannot arrive after a newer one. Coalesce rapid toggles.
+    if (this.mediaUpdate) {
+      this.mediaUpdate.queued = true;
+      return;
+    }
+    const update = { queued: false };
+    this.mediaUpdate = update;
+    void this.data
+      .send(call.id, { type: 'media', mic: this.micOn(), cam: this.camOn() })
+      .catch(() => {})
+      .finally(() => {
+        if (this.mediaUpdate !== update) return;
+        this.mediaUpdate = null;
+        if (update.queued) this.announceMedia(generation);
+      });
   }
 
   // -- Connecting --------------------------------------------------------------------------------
@@ -646,7 +679,7 @@ export class CallService {
         this.dropPeer(s.from, false);
         const peer = this.createPeer(s.from);
         await this.offer(s.from, peer);
-        this.announceMedia();
+        this.announceMedia(generation);
         break;
       }
       case 'offer': {
@@ -678,13 +711,18 @@ export class CallService {
       }
       case 'media': {
         const peer = this.conns.get(s.from);
-        if (!peer) return;
+        if (!peer) {
+          // A media update can beat the join/offer. It must not open a peer.
+          this.earlyMedia.set(s.from, { mic: s.mic, cam: s.cam });
+          return;
+        }
         peer.mic = s.mic;
         peer.cam = s.cam;
         this.refresh();
         break;
       }
       case 'bye': {
+        this.earlyMedia.delete(s.from);
         this.dropPeer(s.from);
         break;
       }
@@ -697,11 +735,13 @@ export class CallService {
 
   private createPeer(userId: string): Peer {
     const pc = new RTCPeerConnection({ iceServers: this.ice });
+    const media = this.earlyMedia.get(userId);
+    this.earlyMedia.delete(userId);
     const peer: Peer = {
       pc,
       stream: null,
-      mic: true,
-      cam: false,
+      mic: media?.mic ?? true,
+      cam: media?.cam ?? false,
       state: 'connecting',
       pendingIce: [],
       makingOffer: false,
@@ -728,6 +768,7 @@ export class CallService {
       if (st === 'connected') {
         peer.state = 'connected';
         this.onConnected();
+        this.announceMedia(generation);
       } else if (st === 'disconnected') {
         peer.state = 'reconnecting';
       } else if (st === 'failed') {
@@ -858,10 +899,11 @@ export class CallService {
     this.ringer.stop();
     void this.wakeLock?.release().catch(() => undefined);
     this.wakeLock = null;
-    for (const stream of this.pendingCameraStreams) {
-      stream.getTracks().forEach((track) => track.stop());
-    }
-    this.pendingCameraStreams.clear();
+    this.mediaUpdate = null;
+    this.earlyMedia.clear();
+    this.cameraChanging = false;
+    this.pendingCamera?.getTracks().forEach((track) => track.stop());
+    this.pendingCamera = null;
     this.stopMedia();
     const was = this.call();
     this.call.set(null);
