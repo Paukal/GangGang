@@ -50,15 +50,20 @@ export class VersionService {
    */
   async whatsNewOnOpen(): Promise<void> {
     const seen = localStorage.getItem(SEEN_KEY);
-    localStorage.setItem(SEEN_KEY, this.version);
     // First time on this phone: nothing to compare with.
-    if (!seen || !isNewer(this.version, seen)) return;
+    if (!seen) {
+      localStorage.setItem(SEEN_KEY, this.version);
+      return;
+    }
+    if (!isNewer(this.version, seen)) return;
     const info = await this.fetchInfo();
-    const entries = (info?.changelog ?? []).filter(
+    // An offline launch or stale deployment manifest should retry on the next open.
+    if (!info?.changelog?.some((entry) => entry.version === this.version)) return;
+    const entries = info.changelog.filter(
       (e) => e.items.length && isNewer(e.version, seen) && !isNewer(e.version, this.version),
     );
     if (!entries.length) return;
-    await this.showWhatsNew(entries);
+    await this.showWhatsNew(entries, seen);
   }
 
   /** Recent changes, newest first (Profile → What's new). */
@@ -68,9 +73,12 @@ export class VersionService {
     if (entries.length) await this.showWhatsNew(entries);
   }
 
-  private async showWhatsNew(entries: ChangelogEntry[]): Promise<void> {
+  private async showWhatsNew(entries: ChangelogEntry[], since?: string): Promise<void> {
     const { WhatsNewDialog } = await import('../shared/ui/whats-new.dialog');
+    // Another tab may already have shown these notes while we loaded the dialog.
+    if (since && localStorage.getItem(SEEN_KEY) !== since) return;
     const ref = this.dialog.open(WhatsNewDialog, { data: entries, maxWidth: '440px' });
+    if (since) localStorage.setItem(SEEN_KEY, this.version);
     await new Promise<void>((resolve) => ref.afterClosed().subscribe(() => resolve()));
   }
 }

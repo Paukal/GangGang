@@ -20,6 +20,7 @@ import {
 import { ChatData, type ScheduledMessage } from './chat.data';
 
 interface ScheduleData {
+  senderId: string;
   channelId: string;
   /** The text in the message box (empty: only the list of scheduled messages). */
   body: string;
@@ -34,6 +35,7 @@ interface ScheduleData {
     <h2 mat-dialog-title>{{ data.body ? 'Schedule message' : 'Scheduled messages' }}</h2>
     <mat-dialog-content>
       @if (data.body) {
+        <p>Scheduled messages aren’t encrypted.</p>
         <p class="quote">{{ data.body }}</p>
         <div class="quick">
           @for (q of quick(); track q.label) {
@@ -201,7 +203,7 @@ export class ScheduleDialog {
 
   private async load(): Promise<void> {
     try {
-      this.list.set(await this.chat.scheduled(this.data.channelId));
+      this.list.set(await this.chat.scheduled(this.data.channelId, this.data.senderId));
     } catch (e) {
       console.warn(e);
     }
@@ -227,6 +229,7 @@ export class ScheduleDialog {
     this.busy.set(true);
     try {
       await this.chat.schedule(
+        this.data.senderId,
         this.data.channelId,
         this.data.body,
         new Date(at),
@@ -243,7 +246,7 @@ export class ScheduleDialog {
 
   protected async cancel(s: ScheduledMessage): Promise<void> {
     try {
-      await this.chat.cancelScheduled(s.id);
+      await this.chat.cancelScheduled(s.id, this.data.senderId);
       this.list.update((l) => l.filter((x) => x.id !== s.id));
     } catch (e) {
       this.notify.error(e, 'Could not cancel it.');

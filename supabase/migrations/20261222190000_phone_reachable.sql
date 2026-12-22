@@ -38,6 +38,14 @@ begin
   if v_t.token_hash is null then
     raise exception 'This button has expired' using errcode = 'P0001';
   end if;
+  if v_t.action = 'dismiss' then
+    -- Claim the token before applying the action. The claim rolls back on error.
+    update public.push_action_tokens set used_at = now()
+     where token_hash = v_t.token_hash and used_at is null;
+    if not found then
+      raise exception 'This button has expired' using errcode = 'P0001';
+    end if;
+  end if;
   v_old := public.act_as_user(v_t.user_id);
   begin
     case v_t.action
@@ -60,7 +68,9 @@ begin
     raise;
   end;
   perform public.stop_acting(v_old);
-  update public.push_action_tokens set used_at = now() where token_hash = v_t.token_hash;
+  if v_t.action <> 'dismiss' then
+    update public.push_action_tokens set used_at = now() where token_hash = v_t.token_hash;
+  end if;
   return jsonb_build_object('ok', true, 'action', v_t.action);
 end;
 $function$;

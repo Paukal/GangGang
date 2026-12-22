@@ -2969,6 +2969,7 @@ export type Database = {
         };
       };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
+      chat_server_time: { Args: Record<PropertyKey, never>; Returns: string };
       chat_unread_for: { Args: { p_channel_id: string; p_user_id: string }; Returns: number };
       chat_unread_lines: {
         Args: { p_channel_id: string; p_direct: boolean; p_latest: string; p_user_id: string };
@@ -3781,6 +3782,49 @@ export type Database = {
           p_body: string;
           p_channel_id: string;
           p_client_id?: string;
+          p_expires_in?: number;
+          p_forwarded?: boolean;
+          p_mentions?: string[];
+          p_photos?: Json;
+          p_reply_to?: string;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
+      send_message_before: {
+        Args: {
+          p_body: string;
+          p_channel_id: string;
+          p_client_id?: string;
+          p_deadline: string;
           p_expires_in?: number;
           p_forwarded?: boolean;
           p_mentions?: string[];

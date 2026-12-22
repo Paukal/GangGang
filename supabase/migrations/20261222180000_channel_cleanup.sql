@@ -207,9 +207,14 @@ AS $function$
                          and m.sender_id is distinct from (select auth.uid())
                          and m.created_at > coalesce(rs.last_read_at, me.created_at))
                     then 1 else 0 end as unread,
-           (select jsonb_build_object('body', left(m.body, 140), 'kind', m.kind, 'created_at', m.created_at,
+           (select jsonb_build_object('body', case
+                                        when m.expires_at is not null or (m.body ~ '^ggenc1\.[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$')
+                                          then public.message_preview(m)
+                                        else left(m.body, 140) end,
+                                      'kind', m.kind, 'created_at', m.created_at,
                                       'deleted', m.deleted_at is not null, 'sender_id', m.sender_id,
-                                      'media', case when m.location is not null then 'location'
+                                      'media', case when m.expires_at is not null then null
+                                                    when m.location is not null then 'location'
                                                     when m.photos @> '[{"kind":"audio"}]' then 'audio'
                                                     when m.photos @> '[{"kind":"video"}]' then 'video'
                                                     when jsonb_array_length(m.photos) > 0 then 'photo' end,
