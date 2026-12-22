@@ -41,6 +41,13 @@ describe('chat clock', () => {
     },
   );
 
+  it('expires timers after an offline sleep that pauses the monotonic clock', async () => {
+    const deadline = chatNow() + 60000;
+    vi.setSystemTime(Date.now() + 600000);
+    await syncChatClock({} as AppSupabaseClient);
+    expect(chatNow()).toBeGreaterThan(deadline);
+  });
+
   it('ignores a slow response, extreme skew and a missing clock RPC', async () => {
     await syncChatClock(server(Date.now() + 60000, 4000));
     expect(chatNow()).toBe(Date.now());
