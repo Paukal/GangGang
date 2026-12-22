@@ -35,6 +35,7 @@ async function setup() {
   const chat = {
     channelBySlug: async () => ({ id: 'room', club_id: 'club', slug: 'general' }),
     messages: empty,
+    refreshClock: async () => {},
     myReadAt: async () => null,
     voicePlays: async () => new Map(),
     scheduled: empty,

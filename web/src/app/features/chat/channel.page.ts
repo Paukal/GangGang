@@ -2145,7 +2145,11 @@ export class ChannelPage {
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         const id = this.channel()?.id;
-        if (id) void this.backfill(id);
+        if (id) {
+          // Some mobile browsers pause the monotonic clock while asleep.
+          void this.data.refreshClock().then(() => this.tick.set(chatNow()));
+          void this.backfill(id);
+        }
         this.readRequests.next();
         this.resendWaiting();
       }

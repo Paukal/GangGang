@@ -150,6 +150,10 @@ export class ChatData {
     return (data ?? []) as unknown as ChannelOverview[];
   }
 
+  refreshClock(): Promise<void> {
+    return syncChatClock(this.supabase);
+  }
+
   async channelBySlug(clubId: string, slug: string): Promise<Channel | null> {
     const [{ data, error }] = await Promise.all([
       this.supabase
@@ -158,7 +162,7 @@ export class ChatData {
         .eq('club_id', clubId)
         .eq('slug', slug)
         .maybeSingle(),
-      syncChatClock(this.supabase),
+      this.refreshClock(),
     ]);
     if (error) throw error;
     return data;
