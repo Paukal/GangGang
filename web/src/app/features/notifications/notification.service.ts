@@ -3,7 +3,7 @@ import { isIos, isStandalone } from '../../core/install.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SwPush } from '@angular/service-worker';
 import { Router } from '@angular/router';
-import { Subscription, debounceTime, firstValueFrom } from 'rxjs';
+import { Subscription, debounceTime, firstValueFrom, timeout } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
@@ -235,8 +235,12 @@ export class NotificationService {
   async forgetDevice(): Promise<void> {
     if (!this.swPush.isEnabled) return;
     try {
-      const sub = await firstValueFrom(this.swPush.subscription);
-      if (sub) await this.data.deleteSubscription(sub.endpoint);
+      // A browser may advertise workers without ever registering one.
+      // Sign-out still needs to finish in that case.
+      const user = this.auth.user()?.id;
+      const sub = await firstValueFrom(this.swPush.subscription.pipe(timeout(2000)));
+      if (sub && user && this.auth.user()?.id === user)
+        await this.data.deleteSubscription(sub.endpoint, AbortSignal.timeout(3000));
     } catch {
       // Signing out must not fail because of this.
     }

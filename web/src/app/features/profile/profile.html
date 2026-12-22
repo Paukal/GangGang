@@ -183,7 +183,7 @@
     }
   </mat-nav-list>
   <mat-action-list class="signout">
-    <button mat-list-item type="button" (click)="signOut()">
+    <button mat-list-item type="button" (click)="signOut()" [disabled]="signOutService.busy()">
       <mat-icon matListItemIcon>logout</mat-icon>
       <span matListItemTitle>Sign out</span>
     </button>

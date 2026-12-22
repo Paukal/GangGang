@@ -1,3 +1,5 @@
+import { DeliveryService } from './delivery.service';
+import { deliveryVault } from './delivery-vault';
 import { closeOtherPreviews } from '../../core/preview-settings';
 import { chatNow } from './chat-clock';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
@@ -25,7 +27,17 @@ export interface KeyStatus {
   expected: string | null;
   unlocked: boolean;
   fingerprint: string | null;
-  peers: { user: string; fingerprint: string | null; verified: boolean; changed: boolean }[];
+  peers: {
+    user: string;
+    fingerprint: string | null;
+    verified: boolean;
+    changed: boolean;
+    needsDevice?: boolean;
+  }[];
+}
+
+export function canReceive(peer: KeyStatus['peers'][number]): boolean {
+  return !!peer.fingerprint && !peer.needsDevice;
 }
 
 export interface MediaInput {
@@ -88,6 +100,31 @@ type Directory = Record<string, PublicKeys | null>;
 type Backup = { keys: PublicKeys; backup: string };
 type LocalRecovery = { print: string; wrapped: string };
 type FirstKey = LocalRecovery & { identity: Identity; backup: string };
+export interface LocalChatKeyState {
+  generation: number;
+  hasKeys: boolean;
+  recoveryPending: boolean;
+  setupPending: boolean;
+  earlierKeys: boolean;
+}
+type SignedOutSession = { id: string; mayEnroll: boolean };
+
+function readLocalKeyState(store: IDBObjectStore, user: string) {
+  const generation = store.get(['generation', user]);
+  const identities = store.get(['identity', user]);
+  const setup = store.get(['enrollment', user]);
+  const recovery = store.get(['recovery', user]);
+  return {
+    last: recovery,
+    result: (): LocalChatKeyState => ({
+      generation: generation.result ?? 0,
+      hasKeys: !!identities.result?.length || !!setup.result,
+      recoveryPending: !!recovery.result,
+      setupPending: !!setup.result,
+      earlierKeys: (identities.result?.length ?? 0) > 1,
+    }),
+  };
+}
 // Identities belong to accounts. First use records continuity, never verification.
 const pinId = (user: string, peer: string) => ['peer', user, peer];
 const verifiedId = (user: string, peer: string) => ['verified', user, peer];
@@ -202,20 +239,50 @@ export class ChatKeyStore {
     });
   }
 
-  // Advance the generation even if the key is already absent, so a pending
-  // restore in another tab cannot put it back after Forget completes.
-  async forgetIdentity(user: string) {
+  async localKeyState(user: string): Promise<LocalChatKeyState> {
+    let result!: () => LocalChatKeyState;
+    await this.request('readonly', (store) => {
+      const state = readLocalKeyState(store, user);
+      result = state.result;
+      return state.last;
+    });
+    return result();
+  }
+
+  // Advance the generation even when the key is absent. A pending restore
+  // in another tab cannot put it back after Forget completes.
+  async forgetIdentity(user: string, expected?: LocalChatKeyState, sessionId?: string | null) {
+    let cleared = false;
     await this.request('readwrite', (store) => {
       const key = ['generation', user];
-      const version = store.get(key);
-      version.onsuccess = () => {
-        store.put((version.result ?? 0) + 1, key);
+      const fenceKey = ['signed-out-session', user];
+      const previousFence = store.get(fenceKey);
+      const device = store.get(['delivery', user, 'device']);
+      const state = readLocalKeyState(store, user);
+      state.last.onsuccess = () => {
+        const current = state.result();
+        if (expected && JSON.stringify(current) !== JSON.stringify(expected)) return;
+        store.put(current.generation + 1, key);
         store.delete(['identity', user]);
         store.delete(['enrollment', user]);
         store.delete(['recovery', user]);
+        store.delete(IDBKeyRange.bound(['delivery', user], ['delivery', user, []]));
+        // Retain only the public device ID to retry removal after an offline logout.
+        if (device.result?.id) store.put(true, ['unregister', user, device.result.id]);
+        if (sessionId)
+          store.put(
+            {
+              id: sessionId,
+              mayEnroll: current.generation === 0 || previousFence.result?.mayEnroll === true,
+            } satisfies SignedOutSession,
+            fenceKey,
+          );
+        else store.delete(fenceKey);
+        cleared = true;
       };
-      return version;
+      return state.last;
     });
+    return cleared;
   }
 
   async deleteMatching(key: string[], expected: string) {
@@ -273,6 +340,7 @@ export class SealedChatService {
   private readonly data = inject(ChatData);
   private readonly db = inject(SUPABASE);
   private readonly store = inject(ChatKeyStore);
+  private readonly delivery = inject(DeliveryService);
   readonly revision = signal(0);
   readonly recoveryRevision = signal(0);
   private readonly enrolling = new Map<string, Promise<void>>();
@@ -387,8 +455,12 @@ export class SealedChatService {
         throw new Error('Local chat keys changed. Refresh first.');
     };
     const generation = (await this.store.get<number>(['generation', user])) ?? 0;
+    const fence = generation
+      ? await this.store.get<SignedOutSession>(['signed-out-session', user])
+      : undefined;
+    if (fence && (await this.auth.chatSessionId()) === fence.id) throw new ChatSessionChanged();
     checkCurrent();
-    return { generation, checkCurrent };
+    return { generation, canEnroll: !generation || !!fence?.mayEnroll, checkCurrent };
   }
 
   /** First registration only. New devices must restore an existing account key. */
@@ -401,9 +473,9 @@ export class SealedChatService {
   }
 
   private async enroll(user: string) {
-    const { generation, checkCurrent } = await this.identityGuard(user);
+    const { generation, canEnroll, checkCurrent } = await this.identityGuard(user);
     // An explicit Forget is never an invitation to register another identity.
-    if (generation || (await this.identity(user))) return;
+    if (!canEnroll || (await this.identity(user))) return;
     let published = await this.backup(user);
     let first = await this.store.get<FirstKey>(['enrollment', user]);
     checkCurrent();
@@ -584,9 +656,19 @@ export class SealedChatService {
     this.changed();
   }
 
-  async forget(user: string) {
+  async localKeyState(user: string) {
     this.check(user);
-    await this.store.forgetIdentity(user);
+    const state = await this.store.localKeyState(user);
+    this.check(user);
+    return state;
+  }
+
+  async forget(user: string, expected?: LocalChatKeyState): Promise<boolean> {
+    this.check(user);
+    const sessionId = expected ? await this.auth.chatSessionId() : null;
+    this.check(user);
+    const cleared = await this.store.forgetIdentity(user, expected, sessionId);
+    if (expected && !cleared) return false;
     purgeAccountLegacyDrafts(user);
     try {
       sessionStorage.removeItem('gg-live:' + user);
@@ -595,6 +677,9 @@ export class SealedChatService {
     }
     this.changed();
     await closeOtherPreviews();
+    // Always remove the private material, even if the device is offline.
+    if (typeof indexedDB !== 'undefined') await this.delivery.removeRetired(user).catch(() => {});
+    return true;
   }
 
   async hasLocalKeys(user: string): Promise<boolean> {
@@ -622,6 +707,13 @@ export class SealedChatService {
     const local = own ? await fingerprint(user, own.keys) : null;
     const registered = directory[user];
     const unlocked = !!registered && local === (await fingerprint(user, registered));
+    // A public account key can outlive every enrolled browser. Surface
+    // missing devices through the existing missing-recipient UI. A failed
+    // lookup never permits silently omitting anyone from the audience.
+    const availability =
+      unlocked && Object.keys(directory).some((id) => id !== user && directory[id])
+        ? await this.delivery.availability(user, channel, token).catch(() => null)
+        : null;
     const previous = this.directories.get(user + ':' + channel);
     // A departed sender can be absent even on the first inspection.
     let learned = !previous || Object.keys(previous).some((id) => !Object.hasOwn(directory, id));
@@ -649,7 +741,14 @@ export class SealedChatService {
             !!print &&
             !changed &&
             (await this.store.get<string>(verifiedId(user, peer))) === print;
-          return { user: peer, fingerprint: print, verified, changed };
+          const needsDevice = !!print && availability?.[peer] === false;
+          return {
+            user: peer,
+            fingerprint: print,
+            verified,
+            changed,
+            ...(needsDevice ? { needsDevice } : {}),
+          };
         }),
     );
     this.check(user);
@@ -703,7 +802,7 @@ export class SealedChatService {
     const { fingerprint } = await import('./sealed.crypto');
     const roster: Roster = Object.create(null);
     for (const [id, keys] of Object.entries(directory)) {
-      if (!keys) continue;
+      if (!keys || status.peers.some((p) => p.user === id && p.needsDevice)) continue;
       const pin =
         user === id ? identity.keys : await this.store.current<PublicKeys>(pinId(user, id));
       if (!pin || (await fingerprint(id, pin)) !== (await fingerprint(id, keys)))
@@ -723,7 +822,7 @@ export class SealedChatService {
     size: number | null,
     timer: number | null,
     status: KeyStatus,
-    options: MessageOptions = {},
+    options: MessageOptions & { queueOffline?: boolean } = {},
   ): Promise<SealedPayload> {
     if (
       containsChatKey(text) ||
@@ -733,7 +832,7 @@ export class SealedChatService {
       throw new Error('Invalid message');
     const user = binding.sender_id;
     const { identity, roster, directory } = await this.recipients(user, binding.channel_id, status);
-    const { sealMessage, sealFile } = await import('./sealed.crypto');
+    const { sealFile } = await import('./sealed.crypto');
     const files: FileInfo[] = [];
     const encrypted: Blob[] = [];
     for (const [index, pick] of media.entries()) {
@@ -783,9 +882,33 @@ export class SealedChatService {
         ),
       ),
     );
-    const content = { ...options, text, files, size, audience };
+    const { queueOffline: _local, ...messageOptions } = options;
+    const content = { ...messageOptions, text, files, size, audience };
     validateContent(content, binding);
-    const sealed = await sealMessage(identity, roster, binding, content);
+    // During an outage, save a distinct self-only local draft. It is
+    // converted to a delivery envelope before the send RPC, never uploaded.
+    let sealed: string;
+    try {
+      sealed = await this.delivery.seal(identity, roster, directory, binding, content, timer);
+    } catch (e) {
+      const { status: responseStatus, code } = (e ?? {}) as { status?: number; code?: string };
+      if (
+        !options.queueOffline ||
+        code ||
+        !(
+          responseStatus === 0 ||
+          responseStatus === 408 ||
+          (responseStatus ?? 0) >= 500 ||
+          (typeof navigator !== 'undefined' && !navigator.onLine)
+        )
+      )
+        throw e;
+      const { sealMessage } = await import('./sealed.crypto');
+      this.check(user);
+      sealed =
+        'local:' + (await sealMessage(identity, { [user]: identity.keys }, binding, content));
+    }
+
     this.check(user);
     const expires = Date.now() + (timer ?? 3 * 86400) * 1000;
     await Promise.all(
@@ -804,6 +927,7 @@ export class SealedChatService {
 
   releaseUploads(row: Message) {
     if (!row.sender_id || !row.client_id || !isSealed(row)) return;
+    void this.store.delete(['delivery', row.sender_id, 'queued', row.client_id]).catch(() => {});
     const paths = (row.payload as unknown as SealedPayload).paths;
     if (!Array.isArray(paths)) return;
     for (const path of paths) {
@@ -982,10 +1106,68 @@ export class SealedChatService {
     throw new Error('Cannot open this draft');
   }
 
+  private async prepareQueued(row: Message, directory: Directory) {
+    const user = row.sender_id!,
+      client = row.client_id!;
+    const key = ['delivery', user, 'queued', client];
+    const current = await this.store.get<{ sealed: string }>(key);
+    if (current) return current.sealed;
+    const { generation, checkCurrent } = await this.identityGuard(user);
+    const identity = await this.identity(user);
+    if (!identity) throw new ChatSessionChanged();
+    const content = await this.open(user, row);
+    const roster: Roster = Object.create(null);
+    const { fingerprint } = await import('./sealed.crypto');
+    for (const [id, keys] of Object.entries(directory)) {
+      if (!keys || !Object.hasOwn(content.audience ?? {}, id)) continue;
+      const pin =
+        id === user ? identity.keys : await this.store.current<PublicKeys>(pinId(user, id));
+      const print = await fingerprint(id, keys);
+      if (!pin || (await fingerprint(id, pin)) !== print || content.audience?.[id] !== print)
+        throw new Error('Review chat keys');
+      roster[id] = keys;
+    }
+    if (!roster[user] || Object.keys(roster).length !== Object.keys(content.audience ?? {}).length)
+      throw new Error('Review chat audience');
+    const binding = {
+      channel_id: row.channel_id,
+      sender_id: user,
+      client_id: client,
+      reply_to: row.reply_to,
+    };
+    const sealed = await this.delivery.seal(
+      identity,
+      roster,
+      directory,
+      binding,
+      content,
+      row.expires_at
+        ? Math.max(1, (Date.parse(row.expires_at) - Date.parse(row.created_at)) / 1000)
+        : null,
+    );
+    checkCurrent();
+    // Publish one winner across tabs before the first network send.
+    await this.store.putIfMissing(key, { sealed, expires: Date.now() + 3 * 86400000 }, () => {
+      try {
+        checkCurrent();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const winner = await this.store.get<{ sealed: string }>(key);
+    checkCurrent();
+    if (!winner || ((await this.store.get<number>(['generation', user])) ?? 0) !== generation)
+      throw new ChatSessionChanged();
+    return winner.sealed;
+  }
+
   async deliver(row: Message, stillQueued?: () => boolean): Promise<Message | null> {
     if (!isSealed(row) || !row.sender_id || !row.client_id)
       throw new Error('Expected encrypted message');
     const { sealed, roster, paths, deadline } = row.payload as unknown as SealedPayload;
+    if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
+    const wire = sealed.startsWith('local:') ? await this.prepareQueued(row, roster) : sealed;
     const token = await this.authorization(row.sender_id);
     if (stillQueued && !stillQueued()) return null;
     if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
@@ -993,7 +1175,7 @@ export class SealedChatService {
       .rpc('send_sealed_message', {
         p_channel_id: row.channel_id,
         p_client_id: row.client_id,
-        p_envelope: sealed,
+        p_envelope: wire,
         p_roster: roster as unknown as Json,
         p_deadline: new Date(deadline).toISOString(),
         p_paths: paths,
@@ -1040,6 +1222,8 @@ export class SealedChatService {
     if (reply_to && original !== reply_to) throw new Error('Reply mismatch');
     const binding = { sender_id, client_id, channel_id, reply_to: original };
     const { openMessage } = await import('./sealed.crypto');
+    const { openDelivery, usesDeliveryKeys } = await import('./delivery.crypto');
+    const pending = sender_id === user && sealed.startsWith('local:');
     // Never present a message verified under a retired key as a current one.
     // created_at is server metadata. The previous-key warning is essential.
     const created = Date.parse(row.created_at);
@@ -1052,7 +1236,23 @@ export class SealedChatService {
       for (const pin of senders) {
         if (pin.retired && !(created <= pin.retired)) continue;
         try {
-          const opened = (await openMessage(own.value, user, pin.value, binding, sealed)) as Opened;
+          const opened = (await (!pending && usesDeliveryKeys(sealed)
+            ? openDelivery(
+                own.value,
+                user,
+                pin.value,
+                binding,
+                sealed,
+                deliveryVault,
+                row.expires_at && row.id !== client_id ? Date.parse(row.expires_at) : undefined,
+              )
+            : openMessage(
+                own.value,
+                user,
+                pin.value,
+                binding,
+                pending ? sealed.slice(6) : sealed,
+              ))) as Opened;
           content = {
             ...opened,
             earlierKey: !!(own.retired || pin.retired),
@@ -1133,7 +1333,7 @@ export class SealedChatService {
       throw new Error('Invalid message');
     const status = await this.inspect(user, row.channel_id);
     const { identity, roster, directory } = await this.recipients(user, row.channel_id, status);
-    const { fingerprint, sealMessage } = await import('./sealed.crypto');
+    const { fingerprint } = await import('./sealed.crypto');
     const audience: Record<string, string> = Object.create(null);
     for (const [id, keys] of Object.entries(roster)) {
       if (!Object.hasOwn(prior.audience, id)) {
@@ -1146,6 +1346,10 @@ export class SealedChatService {
       audience[id] = print;
     }
     if (!roster[user]) throw new Error('Check your chat key.');
+    if (status.peers.some((p) => p.needsDevice && Object.hasOwn(prior.audience!, p.user)))
+      throw Object.assign(new Error('Wait for a recipient to refresh their keys.'), {
+        code: 'P7505',
+      });
     const version = prior.version ?? 0;
     const binding = {
       sender_id: user,
@@ -1164,7 +1368,14 @@ export class SealedChatService {
       location: live ? change : undefined,
     };
     validateContent(content, binding);
-    const sealed = await sealMessage(identity, roster, binding, content);
+    const sealed = await this.delivery.seal(
+      identity,
+      roster,
+      directory,
+      binding,
+      content,
+      row.expires_at ? Math.max(1, (Date.parse(row.expires_at) - chatNow()) / 1000) : null,
+    );
     const token = await this.authorization(user);
     if (!active() || revision !== this.revision()) throw new ChatSessionChanged();
     const {

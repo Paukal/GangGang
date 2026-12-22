@@ -78,7 +78,8 @@ export interface ChatKeysData {
             <h3>Save your recovery code</h3>
             <p>
               Save the code in a password manager before you change phones or clear this browser.
-              Without it, you could lose access to your chats.
+              Without it, you could lose access to your chats. New devices won’t have your earlier
+              forward-secret messages.
             </p>
             @if (revealedCode(); as code) {
               <p>Keep your recovery code private.</p>
@@ -131,7 +132,10 @@ export interface ChatKeysData {
           </p>
         } @else if (keys.registered) {
           <h3>Restore your chat key on this device</h3>
-          <p>Enter the recovery code you saved when you set up your chat key.</p>
+          <p>
+            Enter the recovery code you saved when you set up your chat key. Messages protected by
+            one-use keys stay on the devices that received them.
+          </p>
           <form [formGroup]="restoreForm" (ngSubmit)="restoreKey()">
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Recovery code</mat-label>
@@ -179,6 +183,11 @@ export interface ChatKeysData {
             @for (peer of keys.peers; track peer.user) {
               <li>
                 <strong>{{ data.nameOf?.(peer.user) }}</strong>
+                @if (peer.needsDevice) {
+                  <p class="peer-state">
+                    Needs to reopen GG with chat keys · Can’t read new messages
+                  </p>
+                }
                 @if (peer.fingerprint; as fingerprint) {
                   <code>{{ fingerprint }}</code>
                   @if (peer.verified && !peer.changed) {
@@ -469,7 +478,7 @@ export class ChatKeysDialog {
       const confirmed = await confirmAction(this.dialog, {
         title: 'Forget chat keys on this device?',
         message:
-          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.' +
+          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You may lose access to unread messages on this device. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.' +
           (this.status()?.recoveryPending || this.status()?.setupPending || !this.status()
             ? ' Your recovery code is still unsaved on this browser. Forgetting the keys also erases this copy of the code.'
             : ''),

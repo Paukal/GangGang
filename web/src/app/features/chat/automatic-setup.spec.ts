@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { DeliveryService } from './delivery.service';
 import { Injector, type DestroyableInjector } from '@angular/core';
 import { afterEach, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
@@ -32,6 +33,7 @@ function fixture(initial: Backup | null = null) {
   vi.stubGlobal('BroadcastChannel', undefined);
   const local = new Map<string, unknown>();
   const user = vi.fn<() => { id: string } | null>().mockReturnValue({ id: alice });
+  const chatSessionId = vi.fn().mockResolvedValue('first-login');
   let remote = initial;
   const backup = vi.fn(async () => ({ data: remote, error: null }));
   const committed = (args: Registration) => {
@@ -90,8 +92,9 @@ function fixture(initial: Backup | null = null) {
   function openDevice() {
     const injector = Injector.create({
       providers: [
+        DeliveryService,
         SealedChatService,
-        { provide: AuthService, useValue: { user } },
+        { provide: AuthService, useValue: { user, chatSessionId } },
         {
           provide: ChatData,
           useValue: { senderAuthorization: async () => 'Bearer local-session' },
@@ -126,6 +129,7 @@ function fixture(initial: Backup | null = null) {
     local,
     store,
     user,
+    chatSessionId,
     write,
     backup,
     committed,
@@ -133,6 +137,19 @@ function fixture(initial: Backup | null = null) {
     getRemote: () => remote!,
   };
 }
+
+it('blocks enrollment in a stale signed-out tab and permits it after a fresh login', async () => {
+  const { service, local, chatSessionId, write } = fixture();
+  local.set('generation/' + alice, 1);
+  local.set('signed-out-session/' + alice, { id: 'first-login', mayEnroll: true });
+
+  await expect(service.ensureChatKey(alice)).rejects.toThrow();
+  expect(write).not.toHaveBeenCalled();
+
+  chatSessionId.mockResolvedValue('second-login');
+  await service.ensureChatKey(alice);
+  expect(write).toHaveBeenCalledOnce();
+});
 
 it('sets up one account key automatically and offers a working recovery code until saved', async () => {
   const { service, write, local, getRemote } = fixture();

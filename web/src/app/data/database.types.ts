@@ -2989,6 +2989,15 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      chat_claim_keys: {
+        Args: { p_channel_id: string; p_roster: Json; p_users: string[] };
+        Returns: Json;
+      };
+      chat_delivery_status: { Args: { p_channel_id: string }; Returns: Json };
+      chat_device_keys: {
+        Args: { p_device: string; p_keys: Json; p_packages: Json };
+        Returns: Json;
+      };
       chat_key_backup: { Args: Record<PropertyKey, never>; Returns: Json };
       chat_key_roster: { Args: { p_channel_id: string }; Returns: Json };
       chat_key_set: {
@@ -3002,6 +3011,7 @@ export type Database = {
         Returns: undefined;
       };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
+      chat_remove_device: { Args: { p_device: string }; Returns: Json };
       chat_server_time: { Args: Record<PropertyKey, never>; Returns: string };
       chat_unread_for: { Args: { p_channel_id: string; p_user_id: string }; Returns: number };
       chat_unread_lines: {

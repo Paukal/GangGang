@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Router } from '@angular/router';
 import { SwPush } from '@angular/service-worker';
-import { BehaviorSubject, EMPTY } from 'rxjs';
+import { BehaviorSubject, EMPTY, NEVER } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
@@ -105,4 +105,18 @@ it('still unsubscribes and warns when the browser cannot remember the pause', as
   await expect(service.disablePush()).rejects.toThrow('notifications may resume');
   expect(sw.unsubscribe).toHaveBeenCalledOnce();
   expect(service.pushState()).toBe('off');
+});
+
+it('finishes sign-out if worker registration never provides a subscription', async () => {
+  const { service, sw, data } = await setup();
+  Object.assign(sw, { subscription: NEVER });
+  vi.useFakeTimers();
+  try {
+    const done = service.forgetDevice();
+    await vi.advanceTimersByTimeAsync(2001);
+    await expect(done).resolves.toBeUndefined();
+    expect(data.deleteSubscription).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

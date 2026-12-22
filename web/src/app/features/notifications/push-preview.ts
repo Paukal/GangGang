@@ -1,3 +1,5 @@
+import { usesDeliveryKeys, openDelivery } from '../chat/delivery.crypto';
+import { deliveryVault } from '../chat/delivery-vault';
 import { environment } from '../../../environments/environment';
 import { containsChatKey } from '../chat/encrypted-text';
 import { openMessage, type Binding, type Identity, type PublicKeys } from '../chat/sealed.crypto';
@@ -101,7 +103,9 @@ export async function readPreview(
       keys.peer.retired
     )
       return null;
-    const content = (await openMessage(keys.own.value, user, keys.peer.value, row, row.sealed)) as {
+    const content = (await (usesDeliveryKeys(row.sealed)
+      ? openDelivery(keys.own.value, user, keys.peer.value, row, row.sealed, deliveryVault)
+      : openMessage(keys.own.value, user, keys.peer.value, row, row.sealed))) as {
       text?: string;
       version?: number;
     };

@@ -86,6 +86,7 @@ export { linkParts } from './chat-text';
 import { SealedMessage } from './sealed-message';
 import {
   SealedChatService,
+  canReceive,
   isSealed,
   type KeyStatus,
   type Opened,
@@ -1666,8 +1667,7 @@ export class ChannelPage {
     return (
       !!keys?.unlocked &&
       !keys.peers.some((p) => p.changed) &&
-      (this.channel()?.kind !== 'direct' ||
-        (keys.peers.length === 1 && !!keys.peers[0].fingerprint))
+      (this.channel()?.kind !== 'direct' || (keys.peers.length === 1 && canReceive(keys.peers[0])))
     );
   });
   protected readonly startingKeys = signal(false);
@@ -1680,8 +1680,8 @@ export class ChannelPage {
     if (!status.unlocked) return 'Restore your chat key';
     if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
     if (this.channel()?.kind === 'direct' && !this.keysReady()) return 'Waiting for their chat key';
-    const missing = status.peers.filter((p) => !p.fingerprint).length;
-    const unverified = status.peers.filter((p) => p.fingerprint && !p.verified).length;
+    const missing = status.peers.filter((p) => !canReceive(p)).length;
+    const unverified = status.peers.filter((p) => canReceive(p) && !p.verified).length;
     if (missing && missing === status.peers.length)
       return 'Only you can read new messages · Chat keys';
     if (missing && unverified) return missing + ' can’t read · ' + unverified + ' unverified';
@@ -1959,10 +1959,11 @@ export class ChannelPage {
       !this.startingKeys() &&
       (!keys?.registered ||
         keys.setupPending ||
+        keys.peers.some((p) => p.needsDevice) ||
         (this.channel()?.kind === 'direct' &&
           keys.unlocked &&
           !this.keysReady() &&
-          keys.peers.some((p) => !p.fingerprint)))
+          keys.peers.some((p) => !canReceive(p))))
     )
       void this.refreshKeys();
   }
@@ -2720,7 +2721,8 @@ export class ChannelPage {
       const t = setInterval(() => {
         touch();
         // Another member might have just opened the app for the first time.
-        if (this.channel()?.kind === 'direct' && !this.keysReady()) this.refreshMissingKeys();
+        if (!this.keysReady() || this.status()?.peers.some((p) => p.needsDevice))
+          this.refreshMissingKeys();
       }, 20_000);
       onCleanup(() => {
         clearInterval(t);
@@ -3015,7 +3017,7 @@ export class ChannelPage {
       isSealed(m) &&
       m.sender_id &&
       m.sender_id !== this.myId() &&
-      !status.peers.some((p) => p.user === m.sender_id && p.fingerprint)
+      !status.peers.some((p) => p.user === m.sender_id && canReceive(p))
     ) {
       this.incomingKeysPending = true;
       void this.refreshKeys().finally(() => (this.incomingKeysPending = false));
@@ -3288,7 +3290,7 @@ export class ChannelPage {
     return status.peers
       .filter(
         (p) =>
-          p.fingerprint &&
+          canReceive(p) &&
           this.mentionIds.has(p.user) &&
           body.includes('@' + this.mentionName(p.user)),
       )
@@ -3299,13 +3301,17 @@ export class ChannelPage {
   async submit(): Promise<void> {
     const status = this.status();
     if (!status) return;
-    if (status.peers.length && status.peers.every((p) => !p.fingerprint)) {
+    const missing = status.peers.filter((p) => !canReceive(p)).length;
+    if (missing && (missing === status.peers.length || status.peers.some((p) => p.needsDevice))) {
       if (!this.canSubmit() || this.channel()?.kind === 'direct') return;
       const session = this.chatSession();
       const confirmed = await confirmAction(this.dialog, {
         title: 'Post to the group?',
         message:
-          'Only you can read this message. Other members can see that you posted and may get an alert. Setting up a key later won’t let them read it.',
+          missing === status.peers.length
+            ? 'Only you can read this message. Other members can see that you posted and may get an alert. Setting up a key later won’t let them read it.'
+            : missing +
+              ' members don’t have a device ready and won’t be able to read this message later.',
         confirmLabel: 'Post to group',
       });
       if (!confirmed || session !== this.chatSession() || !this.composerOwner()) return;
@@ -3359,7 +3365,8 @@ export class ChannelPage {
         status.peers.some(
           (peer, i) =>
             current.peers[i].user !== peer.user ||
-            current.peers[i].fingerprint !== peer.fingerprint,
+            current.peers[i].fingerprint !== peer.fingerprint ||
+            current.peers[i].needsDevice !== peer.needsDevice,
         ))
     ) {
       this.notify.error(null, 'Chat keys changed. Review the recipients before sending again.');
@@ -3398,7 +3405,7 @@ export class ChannelPage {
         this.takeEmojiSize(body),
         timer,
         status,
-        { mentions },
+        { mentions, queueOffline: true },
       );
       const draftCiphertext = await snapshot;
       if (
@@ -3483,9 +3490,18 @@ export class ChannelPage {
       this.replyingTo.set(null);
       this.clearPicked();
       afterNextRender(() => this.autosize(), { injector: this.injector });
-    } catch {
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (active() && (code === 'P7502' || code === 'P7505')) void this.refreshKeys();
       if (active())
-        this.notify.error(null, 'Message not sent. Check your connection and chat keys.');
+        this.notify.error(
+          null,
+          code === 'P7502'
+            ? 'Recipients changed. Check chat keys before sending again.'
+            : code === 'P7505'
+              ? 'A member needs to reopen GG on a device with chat keys. Your message is still here.'
+              : 'Message not sent. Check your connection and chat keys.',
+        );
     } finally {
       if (active()) this.sealing.set(false);
     }
@@ -4327,12 +4343,12 @@ export class ChannelPage {
         !status.unlocked ||
         status.peers.some((p) => p.changed) ||
         (target.kind === 'person' &&
-          !status.peers.some((p) => p.user === target.userId && p.fingerprint))
+          !status.peers.some((p) => p.user === target.userId && canReceive(p)))
       ) {
         this.notify.error(null, 'Open the destination chat and check its keys first.');
         return;
       }
-      const missing = status.peers.filter((p) => !p.fingerprint).length;
+      const missing = status.peers.filter((p) => !canReceive(p)).length;
       if (
         missing &&
         !(await confirmAction(this.dialog, {
@@ -4405,10 +4421,12 @@ export class ChannelPage {
     try {
       if (
         status.peers.length &&
-        !status.peers.some((p) => p.fingerprint) &&
+        (!status.peers.some(canReceive) || status.peers.some((p) => p.needsDevice)) &&
         !(await confirmAction(this.dialog, {
           title: 'Share a location?',
-          message: 'Only you can see this location. Other members may get an alert.',
+          message: status.peers.some(canReceive)
+            ? 'Some members have no device ready and won’t see this location.'
+            : 'Only you can see this location. Other members may get an alert.',
           confirmLabel: 'Share',
         }))
       )

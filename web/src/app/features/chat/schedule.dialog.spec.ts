@@ -225,3 +225,26 @@ it('drops pending schedule text when another account signs in before the list re
   expect(component['list']()).toEqual([]);
   expect(component['text']()).toBe('');
 });
+
+it('requires confirmation when only part of the group has ready devices', async () => {
+  const { rpc } = setup({
+    ...fixtureData,
+    status: {
+      ...fixtureData.status!,
+      peers: [
+        fixtureData.status!.peers[0],
+        {
+          ...fixtureData.status!.peers[1],
+          fingerprint: 'known but unavailable',
+          needsDevice: true,
+        },
+      ],
+    },
+  });
+  const { component } = dialogSetup();
+  await component['save']();
+  expect(rpc).not.toHaveBeenCalled();
+  component['confirmed'].set(true);
+  await component['save']();
+  expect(rpc).toHaveBeenCalledOnce();
+});

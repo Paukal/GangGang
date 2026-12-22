@@ -1,0 +1,102 @@
+import { Injector, type DestroyableInjector } from '@angular/core';
+import { MatDialog } from '@angular/material/dialog';
+import { of } from 'rxjs';
+import { AuthService } from '../../core/auth.service';
+import { NotifyService } from '../../core/notify.service';
+import { ChatKeysDialog } from '../chat/chat-keys.dialog';
+import { SealedChatService } from '../chat/sealed-chat.service';
+import { NotificationService } from '../notifications/notification.service';
+import { SignOutDialog, SignOutService } from './sign-out.service';
+
+const unsaved = {
+  generation: 1,
+  hasKeys: true,
+  recoveryPending: true,
+  setupPending: false,
+  earlierKeys: false,
+};
+const saved = { ...unsaved, recoveryPending: false };
+let fixture: DestroyableInjector;
+
+afterEach(() => {
+  fixture?.destroy();
+  vi.restoreAllMocks();
+});
+
+function setup() {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  const user = vi.fn<() => { id: string } | null>().mockReturnValue({ id: 'alice' });
+  const signOut = vi.fn(async (_scope: string) => {
+    user.mockReturnValue(null);
+  });
+  const open = vi.fn().mockReturnValue({ afterClosed: () => of(true) });
+  const state = vi.fn().mockResolvedValue(unsaved);
+  const forget = vi.fn().mockResolvedValue(true);
+  const dropPush = vi.fn().mockResolvedValue(undefined);
+  fixture = Injector.create({
+    providers: [
+      SignOutService,
+      { provide: AuthService, useValue: { user, ready: Promise.resolve(), signOut } },
+      { provide: MatDialog, useValue: { open } },
+      { provide: SealedChatService, useValue: { localKeyState: state, forget } },
+      { provide: NotificationService, useValue: { forgetDevice: dropPush } },
+      { provide: NotifyService, useValue: { error: vi.fn() } },
+    ],
+  });
+  return { service: fixture.get(SignOutService), signOut, open, state, forget, dropPush, user };
+}
+
+it('preserves unsaved keys and the session when the user cancels', async () => {
+  const { service, open, forget, signOut } = setup();
+  open.mockReturnValueOnce({ afterClosed: () => of(false) });
+  expect(await service.signOut()).toBe(false);
+  expect(open).toHaveBeenCalledWith(SignOutDialog, expect.objectContaining({ data: unsaved }));
+  expect(forget).not.toHaveBeenCalled();
+  expect(signOut).not.toHaveBeenCalled();
+});
+
+it('opens recovery first and clears keys only after the user confirms sign-out', async () => {
+  const { service, open, state, forget, signOut, dropPush } = setup();
+  open.mockReturnValueOnce({ afterClosed: () => of('save-code') });
+  state.mockResolvedValueOnce(unsaved).mockResolvedValueOnce(saved);
+  expect(await service.signOut()).toBe(true);
+  expect(open).toHaveBeenNthCalledWith(2, ChatKeysDialog, expect.anything());
+  expect(open).toHaveBeenNthCalledWith(3, SignOutDialog, expect.objectContaining({ data: saved }));
+  expect(forget).toHaveBeenCalledWith('alice', saved);
+  expect(forget.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
+  expect(dropPush.mock.invocationCallOrder[0]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
+});
+
+it('asks again if another tab changes keys before the atomic removal', async () => {
+  const { service, open, state, forget, signOut } = setup();
+  const changed = { ...unsaved, earlierKeys: true, generation: 2 };
+  state.mockResolvedValueOnce(unsaved).mockResolvedValueOnce(changed);
+  forget.mockResolvedValueOnce(false);
+  expect(await service.signOut()).toBe(true);
+  expect(open).toHaveBeenNthCalledWith(
+    2,
+    SignOutDialog,
+    expect.objectContaining({ data: changed }),
+  );
+  expect(forget).toHaveBeenNthCalledWith(2, 'alice', changed);
+  expect(signOut).toHaveBeenCalledOnce();
+});
+
+it('allows deliberate local-only sign-out when offline', async () => {
+  const { service, signOut, forget } = setup();
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  expect(await service.signOut()).toBe(true);
+  expect(forget).toHaveBeenCalledWith('alice', unsaved);
+  expect(signOut).toHaveBeenCalledWith('local');
+});
+
+it('keeps the session if cleanup fails and emergency sign-out is declined', async () => {
+  const { service, open, forget, signOut } = setup();
+  forget.mockRejectedValueOnce(new Error('Storage unavailable'));
+  open
+    .mockReturnValueOnce({ afterClosed: () => of(true) })
+    .mockReturnValueOnce({ afterClosed: () => of(false) });
+  expect(await service.signOut()).toBe(false);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(signOut).not.toHaveBeenCalled();
+});

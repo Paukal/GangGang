@@ -162,8 +162,10 @@ export class LiveLocationService {
     }
     const last = this.lastSent;
     const gap = last ? chatNow() - last.at : Infinity;
-    if (last && (gap < MIN_GAP_MS || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M)))
-      return;
+    // Keep an hour of continuous movement under a full 256-key pool,
+    // including for a recipient who is asleep throughout the share.
+    const spacing = isSealed(a.row) ? 20_000 : MIN_GAP_MS;
+    if (last && (gap < spacing || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M))) return;
     this.lastSent = { at: chatNow(), pos };
     const updating = (this.updating = {});
     const current = () =>
@@ -203,6 +205,11 @@ export class LiveLocationService {
         } catch {
           /* Retry on the next position after a connection loss. */
         }
+        return;
+      }
+      if (isSealed(a.row) && (e as { code?: string })?.code === 'P7505') {
+        // Wait for the next eligible position. Never skip a member of
+        // the approved audience or switch to unencrypted updates.
         return;
       }
       const status = (e as { status?: number })?.status;

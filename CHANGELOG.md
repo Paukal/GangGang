@@ -10,7 +10,8 @@ minor for new features, major for big changes people must notice. New lines go u
 ## 8.4.0 · 2026-12-22
 
 - New chat messages, photos, videos, voice notes and locations are encrypted on your device.
-- Your first chat key is set up automatically. Save your recovery code from Home or Chat keys before switching phones or clearing browser data.
+- Your first chat key is set up automatically. Save your recovery code from Home or Chat keys before signing out. Signing out removes private keys and can make unread messages unavailable.
+- New messages use one-time keys. Your recovery code lets you send on a new phone. Earlier messages stay on the devices that received them. Keep the original browser data to keep that history.
 - Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
 - You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
 - Chat previews are on by default and may show on your lock screen. To hide them, turn off “Show encrypted chat text on this device” in Notification settings.

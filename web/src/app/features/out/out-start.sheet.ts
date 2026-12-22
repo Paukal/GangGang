@@ -9,7 +9,7 @@ import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { shrinkPhoto, type ShrunkPhoto } from '../chat/shrink-image';
 import { ChatData, type Channel } from '../chat/chat.data';
-import { SealedChatService } from '../chat/sealed-chat.service';
+import { SealedChatService, canReceive } from '../chat/sealed-chat.service';
 import { DrunkMeter } from './drunk-meter';
 import {
   OUT_DURATIONS,
@@ -379,7 +379,7 @@ export class OutStartSheet {
     if (
       !current() ||
       !keys.unlocked ||
-      !keys.peers.some((p) => p.fingerprint) ||
+      !keys.peers.some(canReceive) ||
       keys.peers.some((p) => p.changed)
     )
       return false;

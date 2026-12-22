@@ -3,7 +3,7 @@ import { SUPABASE } from '../../core/supabase';
 import type { Json } from '../../data/database.types';
 import { ChatData, ChatSessionChanged, type Message } from './chat.data';
 import { containsChatKey } from './encrypted-text';
-import { SealedChatService, type KeyStatus } from './sealed-chat.service';
+import { SealedChatService, canReceive, type KeyStatus } from './sealed-chat.service';
 
 export interface ScheduleData {
   channelId: string;
@@ -94,7 +94,7 @@ export class EncryptedSchedules {
         : []
       : (data.mentions ?? []);
     const mentions = status.peers
-      .filter((p) => p.fingerprint && selected.includes(p.user))
+      .filter((p) => canReceive(p) && selected.includes(p.user))
       .map((p) => p.user);
     const payload = await this.secure.encrypt(
       { channel_id: channelId, sender_id: senderId, client_id: clientId, reply_to: null },

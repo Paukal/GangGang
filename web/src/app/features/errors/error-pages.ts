@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { errorMessage } from '../../core/notify.service';
+import { SignOutService } from '../auth/sign-out.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,13 +38,16 @@ export class NotFound {}
         <button mat-flat-button type="button" (click)="check()" [disabled]="checking()">
           {{ checking() ? 'Checking…' : 'Check again' }}
         </button>
-        <button mat-button type="button" (click)="signOut()">Use another account</button>
+        <button mat-button type="button" (click)="signOut()" [disabled]="signOutService.busy()">
+          Use another account
+        </button>
       </div>
     </main>
   `,
 })
 export class NoAccess {
   protected readonly auth = inject(AuthService);
+  protected readonly signOutService = inject(SignOutService);
   private readonly club = inject(ClubService);
   private readonly router = inject(Router);
 
@@ -72,7 +76,6 @@ export class NoAccess {
   }
 
   async signOut(): Promise<void> {
-    await this.auth.signOut();
-    await this.router.navigateByUrl('/auth/login');
+    if (await this.signOutService.signOut()) await this.router.navigateByUrl('/auth/login');
   }
 }

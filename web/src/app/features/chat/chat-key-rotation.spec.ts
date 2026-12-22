@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { DeliveryService } from './delivery.service';
 import { Injector, type DestroyableInjector } from '@angular/core';
 import { afterEach, vi } from 'vitest';
 import { AuthService } from '../../core/auth.service';
@@ -47,6 +48,7 @@ function setup(
   };
   injector = Injector.create({
     providers: [
+      DeliveryService,
       SealedChatService,
       { provide: AuthService, useValue: { user } },
       { provide: ChatData, useValue: { senderAuthorization: async () => 'Bearer local-session' } },

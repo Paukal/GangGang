@@ -53,12 +53,26 @@ export class AuthService {
     if (error) throw error;
   }
 
-  async signOut(): Promise<void> {
+  async chatSessionId(): Promise<string | null> {
+    const token = this.session()?.access_token;
+    if (!token) return null;
+    try {
+      const { decodeJwt } = await import('jose');
+      const { session_id: id } = decodeJwt(token);
+      return typeof id === 'string' ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async signOut(scope: 'global' | 'local' = 'global'): Promise<void> {
     // An account switch can immediately navigate away after sign-out.
-    await Promise.all([
+    const [, , { error }] = await Promise.all([
       rememberPreviewSession(null).catch(() => {}),
       closeOtherPreviews(),
-      this.supabase.auth.signOut(),
+      this.supabase.auth.signOut({ scope }),
     ]);
+    // The local SDK path removes the browser session before revoking it remotely.
+    if (error && (scope !== 'local' || this.session())) throw error;
   }
 }

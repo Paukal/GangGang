@@ -27,6 +27,7 @@ import { PhotoStats } from '../members/photo-stats';
 import { openProfilePhoto } from '../members/profile-photo.dialog';
 import { MatDialog } from '@angular/material/dialog';
 import { NotificationService } from '../notifications/notification.service';
+import { SignOutService } from '../auth/sign-out.service';
 import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
 import { ScoreCard } from '../scores/score-card';
@@ -60,6 +61,7 @@ export class ProfilePage {
       })
     : '';
   protected readonly notifications = inject(NotificationService);
+  protected readonly signOutService = inject(SignOutService);
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);
   protected readonly club = inject(ClubService);
@@ -180,9 +182,6 @@ export class ProfilePage {
   }
 
   async signOut(): Promise<void> {
-    // Stop this device getting the signed-out user's pushes.
-    await this.notifications.forgetDevice();
-    await this.auth.signOut();
-    await this.router.navigateByUrl('/auth/login');
+    if (await this.signOutService.signOut()) await this.router.navigateByUrl('/auth/login');
   }
 }

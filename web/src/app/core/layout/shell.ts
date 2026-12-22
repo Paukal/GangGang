@@ -1,3 +1,4 @@
+import { DeliveryService } from '../../features/chat/delivery.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -195,6 +196,27 @@ export class Shell {
           if (active && print && this.member() === user) this.reminderFor.set(user);
         })
         .catch(() => {});
+    });
+    const delivery = inject(DeliveryService);
+    effect((onCleanup) => {
+      const user = this.member();
+      this.secure.revision();
+      if (!user) return;
+      const refresh = () => {
+        if (this.member() === user && document.visibilityState === 'visible')
+          void delivery.maintain(user).catch(() => {
+            /* The composer retries before sending. */
+          });
+      };
+      untracked(refresh);
+      const interval = setInterval(refresh, 60000);
+      window.addEventListener('online', refresh);
+      document.addEventListener('visibilitychange', refresh);
+      onCleanup(() => {
+        clearInterval(interval);
+        window.removeEventListener('online', refresh);
+        document.removeEventListener('visibilitychange', refresh);
+      });
     });
     // Club emoji show in messages, reactions and photo reactions everywhere.
     const clubEmoji = inject(ClubEmojiService);

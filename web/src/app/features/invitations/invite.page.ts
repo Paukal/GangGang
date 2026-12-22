@@ -6,6 +6,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { errorMessage } from '../../core/notify.service';
 import { GoogleButton } from '../../shared/ui/google-button';
+import { SignOutService } from '../auth/sign-out.service';
 import { InvitationsData, type InvitationPreview } from './invitations.data';
 
 /** Landing page for /invite/:token. */
@@ -38,7 +39,12 @@ import { InvitationsData, type InvitationPreview } from './invitations.data';
             <button mat-flat-button type="button" (click)="accept()" [disabled]="busy()">
               {{ busy() ? 'Joining…' : 'Join ' + preview()!.club_name }}
             </button>
-            <button mat-button type="button" (click)="switchAccount()" [disabled]="busy()">
+            <button
+              mat-button
+              type="button"
+              (click)="switchAccount()"
+              [disabled]="busy() || signOutService.busy()"
+            >
               Use a different Google account
             </button>
           }
@@ -62,6 +68,7 @@ import { InvitationsData, type InvitationPreview } from './invitations.data';
 })
 export class InvitePage {
   protected readonly auth = inject(AuthService);
+  protected readonly signOutService = inject(SignOutService);
   private readonly club = inject(ClubService);
   private readonly data = inject(InvitationsData);
   private readonly router = inject(Router);
@@ -130,7 +137,6 @@ export class InvitePage {
   }
 
   async switchAccount(): Promise<void> {
-    await this.auth.signOut();
-    await this.signIn();
+    if (await this.signOutService.signOut()) await this.signIn();
   }
 }
