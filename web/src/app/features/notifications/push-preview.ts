@@ -5,6 +5,8 @@ import {
   previewEnabled,
   previewSession,
   previewStorage,
+  pushPausedKey,
+  showPreviewText,
   type PreviewSession,
 } from '../../core/preview-settings';
 
@@ -38,12 +40,13 @@ async function device(user: string, peer?: string): Promise<State> {
   return previewStorage('readonly', (store) => {
     const session = store.get(previewSession);
     const enabled = store.get(previewEnabled(user));
+    const paused = store.get(pushPausedKey(user));
     const generation = store.get(['generation', user]);
     const identity = store.get(['identity', user]);
     const pin = peer && store.get(['peer', user, peer]);
     return () => ({
       session: session.result,
-      enabled: enabled.result === true,
+      enabled: paused.result === undefined && showPreviewText(enabled.result),
       generation: generation.result,
       own: identity.result?.[0],
       peer: pin && pin.result?.[0],

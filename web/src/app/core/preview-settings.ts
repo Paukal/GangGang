@@ -8,6 +8,13 @@ export interface PreviewSession {
 export const previewSession = ['push-preview-session'];
 export const previewEnabled = (user: string) => ['push-preview', user];
 
+export const pushPausedKey = (user: string) => ['push-paused', user];
+
+// An absent choice is the default. Corrupt stored values must never reveal text.
+export function showPreviewText(choice: unknown): boolean {
+  return choice === undefined || choice === true;
+}
+
 export async function previewStorage<T>(
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => () => T,
@@ -35,7 +42,19 @@ export function previewPreference(user: string, value?: boolean): Promise<boolea
     const key = previewEnabled(user);
     if (value !== undefined) store.put(value, key);
     const enabled = store.get(key);
-    return () => enabled.result === true;
+    return () => showPreviewText(enabled.result);
+  });
+}
+
+// Turning push off is separate from choosing to hide message text. Remember
+// the former so automatic subscription repair respects a deliberate shutdown.
+export function pushPaused(user: string, value?: boolean): Promise<boolean> {
+  return previewStorage(value === undefined ? 'readonly' : 'readwrite', (store) => {
+    const key = pushPausedKey(user);
+    if (value === true) store.put(true, key);
+    if (value === false) store.delete(key);
+    const paused = store.get(key);
+    return () => paused.result !== undefined;
   });
 }
 

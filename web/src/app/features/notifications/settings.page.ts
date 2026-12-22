@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatSlideToggleModule, type MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { NotifyService } from '../../core/notify.service';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
@@ -46,7 +46,7 @@ interface Pref {
               <mat-slide-toggle
                 [checked]="service.previews() === true"
                 [disabled]="busy()"
-                (change)="changePreviews($event.checked)"
+                (change)="changePreviews($event)"
               >
                 Show encrypted chat text on this device
               </mat-slide-toggle>
@@ -66,7 +66,10 @@ interface Pref {
             </div>
           }
           @case ('off') {
-            <p>Get reminders and messages on this device, even when the app is closed.</p>
+            <p>
+              Get reminders and messages even when the app is closed. Chat text may appear on your
+              lock screen by default. You can turn previews off here.
+            </p>
             <button mat-flat-button type="button" (click)="enable()" [disabled]="busy()">
               <mat-icon>notifications_active</mat-icon>
               Turn on
@@ -408,11 +411,12 @@ export class SettingsPage {
     }
   }
 
-  protected async changePreviews(enabled: boolean) {
+  protected async changePreviews(event: MatSlideToggleChange) {
     this.busy.set(true);
     try {
-      await this.service.setPreviews(enabled);
+      await this.service.setPreviews(event.checked);
     } catch (e) {
+      event.source.checked = this.service.previews() === true;
       this.notify.error(e, 'Could not change previews on this device.');
     } finally {
       this.busy.set(false);

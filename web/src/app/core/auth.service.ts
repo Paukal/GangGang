@@ -54,8 +54,11 @@ export class AuthService {
   }
 
   async signOut(): Promise<void> {
-    void rememberPreviewSession(null).catch(() => {});
-    void closeOtherPreviews();
-    await this.supabase.auth.signOut();
+    // An account switch can immediately navigate away after sign-out.
+    await Promise.all([
+      rememberPreviewSession(null).catch(() => {}),
+      closeOtherPreviews(),
+      this.supabase.auth.signOut(),
+    ]);
   }
 }

@@ -8,7 +8,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { environment } from '../../../environments/environment';
 import { NotificationsData } from './notifications.data';
-import { closeOtherPreviews, previewPreference } from '../../core/preview-settings';
+import { closeOtherPreviews, previewPreference, pushPaused } from '../../core/preview-settings';
 import { PushPromptDialog, type PushPromptKind } from './push-prompt.dialog';
 
 export type PushState = 'unsupported' | 'not-configured' | 'denied' | 'off' | 'on';
@@ -32,6 +32,7 @@ export class NotificationService {
   private sub: Subscription | null = null;
   /** The pop-up shows at most once per app open. */
   private prompted = false;
+  private pushRevision = 0;
 
   constructor() {
     effect((onCleanup) => {
@@ -97,15 +98,22 @@ export class NotificationService {
   async syncDevice(): Promise<void> {
     if (!this.swPush.isEnabled || !environment.vapidPublicKey) return;
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const user = this.auth.user()?.id;
+    const revision = this.pushRevision;
+    const current = () => user === this.auth.user()?.id && revision === this.pushRevision;
     try {
+      if (!user || (await pushPaused(user)) || !current()) return;
       let sub = await firstValueFrom(this.swPush.subscription);
+      if (!current()) return;
       if (sub && !sameKey(sub.options.applicationServerKey, environment.vapidPublicKey)) {
         await sub.unsubscribe();
         sub = null;
       }
+      if (!current()) return;
       sub ??= await this.swPush.requestSubscription({
         serverPublicKey: environment.vapidPublicKey,
       });
+      if ((await pushPaused(user)) || !current()) return;
       await this.data.saveSubscription(sub.toJSON());
     } catch (e) {
       console.warn('Could not refresh push subscription', e);
@@ -121,6 +129,9 @@ export class NotificationService {
     await waitFor(() => this.club.hasAccess() && !!this.auth.user());
     await this.syncDevice();
     await this.refreshPushState();
+    const user = this.auth.user()?.id;
+    if (!user || (await pushPaused(user).catch(() => false)) || user !== this.auth.user()?.id)
+      return;
     const kind = this.promptKind();
     if (!kind) return;
     this.dialog.open<PushPromptDialog, PushPromptKind>(PushPromptDialog, {
@@ -169,16 +180,25 @@ export class NotificationService {
       this.pushState.set('denied');
       return;
     }
+    const user = this.auth.user()?.id;
     const sub = await firstValueFrom(this.swPush.subscription);
-    this.pushState.set(sub ? 'on' : 'off');
+    const paused = user && (await pushPaused(user).catch(() => false));
+    if (user === this.auth.user()?.id) this.pushState.set(sub && !paused ? 'on' : 'off');
   }
 
   /** Asks for permission, subscribes this device and stores it server-side. */
   async enablePush(): Promise<void> {
+    const user = this.auth.user()?.id;
+    if (!user) return;
+    const revision = ++this.pushRevision;
+    // Keep requestSubscription on the original user gesture for iOS.
     const sub = await this.swPush.requestSubscription({
       serverPublicKey: environment.vapidPublicKey,
     });
+    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
     await this.data.saveSubscription(sub.toJSON());
+    if (revision === this.pushRevision && user === this.auth.user()?.id)
+      await pushPaused(user, false);
     await this.refreshPushState();
   }
 
@@ -192,15 +212,23 @@ export class NotificationService {
   }
 
   async disablePush(): Promise<void> {
+    const user = this.auth.user()?.id;
+    const revision = ++this.pushRevision;
     // A storage error must not prevent unsubscribing.
-    if (this.previews() !== null) await this.setPreviews(false).catch(() => closeOtherPreviews());
-    else await closeOtherPreviews();
+    const saved = user && (await pushPaused(user, true).catch(() => false));
+    await closeOtherPreviews();
+    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
     const sub = await firstValueFrom(this.swPush.subscription);
+    if (user !== this.auth.user()?.id || revision !== this.pushRevision) return;
     if (sub) {
       await this.data.deleteSubscription(sub.endpoint).catch(() => {});
       await this.swPush.unsubscribe();
     }
     await this.refreshPushState();
+    if (user && !saved)
+      throw new Error(
+        'Push is off for now. This device could not save your choice, so notifications may resume when you reopen the app.',
+      );
   }
 
   /** Call before signing out: this device should stop receiving this user's pushes. */

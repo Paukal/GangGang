@@ -21,8 +21,8 @@ export type PushPromptKind = 'ask' | 'blocked' | 'install';
         </h2>
         <mat-dialog-content>
           <p>
-            Get a buzz when someone writes to you, when a meet is planned and before it starts. You
-            choose what you get in Notification settings.
+            Get chat alerts and meet reminders. Chat text may appear on your lock screen by default.
+            You can turn previews off in Notification settings.
           </p>
         </mat-dialog-content>
         <mat-dialog-actions align="end">

@@ -7,22 +7,24 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.2.0 · 2026-12-22
+
+- New chat messages, photos, videos, voice notes and locations are encrypted on your device.
+- Set up a chat key and save your recovery code. You’ll need it on a new phone.
+- Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
+- You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
+- Chat previews are on by default and may show on your lock screen. To hide them, turn off “Show encrypted chat text on this device” in Notification settings.
+- For live location, keep the tab that started sharing open. Forwarding shares just one spot.
+- Group admins can require encryption. Older apps can still send unencrypted messages where it’s optional.
+- Club statuses are visible to the club. You can also send an encrypted copy to chat.
+
 ## 8.1.0 · 2026-12-22
 
-- The app encrypts new chat text, photos, videos and voice notes on your device.
-- Save your recovery code. You need your current chat key or the code to replace it.
-- Optional fingerprint checks carry across chats on this browser. Recheck if a key changes.
-- Group members without keys can see that you posted and may get an alert, but can’t read the message. Direct chats need both keys.
-- Club admins can require encrypted messages in a group and reverse the setting.
-- Joining or setting up a key later won’t unlock earlier messages.
-- Cleared messages and photos disappear from open chats after the next refresh.
-- Voice notes won’t include draft text.
-- Review failed sends without losing the reply.
-- Club statuses and wallpaper photos are outside chat encryption.
-- Scheduling, editing, forwarding and location sharing are paused.
-- Scheduled messages that fail while encryption is required won’t retry.
-- Choose Restore earlier draft in an empty chat box to encrypt an old draft.
-- Encrypted messages use generic alerts and skip mention alerts and text search.
+- Admins can pick who organized an event, for example a past event someone else ran (Organizer, when adding or editing an event).
+- Latest activity shows comments on and reactions to people's moods.
+- Chats show a line like "Oskaras changed the chat wallpaper" when someone changes a chat's wallpaper or photo.
+- Opening mood comments no longer pops up the keyboard straight away.
+- Fixed: on the event form, the "Already happened" note overlapped the Ends field.
 
 ## 8.0.0 · 2026-12-22
 

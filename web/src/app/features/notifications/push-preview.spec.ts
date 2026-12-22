@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { closeOtherPreviews } from '../../core/preview-settings';
+import { closeOtherPreviews, showPreviewText } from '../../core/preview-settings';
 import { createIdentity, sealMessage } from '../chat/sealed.crypto';
 import { previewBody, readPreview } from './push-preview';
 
@@ -30,6 +30,11 @@ async function fixture(text = 'Hey\nthere', version = 0) {
 }
 
 describe('encrypted push previews', () => {
+  it('defaults to visible only for a missing preference or an explicit opt-in', () => {
+    expect(showPreviewText(undefined)).toBe(true);
+    expect(showPreviewText(true)).toBe(true);
+    for (const value of [false, null, 0, 'true', {}]) expect(showPreviewText(value)).toBe(false);
+  });
   it('only displays text after local signature and recipient verification', async () => {
     const { read, get } = await fixture();
     expect(await readPreview(request, read, get)).toBe('Hey there');

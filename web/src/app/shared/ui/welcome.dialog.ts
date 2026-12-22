@@ -151,7 +151,7 @@ export class WelcomeDialog {
     {
       emoji: '🔔',
       title: 'Never miss a meet',
-      text: 'Get a buzz when someone writes to you, when a meet is planned and before it starts.',
+      text: 'Get chat alerts and meet reminders. Chat text may appear on your lock screen by default. You can turn previews off in Notification settings.',
     },
   ];
   protected readonly index = signal(0);
