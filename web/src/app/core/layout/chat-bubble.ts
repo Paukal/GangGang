@@ -5,6 +5,7 @@ import {
   computed,
   effect,
   inject,
+  untracked,
   signal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -15,7 +16,9 @@ import { filter, map } from 'rxjs';
 import { ChannelPage } from '../../features/chat/channel.page';
 import { ChatService } from '../../features/chat/chat.service';
 import { Avatar } from '../../shared/ui/avatar';
-import { NotifyService } from '../notify.service';
+import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
+import { isEncryptedText } from '../../features/chat/encrypted-text';
+import { ClubService } from '../club.service';
 
 const POSITION_KEY = 'gg-chat-bubble';
 const SIZE = 56;
@@ -38,7 +41,7 @@ type Panel = 'closed' | 'opening' | 'open' | 'closing';
  * A floating General chat bubble (bottom right) with the unread count, on every page but Chat.
  * Tap: General grows out of it on top of the current page, which stays exactly as it was (scroll,
  * half-filled forms); Back or the arrow shrinks it into the bubble again. Drag it anywhere (it snaps
- * to the nearest side). Dropped on the × it hides, with Undo, and a small tab on the screen edge
+ * to the nearest side). Dropped on the × it hides, and a small tab on the screen edge
  * brings it back; it's always back the next time the app opens.
  */
 @Component({
@@ -74,6 +77,28 @@ type Panel = 'closed' | 'opening' | 'open' | 'closing';
           <span class="badge" aria-hidden="true">{{ n > 99 ? '99+' : n }}</span>
         }
       </button>
+      @if (toast(); as t) {
+        @if (!drag()) {
+          <button
+            type="button"
+            class="toast"
+            [class.left]="pos().side === 'left'"
+            [style.inset-block-end.px]="pos().bottom + 6"
+            (click)="openFromToast()"
+            [attr.aria-label]="'New in General: ' + t.text"
+          >
+            <span class="toast-text">
+              @for (p of clubEmoji.parts(t.text); track $index) {
+                @if (p.url) {
+                  <img class="toast-emoji" [src]="p.url" [alt]="p.text" draggable="false" />
+                } @else {
+                  {{ p.text }}
+                }
+              }
+            </span>
+          </button>
+        }
+      }
       @if (drag()) {
         <span class="close-target" [class.hot]="overClose()" aria-hidden="true">
           <mat-icon>close</mat-icon>
@@ -146,6 +171,53 @@ type Panel = 'closed' | 'opening' | 'open' | 'closing';
         inset-block-end 200ms ease,
         transform 150ms ease;
       animation: pop-in 300ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
+    }
+    .toast {
+      position: fixed;
+      z-index: 20;
+      inset-inline-end: 84px;
+      max-inline-size: min(280px, calc(100vw - 110px));
+      padding: 10px 14px;
+      border: none;
+      border-radius: 20px 20px 6px 20px;
+      background: var(--mat-sys-surface-container-highest);
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-body-medium);
+      text-align: start;
+      box-shadow: var(--mat-sys-level3);
+      cursor: pointer;
+      transform-origin: right bottom;
+      animation: toast-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    }
+    .toast.left {
+      inset-inline-end: auto;
+      inset-inline-start: 84px;
+      border-radius: 20px 20px 20px 6px;
+      transform-origin: left bottom;
+    }
+    .toast-text {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+    }
+    .toast-emoji {
+      inline-size: 1.25em;
+      block-size: 1.25em;
+      object-fit: contain;
+      vertical-align: -0.25em;
+    }
+    @keyframes toast-in {
+      from {
+        opacity: 0;
+        transform: scale(0.4) translateX(20px);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .toast {
+        animation: none;
+      }
     }
     .bubble.left {
       inset-inline-end: auto;
@@ -322,7 +394,8 @@ type Panel = 'closed' | 'opening' | 'open' | 'closing';
 export class ChatBubble {
   private readonly router = inject(Router);
   private readonly chat = inject(ChatService);
-  private readonly notify = inject(NotifyService);
+  private readonly club = inject(ClubService);
+  protected readonly clubEmoji = inject(ClubEmojiService);
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -364,7 +437,39 @@ export class ChatBubble {
   /** The page's scroll position when the chat opened: put back when it closes. */
   private savedScroll: number | null = null;
 
+  /** A new General message peeking out of the bubble for a few seconds (like Messenger). */
+  protected readonly toast = signal<{ text: string; at: string } | null>(null);
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastSeenAt: string | null = null;
+
   constructor() {
+    // New message in General from someone else, while the bubble is on screen: show its text.
+    effect(() => {
+      const g = this.general();
+      const m = g?.last_message;
+      if (!m) return;
+      const first = this.lastSeenAt === null;
+      if (!first && m.created_at <= this.lastSeenAt!) return;
+      this.lastSeenAt = m.created_at;
+      if (first || g.muted || m.deleted || m.kind !== 'user') return;
+      if (m.sender_id && m.sender_id === this.club.membership()?.user_id) return;
+      if (!untracked(() => this.showBubble())) return;
+      const text = isEncryptedText(m.body)
+        ? 'Encrypted text'
+        : m.media === 'location'
+          ? '📍 Location'
+          : m.media === 'audio'
+            ? '🎤 Voice message'
+            : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+      this.toast.set({ text: `${m.sender_first_name ?? 'Someone'}: ${text}`, at: m.created_at });
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => this.toast.set(null), 5000);
+    });
+    // The bubble goes away (chat page, hidden, opened): so does the preview.
+    effect(() => {
+      if (!this.showBubble() || this.panel() !== 'closed') this.toast.set(null);
+    });
+
     // The page underneath keeps its scroll position but doesn't scroll while the chat is open.
     effect(() => {
       document.documentElement.style.overflow = this.panel() === 'closed' ? '' : 'hidden';
@@ -397,6 +502,11 @@ export class ChatBubble {
   }
 
   // ------------------------------------------------------------- open and close
+
+  protected openFromToast(): void {
+    this.toast.set(null);
+    this.open();
+  }
 
   protected open(): void {
     if (this.panel() !== 'closed') return;
@@ -488,7 +598,6 @@ export class ChatBubble {
     if (this.overClose()) {
       this.overClose.set(false);
       this.hidden.set(true);
-      this.notify.undoable('Chat bubble hidden', () => this.hidden.set(false), 3000);
       return;
     }
     const next: Position = {

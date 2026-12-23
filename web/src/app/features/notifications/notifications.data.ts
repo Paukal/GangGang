@@ -54,6 +54,7 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
     items: [
       { key: 'celebration', label: 'Birthdays and anniversaries' },
       { key: 'points', label: 'Points and leaderboard' },
+      { key: 'fund', label: 'Club fund payments' },
     ],
   },
 ];

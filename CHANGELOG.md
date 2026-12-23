@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.5.0 · 2026-12-23
+
+- New: Club fund (Profile → Club fund). See how much money is in the fund, who has paid this month, and every payment and expense. To pay, copy the account, amount and reference, or scan the payment QR code with your banking app, then tap "I've paid". An admin confirms it when the money arrives.
+- New General messages pop out of the chat bubble for a few seconds, like in Messenger. Tap one to open the chat.
+- Hiding the chat bubble no longer shows an Undo message: the small tab on the screen edge brings it back.
+
 ## 8.4.0 · 2026-12-22
 
 - In a new or quiet chat, messages sit just above the message box, so you see your first message straight away, even with the keyboard open.
