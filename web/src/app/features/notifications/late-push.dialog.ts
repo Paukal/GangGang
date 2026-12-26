@@ -63,9 +63,9 @@ export async function phoneKind(): Promise<PhoneKind | null> {
     <mat-dialog-content>
       @if (data.auto) {
         <p>
-          Your recent notifications reached this phone
+          Some recent notifications on your account arrived
           {{ data.lateMinutes ? 'about ' + data.lateMinutes + ' min' : 'minutes' }}
-          late. GangGang sends them straight away; the phone holds them back while it's locked.
+          late. If this phone is affected, try the steps below and run its own delivery test.
         </p>
       } @else {
         <p>
@@ -205,7 +205,7 @@ export async function phoneKind(): Promise<PhoneKind | null> {
             <p class="row good">
               <mat-icon>check_circle</mat-icon>
               <span>
-                Arrived {{ lagText() }} after sending. Notifications reach this phone on time.
+                Arrived {{ lagText() }} after sending. This test reached this phone on time.
               </span>
             </p>
           }
@@ -289,11 +289,15 @@ export class LatePushDialog {
   protected readonly status = signal<PushDelayStatus | null>(null);
   protected readonly testing = signal(false);
   private readonly now = signal(Date.now());
+  private statusRevision = 0;
+  private statusReadSequence = 0;
+  private lastAppliedSequence = 0;
+  private expectedTestId: string | null = null;
 
   /** The latest lock-screen test from the last 15 minutes, if any. */
   private readonly lastTest = computed(() => {
     const t = this.status()?.test;
-    if (!t || Date.now() - Date.parse(t.created_at) > 15 * 60_000) return null;
+    if (!t || this.now() - Date.parse(t.created_at) > 15 * 60_000) return null;
     return t;
   });
   protected readonly testState = computed<'idle' | 'waiting' | 'sent' | 'good' | 'late'>(() => {
@@ -335,10 +339,34 @@ export class LatePushDialog {
   }
 
   protected async test(): Promise<void> {
-    if (!this.current()) return;
+    if (!this.current() || this.testing()) return;
     this.testing.set(true);
+    // An opening read or a failed refresh must never restore a previous green
+    // result while a new test is in progress.
+    ++this.statusRevision;
+    this.expectedTestId = null;
+    this.status.set(null);
     try {
-      await this.api.sendLockTest();
+      const id = await this.api.sendLockTest();
+      if (!this.current()) return;
+      this.expectedTestId = id;
+      ++this.statusRevision;
+      const now = new Date().toISOString();
+      this.status.set({
+        measured: 0,
+        late: 0,
+        last_late_at: null,
+        typical_late_minutes: null,
+        last_good_test_at: null,
+        test: {
+          id,
+          created_at: now,
+          due_at: null,
+          sent_at: null,
+          reached_at: null,
+          status: 'pending',
+        },
+      });
       await this.refresh();
     } catch (e) {
       if (this.current()) this.notify.error(e, 'Could not start the test.');
@@ -354,9 +382,22 @@ export class LatePushDialog {
 
   private async refresh(): Promise<void> {
     if (!this.current()) return;
+    const revision = this.statusRevision;
+    const sequence = ++this.statusReadSequence;
     try {
       const status = await this.api.pushDelayStatus();
-      if (this.current()) this.status.set(status);
+      if (
+        !this.current() ||
+        revision !== this.statusRevision ||
+        sequence < this.lastAppliedSequence ||
+        (this.testing() && !this.expectedTestId)
+      )
+        return;
+      // Another tab may start a later test. Only this test's acknowledgement
+      // can complete the test the user started in this dialog.
+      if (this.expectedTestId && status.test?.id !== this.expectedTestId) return;
+      this.lastAppliedSequence = sequence;
+      this.status.set(status);
     } catch {
       // Keep what's shown.
     }

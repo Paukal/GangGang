@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
+import { AuthService } from '../../core/auth.service';
 import type { Tables } from '../../data/database.types';
 
 export type AppNotification = Tables<'notifications'>;
@@ -103,6 +104,7 @@ export interface PushDelayStatus {
 @Injectable({ providedIn: 'root' })
 export class NotificationsData {
   private readonly supabase = inject(SUPABASE);
+  private readonly auth = inject(AuthService);
 
   async list(user: string, limit = 50, before?: string): Promise<AppNotification[]> {
     let q = this.supabase
@@ -187,15 +189,43 @@ export class NotificationsData {
     if (error) throw error;
   }
 
-  /** A test push in about a minute, to check it arrives on time while the phone is locked. */
-  async sendLockTest(): Promise<void> {
-    const { error } = await this.supabase.rpc('send_lock_test');
-    if (error) throw error;
+  private async diagnosticContext() {
+    await this.auth.ready;
+    const generation = this.auth.generation();
+    const session = this.auth.session();
+    if (!session) throw new Error('Sign in before checking notifications.');
+    const current = () => this.auth.generation() === generation;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const endpoint = await Promise.race([
+      (async () => {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        return (await registration?.pushManager.getSubscription())?.endpoint ?? null;
+      })(),
+      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), 2000))),
+    ]).finally(() => clearTimeout(timer));
+    if (!current()) throw new Error('The signed-in account changed.');
+    return { endpoint, token: session.access_token, current };
   }
 
-  /** How late my recent notifications reached this phone, and the latest lock-screen test. */
+  /** A test for this subscription only, rather than every phone on the account. */
+  async sendLockTest(): Promise<string> {
+    const context = await this.diagnosticContext();
+    if (!context.endpoint) throw new Error('Turn on notifications on this device first.');
+    const { data, error } = await this.supabase
+      .rpc('send_lock_test', { p_endpoint: context.endpoint })
+      .setHeader('Authorization', 'Bearer ' + context.token);
+    if (!context.current()) throw new Error('The signed-in account changed.');
+    if (error) throw error;
+    return data!;
+  }
+
+  /** Recent account-wide delays, with the lock-screen result for this subscription. */
   async pushDelayStatus(): Promise<PushDelayStatus> {
-    const { data, error } = await this.supabase.rpc('push_delay_status');
+    const context = await this.diagnosticContext();
+    const { data, error } = await this.supabase
+      .rpc('push_delay_status', { p_endpoint: context.endpoint ?? undefined })
+      .setHeader('Authorization', 'Bearer ' + context.token);
+    if (!context.current()) throw new Error('The signed-in account changed.');
     if (error) throw error;
     return data as unknown as PushDelayStatus;
   }

@@ -46,25 +46,25 @@ insert into public.notification_deliveries (club_id, user_id, collapse_key, titl
   ('00000000-0000-4000-8000-0000000051f1', '00000000-0000-4000-8000-0000000051a1', 'checkin', 't', 'b', '/', 'sent',
    now() - interval '50 minutes', now() - interval '5 minutes');
 select pg_temp.login('00000000-0000-4000-8000-0000000051a1');
-select is((public.push_delay_status() ->> 'late')::int, 2, 'late notifications are counted (not check-ins)');
-select is((public.push_delay_status() ->> 'typical_late_minutes')::int, 15, 'with their typical delay');
-select is(public.push_delay_status() -> 'test', 'null'::jsonb, 'no lock-screen test yet');
+select is((public.push_delay_status('https://push.example/pd-a') ->> 'late')::int, 2, 'late notifications are counted (not check-ins)');
+select is((public.push_delay_status('https://push.example/pd-a') ->> 'typical_late_minutes')::int, 15, 'with their typical delay');
+select is(public.push_delay_status('https://push.example/pd-a') -> 'test', 'null'::jsonb, 'no lock-screen test yet');
 
 -- Lock-screen test: sent in about a minute, not in the bell.
-select public.send_lock_test();
-select ok((public.push_delay_status() -> 'test' ->> 'due_at')::timestamptz > now() + interval '50 seconds',
+select public.send_lock_test('https://push.example/pd-a');
+select ok((public.push_delay_status('https://push.example/pd-a') -> 'test' ->> 'due_at')::timestamptz > now() + interval '50 seconds',
   'the lock-screen test goes out in about a minute');
-select throws_ok($$ select public.send_lock_test() $$, 'P0001', null, 'one test at a time');
+select throws_ok($$ select public.send_lock_test('https://push.example/pd-a') $$, 'P0001', null, 'one test at a time');
 reset role;
 select is((select count(*)::int from public.notifications where user_id = '00000000-0000-4000-8000-0000000051a1'), 0,
   'it isn''t added to Notifications');
 update public.notification_deliveries set status = 'sent', sent_at = now() - interval '4 seconds', reached_at = now()
  where user_id = '00000000-0000-4000-8000-0000000051a1' and collapse_key = 'test';
 select pg_temp.login('00000000-0000-4000-8000-0000000051a1');
-select ok((public.push_delay_status() ->> 'last_good_test_at') is not null, 'an on-time test is recorded');
+select ok((public.push_delay_status('https://push.example/pd-a') ->> 'last_good_test_at') is not null, 'an on-time test is recorded');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000051b1');
-select throws_ok($$ select public.send_lock_test() $$, 'P0001', null, 'needs notifications on this device');
+select throws_ok($$ select public.send_lock_test('https://push.example/pd-a') $$, 'P0001', null, 'needs notifications on this device');
 
 select * from finish();
 rollback;

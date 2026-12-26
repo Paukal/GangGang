@@ -1,6 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,6 +14,15 @@ import { MatSelectModule } from '@angular/material/select';
 import { NotifyService } from '../../core/notify.service';
 import { shrinkPhoto } from '../chat/shrink-image';
 import { FundData, parseMoney } from './fund.data';
+import { reconciledFundMessage, recoverFundRequest } from './fund-recovery';
+import {
+  finishFundRequest,
+  fundRequestKey,
+  markFundReceiptUploaded,
+  replaceFundReceipt,
+  FundJournalError,
+  type FundRequest,
+} from './fund-request';
 
 export interface FundEntryData {
   clubId: string;
@@ -77,7 +91,7 @@ export interface FundEntryData {
         }
       </mat-dialog-content>
       <mat-dialog-actions align="end">
-        <button mat-button type="button" mat-dialog-close>Cancel</button>
+        <button mat-button type="button" mat-dialog-close [disabled]="busy()">Cancel</button>
         <button mat-flat-button type="submit" [disabled]="busy()">Add</button>
       </mat-dialog-actions>
     </form>
@@ -100,8 +114,20 @@ export interface FundEntryData {
 export class FundEntryDialog {
   protected readonly data = inject<FundEntryData>(MAT_DIALOG_DATA);
   private readonly ref = inject(MatDialogRef<FundEntryDialog>);
+  private readonly dialogs = inject(MatDialog);
+  private readonly attempts = new Map<string, string>();
   private readonly api = inject(FundData);
   private readonly notify = inject(NotifyService);
+  private readonly session = this.api.session(inject(DestroyRef));
+  private closing = false;
+
+  constructor() {
+    this.ref.beforeClosed().subscribe(() => (this.closing = true));
+  }
+
+  private current(): boolean {
+    return !this.closing && this.session.current();
+  }
   protected readonly expense = this.data.kind === 'expense';
   protected readonly busy = signal(false);
   protected readonly receipt = signal<File | null>(null);
@@ -122,6 +148,8 @@ export class FundEntryDialog {
   }
 
   protected async save(): Promise<void> {
+    const user = this.session.userId;
+    if (!user || !this.current() || this.busy()) return;
     const v = this.form.getRawValue();
     const cents = parseMoney(v.amount);
     if (cents === null) {
@@ -137,27 +165,83 @@ export class FundEntryDialog {
       return;
     }
     this.busy.set(true);
-    let path: string | null = null;
+    this.ref.disableClose = true;
+    const file = this.receipt();
+    const input = {
+      kind: this.data.kind,
+      userId: this.expense ? null : v.userId,
+      cents,
+      period: this.expense ? null : v.period || null,
+      note: v.note.trim(),
+    };
     try {
-      const file = this.receipt();
-      if (file) {
-        const photo = await shrinkPhoto(file, 1600);
-        path = await this.api.uploadReceipt(this.data.clubId, photo.blob, photo.ext);
+      const key = await fundRequestKey(user, ['add', this.data.clubId, input], file);
+      if (!this.current()) return;
+      const active = () => this.current();
+      const recovery = await recoverFundRequest(
+        this.dialogs,
+        key,
+        file ? this.data.clubId : null,
+        this.attempts.get(key[2]),
+        active,
+      );
+      if (!recovery || !active()) return;
+      const { request, reconciled } = recovery;
+      this.attempts.set(key[2], request.id);
+      const submit = async (attempt: FundRequest) => {
+        if (file && attempt.path && !attempt.uploaded) {
+          const photo = await shrinkPhoto(file, 1600);
+          if (!active()) return false;
+          try {
+            await this.api.uploadReceipt(attempt.path, photo.blob, this.session);
+            if (!active()) return false;
+            await markFundReceiptUploaded(key, attempt);
+          } catch (error) {
+            // An earlier upload may have succeeded before we stored its acknowledgement.
+            // If Storage denies the same path, let the ledger check that exact request.
+            // Only a definitive missing/retired response below permits a new upload path.
+            const storage = error as { status?: number; statusCode?: string } | null;
+            if (storage?.status !== 403 && storage?.statusCode !== '403') throw error;
+          }
+        }
+        if (!active()) return false;
+        await this.api.add(
+          this.data.clubId,
+          { ...input, receiptPath: attempt.path },
+          attempt.id,
+          this.session,
+        );
+        return true;
+      };
+      try {
+        if (!(await submit(request))) return;
+      } catch (error) {
+        if (
+          !active() ||
+          !file ||
+          !request.path ||
+          (error as { code?: string } | null)?.code !== 'P7503'
+        )
+          throw error;
+        const replacement = await replaceFundReceipt(key, request, this.data.clubId, active);
+        if (!replacement || !(await submit(replacement))) return;
       }
-      await this.api.add(this.data.clubId, {
-        kind: this.data.kind,
-        userId: this.expense ? null : v.userId,
-        cents,
-        period: this.expense ? null : v.period || null,
-        note: v.note,
-        receiptPath: path,
-      });
-      this.notify.success(this.expense ? 'Expense added' : 'Payment added');
+      await finishFundRequest(key, request.id);
+      if (!this.current()) return;
+      this.notify.success(
+        reconciled ? reconciledFundMessage : this.expense ? 'Expense added' : 'Payment added',
+      );
       this.ref.close(true);
     } catch (e) {
-      if (path) await this.api.removeReceipt(path);
-      this.notify.error(e, 'Could not add it.');
+      if (this.current())
+        this.notify.error(
+          null,
+          e instanceof FundJournalError
+            ? e.message
+            : 'Could not confirm the save. Retry with the same details and receipt or check the ledger.',
+        );
     } finally {
+      this.ref.disableClose = false;
       this.busy.set(false);
     }
   }

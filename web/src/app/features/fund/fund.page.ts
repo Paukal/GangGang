@@ -1,10 +1,12 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -25,12 +27,16 @@ import { FundEntryDialog, type FundEntryData } from './fund-entry.dialog';
 import { FundSettingsDialog, type FundSettingsData } from './fund-settings.dialog';
 import {
   FundData,
+  FUND_PAGE_SIZE,
   formatIban,
   money,
   parseMoney,
   type FundEntry,
   type FundSettings,
+  type FundSnapshot,
 } from './fund.data';
+import { finishFundRequest, fundRequestKey, FundJournalError } from './fund-request';
+import { reconciledFundMessage, recoverFundRequest } from './fund-recovery';
 import { PaymentQr, epcPayload } from './payment-qr';
 
 /** "2026-12-01" → "December 2026" */
@@ -86,7 +92,9 @@ interface Line {
       }
     </header>
 
-    @if (error()) {
+    @if (!session.current()) {
+      <app-page-state kind="loading" />
+    } @else if (error()) {
       <app-page-state kind="error" title="Couldn't load the fund" (retry)="load()" />
     } @else if (!loaded()) {
       <app-page-state kind="loading" />
@@ -153,7 +161,7 @@ interface Line {
                   inputmode="decimal"
                   autocomplete="off"
                   [value]="amountText()"
-                  (input)="amountText.set($any($event.target).value)"
+                  (input)="editAmount($any($event.target).value)"
                 />
               </mat-form-field>
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -177,7 +185,7 @@ interface Line {
                   mat-icon-button
                   type="button"
                   aria-label="Copy name"
-                  (click)="copy(settings()?.recipient ?? '')"
+                  (click)="copyDestination('recipient')"
                 >
                   <mat-icon>content_copy</mat-icon>
                 </button>
@@ -189,7 +197,7 @@ interface Line {
                   mat-icon-button
                   type="button"
                   aria-label="Copy account number"
-                  (click)="copy(iban)"
+                  (click)="copyDestination('iban')"
                 >
                   <mat-icon>content_copy</mat-icon>
                 </button>
@@ -228,6 +236,15 @@ interface Line {
                   Scan with your banking app (on another phone or a computer screen)
                 </span>
               </div>
+            } @else {
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="!amountCents()"
+                (click)="showQr()"
+              >
+                Show payment QR code
+              </button>
             }
 
             <button
@@ -356,6 +373,11 @@ interface Line {
               }
             </ul>
           </mat-card>
+          @if (hasMore()) {
+            <button mat-button type="button" [disabled]="loadingMore()" (click)="loadMore()">
+              Load older entries
+            </button>
+          }
         } @else {
           <app-page-state kind="empty" icon="savings" title="Nothing in the fund yet" />
         }
@@ -527,6 +549,14 @@ export class FundPage {
   private readonly membersData = inject(MembersData);
   private readonly notify = inject(NotifyService);
   private readonly dialog = inject(MatDialog);
+  private readonly lifecycle = inject(DestroyRef);
+  protected readonly session = this.api.session(this.lifecycle);
+  private loadRevision = 0;
+  private settingsRevision = 0;
+  private amountEdited = false;
+  private readonly reportAttempts = new Map<string, string>();
+  private readonly qrVisible = signal(false);
+  private qrTimer?: ReturnType<typeof setTimeout>;
 
   protected readonly money = money;
   protected readonly formatIban = formatIban;
@@ -535,6 +565,10 @@ export class FundPage {
 
   protected readonly settings = signal<FundSettings | null>(null);
   protected readonly entries = signal<FundEntry[]>([]);
+  protected readonly hasMore = signal(false);
+  protected readonly loadingMore = signal(false);
+  private readonly snapshot = signal<FundSnapshot | null>(null);
+  private readonly selectedMonth = signal<{ period: string; entries: FundEntry[] } | null>(null);
   protected readonly members = signal<MemberRow[]>([]);
   protected readonly loaded = signal(false);
   protected readonly error = signal(false);
@@ -559,15 +593,10 @@ export class FundPage {
   });
 
   protected readonly totals = computed(() => {
-    let paidIn = 0;
-    let spent = 0;
-    let pending = 0;
-    for (const e of this.entries()) {
-      if (e.status === 'pending' && e.kind === 'contribution') pending += e.amount_cents;
-      if (e.status !== 'confirmed') continue;
-      if (e.kind === 'contribution') paidIn += e.amount_cents;
-      else spent += e.amount_cents;
-    }
+    const data = this.snapshot();
+    const paidIn = data?.paid_in_cents ?? 0;
+    const spent = data?.spent_cents ?? 0;
+    const pending = data?.pending_cents ?? 0;
     return { paidIn, spent, pending, balance: paidIn - spent };
   });
 
@@ -582,12 +611,14 @@ export class FundPage {
   protected readonly qrData = computed(() => {
     const s = this.settings();
     const cents = this.amountCents();
-    if (!s?.iban || !s.recipient || !cents) return null;
+    if (!this.qrVisible() || !s?.iban || !s.recipient || !cents) return null;
     return epcPayload({ iban: s.iban, name: s.recipient, cents, reference: this.reference() });
   });
 
   protected readonly myStatus = computed(() => {
-    const mine = this.entries().filter(
+    const selection = this.selectedMonth();
+    if (selection?.period !== this.period()) return 'Checking payment status…';
+    const mine = selection.entries.filter(
       (e) =>
         e.kind === 'contribution' &&
         e.user_id === this.myId() &&
@@ -604,7 +635,7 @@ export class FundPage {
     this.members()
       .filter((m) => m.status === 'active')
       .map((m) => {
-        const paid = this.entries().filter(
+        const paid = (this.snapshot()?.month_entries ?? []).filter(
           (e) =>
             e.kind === 'contribution' && e.user_id === m.user_id && e.period === this.thisMonth,
         );
@@ -627,55 +658,153 @@ export class FundPage {
     () => this.monthRows().filter((r) => r.state === 'paid').length,
   );
 
-  protected readonly lines = computed<Line[]>(() =>
-    this.entries().map((e) => {
-      const who = e.user_id ? this.names().get(e.user_id) : null;
-      const name = e.user_id === this.myId() ? 'You' : who ? displayName(who.profile) : 'Someone';
-      const when = formatClubInstant(e.created_at, { day: 'numeric', month: 'short' });
-      const out = e.kind === 'expense';
-      const state =
-        e.status === 'pending' ? ' · waiting' : e.status === 'rejected' ? ' · not found' : '';
-      return {
-        e,
-        out,
-        title: out ? (e.note ?? 'Expense') : name,
-        sub: out
-          ? when + state
-          : [e.period ? monthLabel(e.period) : null, e.note, when].filter(Boolean).join(' · ') +
-            state,
-        amount: (out ? '−' : '+') + money(e.amount_cents),
-      };
-    }),
+  protected readonly lines = computed(() => this.entries().map((entry) => this.line(entry)));
+
+  private line(e: FundEntry): Line {
+    const who = e.user_id ? this.names().get(e.user_id) : null;
+    const name = e.user_id === this.myId() ? 'You' : who ? displayName(who.profile) : 'Someone';
+    const when = formatClubInstant(e.created_at, { day: 'numeric', month: 'short' });
+    const out = e.kind === 'expense';
+    const state =
+      e.status === 'pending' ? ' · waiting' : e.status === 'rejected' ? ' · not found' : '';
+    return {
+      e,
+      out,
+      title: out ? (e.note ?? 'Expense') : name,
+      sub: out
+        ? when + state
+        : [e.period ? monthLabel(e.period) : null, e.note, when].filter(Boolean).join(' · ') +
+          state,
+      amount: (out ? '−' : '+') + money(e.amount_cents),
+    };
+  }
+
+  protected readonly pending = computed(() =>
+    (this.snapshot()?.month_entries ?? [])
+      .filter((entry) => entry.status === 'pending')
+      .map((entry) => this.line(entry)),
   );
-  protected readonly pending = computed(() => this.lines().filter((l) => l.e.status === 'pending'));
 
   constructor() {
     effect(() => {
-      if (this.club.clubId()) void this.load();
+      const clubId = this.club.clubId();
+      const period = this.period();
+      if (clubId && this.session.current()) untracked(() => void this.load(clubId, period));
+    });
+    const resume = () => {
+      this.qrVisible.set(false);
+      if (document.visibilityState === 'visible' && this.session.current()) void this.load();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    this.lifecycle.onDestroy(() => {
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+      clearTimeout(this.qrTimer);
     });
   }
 
-  async load(): Promise<void> {
-    const clubId = this.club.clubId();
-    if (!clubId) return;
+  async load(clubId = this.club.clubId(), period = this.period()): Promise<void> {
+    if (!clubId || !this.session.current()) return;
+    const revision = ++this.loadRevision;
+    const current = () =>
+      this.session.current() && clubId === this.club.clubId() && revision === this.loadRevision;
+    this.qrVisible.set(false);
+    this.loadingMore.set(false);
     try {
-      const [settings, entries, members] = await Promise.all([
-        this.api.settings(clubId),
-        this.api.entries(clubId),
+      const snapshot = this.api.snapshot(clubId, this.thisMonth, this.session);
+      const [entries, members, month, selected] = await Promise.all([
+        this.api.entries(clubId, this.session),
         this.membersData.list(clubId, ['active', 'paused']),
+        snapshot,
+        period === this.thisMonth ? snapshot : this.api.snapshot(clubId, period, this.session),
+        this.refreshSettings(clubId),
       ]);
-      this.settings.set(settings);
+      if (!current()) return;
       this.entries.set(entries);
+      this.hasMore.set(entries.length === FUND_PAGE_SIZE);
+      this.snapshot.set(month);
+      this.selectedMonth.set({ period, entries: selected.month_entries });
       this.members.set(members);
-      if (!this.amountText() && settings?.monthly_cents) {
-        this.amountText.set((settings.monthly_cents / 100).toString());
-      }
       this.error.set(false);
-    } catch (e) {
-      console.error(e);
-      this.error.set(true);
+    } catch {
+      if (current()) this.error.set(true);
     } finally {
-      this.loaded.set(true);
+      if (current()) this.loaded.set(true);
+    }
+  }
+
+  protected async loadMore(): Promise<void> {
+    const clubId = this.club.clubId();
+    const before = this.entries().at(-1);
+    if (!clubId || !before || this.loadingMore() || !this.session.current()) return;
+    const revision = this.loadRevision;
+    const current = () =>
+      this.session.current() && clubId === this.club.clubId() && revision === this.loadRevision;
+    this.loadingMore.set(true);
+    try {
+      const page = await this.api.entries(clubId, this.session, before);
+      if (!current()) return;
+      this.entries.update((entries) => [...entries, ...page]);
+      this.hasMore.set(page.length === FUND_PAGE_SIZE);
+    } catch (error) {
+      if (current()) this.notify.error(error, 'Could not load older entries.');
+    } finally {
+      if (current()) this.loadingMore.set(false);
+    }
+  }
+
+  private async refreshSettings(clubId: string): Promise<FundSettings | null> {
+    const revision = ++this.settingsRevision;
+    const current = () =>
+      this.session.current() && clubId === this.club.clubId() && revision === this.settingsRevision;
+    try {
+      const settings = await this.api.settings(clubId, this.session);
+      if (!current()) return null;
+      this.settings.set(settings);
+      if (!this.amountEdited)
+        this.amountText.set(
+          settings?.monthly_cents ? (settings.monthly_cents / 100).toString() : '',
+        );
+      return settings;
+    } catch (error) {
+      if (current()) {
+        this.settings.set(null);
+        this.qrVisible.set(false);
+      }
+      throw error;
+    }
+  }
+
+  protected editAmount(value: string): void {
+    this.amountEdited = true;
+    this.amountText.set(value);
+  }
+
+  protected async copyDestination(field: 'iban' | 'recipient'): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId || !this.session.current()) return;
+    try {
+      const settings = await this.refreshSettings(clubId);
+      const value = settings?.[field];
+      if (value) await this.copy(value);
+    } catch {
+      if (this.session.current()) this.notify.error(null, 'Could not refresh the payment details.');
+    }
+  }
+
+  protected async showQr(): Promise<void> {
+    const clubId = this.club.clubId();
+    if (!clubId || !this.session.current()) return;
+    try {
+      const settings = await this.refreshSettings(clubId);
+      if (!settings?.iban || !this.session.current() || document.visibilityState === 'hidden')
+        return;
+      this.qrVisible.set(true);
+      clearTimeout(this.qrTimer);
+      this.qrTimer = setTimeout(() => this.qrVisible.set(false), 60_000);
+    } catch {
+      if (this.session.current()) this.notify.error(null, 'Could not refresh the payment details.');
     }
   }
 
@@ -684,41 +813,73 @@ export class FundPage {
   }
 
   protected async copy(text: string): Promise<void> {
+    if (!this.session.current()) return;
     try {
       await navigator.clipboard.writeText(text);
-      this.notify.success('Copied');
+      if (this.session.current()) this.notify.success('Copied');
     } catch {
-      this.notify.error(null, 'Could not copy. Select the text instead.');
+      if (this.session.current())
+        this.notify.error(null, 'Could not copy. Select the text instead.');
     }
   }
 
   protected async reportPaid(): Promise<void> {
     const clubId = this.club.clubId();
     const cents = this.amountCents();
-    if (!clubId || !cents) return;
+    const user = this.session.userId;
+    if (!clubId || !cents || !user || this.busy() || !this.session.current()) return;
+    const period = this.period();
+    const current = () => this.session.current() && this.club.clubId() === clubId;
     this.busy.set(true);
     try {
-      await this.api.reportPayment(clubId, cents, this.period(), '');
-      this.notify.success('Thanks! An admin confirms it when it reaches the bank.');
+      const key = await fundRequestKey(user, ['report', clubId, cents, period]);
+      if (!current()) return;
+      const recovery = await recoverFundRequest(
+        this.dialog,
+        key,
+        null,
+        this.reportAttempts.get(key[2]),
+        current,
+      );
+      if (!recovery || !current()) return;
+      const { request, reconciled } = recovery;
+      this.reportAttempts.set(key[2], request.id);
+      await this.api.reportPayment(clubId, cents, period, request.id, this.session);
+      await finishFundRequest(key, request.id);
+      if (!current()) return;
+      this.notify.success(
+        reconciled
+          ? reconciledFundMessage
+          : 'Thanks! An admin confirms it when it reaches the bank.',
+      );
       await this.load();
     } catch (e) {
-      this.notify.error(e, 'Could not save it.');
+      if (this.session.current())
+        this.notify.error(
+          null,
+          e instanceof FundJournalError
+            ? e.message
+            : 'Could not confirm the report. Retry with the same details or check the ledger.',
+        );
     } finally {
       this.busy.set(false);
     }
   }
 
   protected async review(e: FundEntry, confirm: boolean): Promise<void> {
+    if (!this.session.current()) return;
     try {
-      await this.api.review(e.id, confirm);
+      await this.api.review(e.id, confirm, this.session);
+      if (!this.session.current()) return;
       this.notify.success(confirm ? 'Payment confirmed' : 'Marked as not found');
       await this.load();
     } catch (err) {
-      this.notify.error(err, 'Could not update it.');
+      if (this.session.current()) this.notify.error(err, 'Could not update it.');
     }
   }
 
   protected async remove(e: FundEntry): Promise<void> {
+    if (!this.session.current()) return;
     const ok = await confirmAction(this.dialog, {
       title:
         e.status === 'pending' && !this.isAdmin()
@@ -727,36 +888,40 @@ export class FundPage {
       message: 'It disappears from the fund for everyone.',
       confirmLabel: 'Remove',
     });
-    if (!ok) return;
+    if (!ok || !this.session.current()) return;
     try {
-      await this.api.remove(e.id);
-      await this.load();
+      await this.api.remove(e.id, this.session);
+      if (this.session.current()) await this.load();
     } catch (err) {
-      this.notify.error(err, 'Could not remove it.');
+      if (this.session.current()) this.notify.error(err, 'Could not remove it.');
     }
   }
 
   protected async openReceipt(path: string): Promise<void> {
-    const url = await this.api.receiptUrl(path);
-    if (url) window.open(url, '_blank', 'noopener');
-    else this.notify.error(null, 'Could not open the receipt.');
+    if (!this.session.current()) return;
+    try {
+      const url = await this.api.receiptUrl(path, this.session);
+      if (url && this.session.current()) window.open(url, '_blank', 'noopener');
+    } catch {
+      if (this.session.current()) this.notify.error(null, 'Could not open the receipt.');
+    }
   }
 
   protected openSettings(): void {
     const clubId = this.club.clubId();
-    if (!clubId) return;
+    if (!clubId || !this.session.current()) return;
     this.dialog
       .open<FundSettingsDialog, FundSettingsData>(FundSettingsDialog, {
         data: { clubId, current: this.settings() },
         width: '420px',
       })
       .afterClosed()
-      .subscribe((saved) => saved && void this.load());
+      .subscribe((saved) => saved && this.session.current() && void this.load());
   }
 
   protected addEntry(kind: 'contribution' | 'expense'): void {
     const clubId = this.club.clubId();
-    if (!clubId) return;
+    if (!clubId || !this.session.current()) return;
     this.dialog
       .open<FundEntryDialog, FundEntryData>(FundEntryDialog, {
         data: {
@@ -769,6 +934,6 @@ export class FundPage {
         width: '420px',
       })
       .afterClosed()
-      .subscribe((saved) => saved && void this.load());
+      .subscribe((saved) => saved && this.session.current() && void this.load());
   }
 }

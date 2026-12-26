@@ -2920,6 +2920,7 @@ export type Database = {
       };
       add_fund_entry: {
         Args: {
+          p_request_id?: string;
           p_amount_cents: number;
           p_club_id: string;
           p_kind: string;
@@ -3589,6 +3590,7 @@ export type Database = {
         };
         Returns: string;
       };
+      fund_snapshot: { Args: { p_club_id: string; p_period: string }; Returns: Json };
       fund_money: { Args: { p_cents: number }; Returns: string };
       get_invitation: { Args: { p_token: string }; Returns: Json };
       home_week: { Args: { p_club_id: string }; Returns: Json };
@@ -3764,14 +3766,20 @@ export type Database = {
         };
         Returns: Json;
       };
-      push_delay_status: { Args: Record<PropertyKey, never>; Returns: Json };
+      push_delay_status: { Args: { p_endpoint?: string }; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
       reopen_out: { Args: { p_status_id: string }; Returns: undefined };
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
       report_fund_payment: {
-        Args: { p_amount_cents: number; p_club_id: string; p_note: string; p_period: string };
+        Args: {
+          p_request_id?: string;
+          p_amount_cents: number;
+          p_club_id: string;
+          p_note: string;
+          p_period: string;
+        };
         Returns: string;
       };
       request_organizer_replacement: {
@@ -3997,7 +4005,7 @@ export type Database = {
         };
       };
       send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
-      send_lock_test: { Args: Record<PropertyKey, never>; Returns: string };
+      send_lock_test: { Args: { p_endpoint?: string }; Returns: string };
       send_message: {
         Args: {
           p_body: string;
@@ -4297,7 +4305,13 @@ export type Database = {
         };
       };
       set_fund_settings: {
-        Args: { p_club_id: string; p_iban: string; p_monthly_cents: number; p_recipient: string };
+        Args: {
+          p_expected_updated_at?: string;
+          p_club_id: string;
+          p_iban: string;
+          p_monthly_cents: number;
+          p_recipient: string;
+        };
         Returns: undefined;
       };
       set_member_score: {
