@@ -309,6 +309,15 @@ create trigger queue_deleted_fund_receipts after delete on public.fund_entries
   execute function fund_private.queue_deleted_receipts();
 
 -- Collect abandoned uploads, including orphans predating this migration.
+-- The legacy completion RPC annotates every outstanding job when one batch
+-- fails. Such unrelated errors must not postpone a fund receipt's retry cycle.
+-- For fund receipts updated_at is the retry clock: claims and rearming advance
+-- it; error-only annotations do not. Other cleanup buckets keep their behavior.
+drop trigger storage_cleanup_updated_at on public.storage_cleanup;
+create trigger storage_cleanup_updated_at before update on public.storage_cleanup
+  for each row when (new.bucket <> 'fund-receipts' or old.attempts is distinct from new.attempts)
+  execute function public.set_updated_at();
+
 alter function public.run_cleanup() set schema fund_private;
 create function public.run_cleanup()
 returns jsonb language plpgsql security definer set search_path = '' as $$

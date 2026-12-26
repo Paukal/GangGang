@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(54);
+select plan(57);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000062' || suffix)::uuid
@@ -153,6 +153,22 @@ alter table public.storage_cleanup disable trigger storage_cleanup_updated_at;
 update public.storage_cleanup set updated_at = now() - interval '2 days'
   where name = pg_temp.file('abandoned');
 alter table public.storage_cleanup enable trigger storage_cleanup_updated_at;
+insert into public.storage_cleanup (bucket, name, updated_at)
+  values ('chat-photos', pg_temp.file('unrelated'), now() - interval '2 days');
+select is(public.claim_storage_cleanup(
+    (select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret'), 1)->0->>'bucket',
+  'chat-photos', 'only the unrelated, non-exhausted job is claimed');
+alter table public.storage_cleanup disable trigger storage_cleanup_updated_at;
+update public.storage_cleanup set updated_at = now() - interval '2 days'
+  where name = pg_temp.file('unrelated');
+alter table public.storage_cleanup enable trigger storage_cleanup_updated_at;
+select public.complete_storage_cleanup(
+  (select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret'),
+  '{}'::bigint[], 'chat-photos temporarily unavailable');
+select is((select updated_at from public.storage_cleanup where name = pg_temp.file('abandoned')),
+  now() - interval '2 days', 'an unrelated error annotation cannot postpone the fund retry clock');
+select is((select updated_at from public.storage_cleanup where name = pg_temp.file('unrelated')),
+  now(), 'other cleanup buckets retain their timestamp behavior');
 select public.run_cleanup();
 select is((select attempts from public.storage_cleanup where name = pg_temp.file('abandoned')), 0,
   'a prolonged Storage failure is retried in a later bounded cycle');
