@@ -1015,3 +1015,118 @@ html[data-app-wall='paint']::after {
   display: block;
   margin-block-start: 4px;
 }
+
+/* Hidden photo (seen once for 5 s) and presents (wrapped until tapped) in chat. */
+.chat-hidden {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 200px;
+  padding: 12px 14px;
+  border: 1px dashed var(--mat-sys-primary);
+  border-radius: 14px;
+  background: var(--mat-sys-surface-container-highest);
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-body-medium);
+  text-align: start;
+  cursor: pointer;
+}
+.chat-hidden.done {
+  border-style: solid;
+  border-color: var(--mat-sys-outline-variant);
+  cursor: default;
+  opacity: 0.8;
+}
+.chat-hidden-eyes {
+  font-size: 28px;
+  line-height: 1;
+}
+.chat-hidden-text {
+  display: flex;
+  flex-direction: column;
+}
+.chat-hidden-text span {
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-body-small);
+}
+.chat-gift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  inline-size: 180px;
+  padding: 16px 12px 12px;
+  border: none;
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    var(--mat-sys-tertiary-container),
+    var(--mat-sys-primary-container)
+  );
+  color: var(--mat-sys-on-primary-container);
+  font: var(--mat-sys-label-large);
+  cursor: pointer;
+}
+.chat-gift-box {
+  font-size: 56px;
+  line-height: 1;
+  animation: gg-gift-wiggle 2.4s ease-in-out infinite;
+}
+@keyframes gg-gift-wiggle {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0) scale(1);
+  }
+  76% {
+    transform: rotate(-12deg) scale(1.08);
+  }
+  82% {
+    transform: rotate(10deg) scale(1.08);
+  }
+  88% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  94% {
+    transform: rotate(4deg);
+  }
+}
+.chat-unwrapped {
+  animation: gg-unwrap 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes gg-unwrap {
+  from {
+    transform: scale(0.4) rotate(-6deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-gift-box,
+  .chat-unwrapped {
+    animation: none;
+  }
+}
+/* Composer: send picked photos hidden or as a present. */
+.wrap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wrap-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-label-large);
+  cursor: pointer;
+}
+.wrap-chip.on {
+  border-color: var(--mat-sys-primary);
+  background: var(--mat-sys-primary-container);
+  color: var(--mat-sys-on-primary-container);
+}

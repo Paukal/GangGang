@@ -72,7 +72,7 @@ export interface ChannelOverview {
     sender_first_name: string | null;
     sender_id?: string | null;
     /** Photo or video message (body may be empty). */
-    media?: 'photo' | 'video' | 'audio' | 'location' | null;
+    media?: 'photo' | 'video' | 'audio' | 'location' | 'gift' | null;
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
@@ -236,6 +236,25 @@ export class ChatData {
     return data;
   }
 
+  /**
+   * Who last edited someone else's message, per message. The database hides these from the
+   * message's author (admins see all), so authors never get rows for their own messages.
+   */
+  async othersEdits(ids: string[]): Promise<Map<string, { editor: string; at: string }>> {
+    const out = new Map<string, { editor: string; at: string }>();
+    if (!ids.length) return out;
+    const { data, error } = await this.supabase
+      .from('chat_message_edits')
+      .select('message_id, editor_id, edited_at')
+      .in('message_id', ids)
+      .not('editor_id', 'is', null)
+      .order('edited_at');
+    if (error) throw error;
+    for (const r of data)
+      if (r.editor_id) out.set(r.message_id, { editor: r.editor_id, at: r.edited_at });
+    return out;
+  }
+
   /** My messages waiting to be sent in this chat, soonest first. */
   async scheduled(channelId: string, senderId: string): Promise<ScheduledMessage[]> {
     const authorization = await this.senderAuthorization(senderId);
@@ -352,6 +371,8 @@ export class ChatData {
     /** Self-destructing: seconds until it's deleted for everyone (60, 300, 3600, 86400). */
     expiresIn: number | null = null,
     deadline?: number,
+    /** Hidden (view once, 5 s) or wrapped as a present. */
+    wrap: { viewOnce?: boolean; gift?: boolean } = {},
   ): Promise<Message> {
     if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
     const authorization = await this.senderAuthorization(senderId);
@@ -364,6 +385,8 @@ export class ChatData {
       p_forwarded: forwarded,
       p_reply_to: replyTo ?? undefined,
       ...(expiresIn ? { p_expires_in: expiresIn } : {}),
+      ...(wrap.viewOnce ? { p_view_once: true } : {}),
+      ...(wrap.gift ? { p_gift: true } : {}),
     };
     // Never fall back to the legacy RPC for an envelope or timed request. The
     // deadline-aware RPC is installed after the generic notification previews.
@@ -578,6 +601,7 @@ export class ChatData {
       .select('created_at, photos')
       .eq('channel_id', channelId)
       .is('deleted_at', null)
+      .eq('view_once', false)
       .neq('photos', '[]')
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -600,6 +624,15 @@ export class ChatData {
       .then(({ data }) => data?.signedUrl ?? null);
     this.photoUrls.set(path, { url, expires: Date.now() + (ttl - 600) * 1000 });
     return url;
+  }
+
+  /** A just-opened hidden photo, loaded once into memory (the link works for one minute). */
+  async hiddenPhotoBlob(path: string): Promise<string | null> {
+    const { data } = await this.supabase.storage.from('chat-photos').createSignedUrl(path, 60);
+    if (!data?.signedUrl) return null;
+    const res = await fetch(data.signedUrl);
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
   }
 
   /** Typing indicator on a private Realtime topic (club members only, see migration). */
@@ -636,6 +669,22 @@ export class ChatData {
       .setHeader('Authorization', authorization);
     if (error) throw error;
     return data as Message;
+  }
+
+  /** Opens a hidden photo (once): its photos, which can be loaded for the next 2 minutes. */
+  async openHidden(id: string): Promise<ChatPhoto[]> {
+    const { data, error } = await this.supabase.rpc('open_hidden_photo', { p_message_id: id });
+    if (error) throw error;
+    return (data ?? []) as unknown as ChatPhoto[];
+  }
+
+  /** Admin: wrap a photo message as a present, or unwrap it. */
+  async setGift(id: string, gift: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_message_gift', {
+      p_message_id: id,
+      p_gift: gift,
+    });
+    if (error) throw error;
   }
 
   async remove(id: string): Promise<void> {

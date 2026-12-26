@@ -113,6 +113,7 @@ describe('chat composer ownership', () => {
       null,
       null,
       undefined,
+      { viewOnce: false, gift: false },
     );
   });
 

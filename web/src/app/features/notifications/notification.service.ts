@@ -80,6 +80,8 @@ export class NotificationService {
   async syncDevice(): Promise<void> {
     if (!this.swPush.isEnabled || !environment.vapidPublicKey) return;
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    // Turned off on this device: don't quietly subscribe it again.
+    if (pushTurnedOff()) return;
     try {
       let sub = await firstValueFrom(this.swPush.subscription);
       if (sub && !sameKey(sub.options.applicationServerKey, environment.vapidPublicKey)) {
@@ -135,7 +137,8 @@ export class NotificationService {
   private promptKind(): PushPromptKind | null {
     switch (this.pushState()) {
       case 'off':
-        return 'ask';
+        // They chose "Turn off" here: don't nag on every open.
+        return pushTurnedOff() ? null : 'ask';
       case 'denied':
         return 'blocked';
       case 'unsupported':
@@ -177,6 +180,7 @@ export class NotificationService {
 
   /** Asks for permission, subscribes this device and stores it server-side. */
   async enablePush(): Promise<void> {
+    rememberPushOff(false);
     const sub = await this.swPush.requestSubscription({
       serverPublicKey: environment.vapidPublicKey,
     });
@@ -185,6 +189,7 @@ export class NotificationService {
   }
 
   async disablePush(): Promise<void> {
+    rememberPushOff(true);
     const sub = await firstValueFrom(this.swPush.subscription);
     if (sub) {
       await this.data.deleteSubscription(sub.endpoint).catch(() => {});
@@ -202,6 +207,26 @@ export class NotificationService {
     } catch {
       // Signing out must not fail because of this.
     }
+  }
+}
+
+const PUSH_OFF_KEY = 'gg-push-off';
+
+/** "Turn off" was tapped on this device (kept until "Turn on"). */
+function pushTurnedOff(): boolean {
+  try {
+    return localStorage.getItem(PUSH_OFF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberPushOff(off: boolean): void {
+  try {
+    if (off) localStorage.setItem(PUSH_OFF_KEY, '1');
+    else localStorage.removeItem(PUSH_OFF_KEY);
+  } catch {
+    // Private mode: nothing to remember.
   }
 }
 

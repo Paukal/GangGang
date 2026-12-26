@@ -7,6 +7,13 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.6.0 · 2026-12-26
+
+- New: disappearing surprises. After picking a photo, tap "👀 Disappearing surprise (3s)". It looks just like a surprise until it's opened, each person can open it once for 3 seconds, and it's deleted once everyone has seen it.
+- New: send photos as surprises 🎁. Tap "🎁 Surprise" after picking a photo. It shows as a wrapped surprise until tapped, and wraps itself again when you come back to the chat. Long-press a photo you posted to wrap or unwrap it later (admins can do this for any photo). Admins can also turn on "Photos as surprises" on someone's profile so all their new channel photos arrive wrapped.
+- You can now edit someone else's message from the last 24 hours, once a day (resets at midnight). It costs 5 points. Everyone else sees "edited by" with your name, but the person whose message you changed won't notice (admins see all edits).
+- Fixed: turning push notifications off on a phone now stays off after you close the app.
+
 ## 8.5.0 · 2026-12-23
 
 - New: Club fund (Profile → Club fund). See how much money is in the fund, who has paid this month, and every payment and expense. To pay, copy the account, amount and reference, or scan the payment QR code with your banking app, then tap "I've paid". An admin confirms it when the money arrives.

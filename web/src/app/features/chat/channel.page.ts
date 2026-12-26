@@ -60,6 +60,7 @@ import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { LongPress } from '../../shared/ui/long-press';
 import { openPhotoViewer } from '../../shared/ui/photo-viewer';
+import { HIDDEN_SECONDS, openHiddenPhoto } from './hidden-photo.dialog';
 import { ReactionsSheet, type ReactionEntry } from './reactions.sheet';
 import { StoryTap } from '../out/story-tap';
 import { PeopleRow, type Person } from './people';
@@ -663,8 +664,30 @@ import { RotationData } from '../rotation/rotation.data';
                               [playedLabel]="voicePlayedLabel(m)"
                               (played)="voicePlayed(m)"
                             />
+                          } @else if (m.view_once && hiddenDone(m)) {
+                            <!-- Sent by me, or already opened: the surprise is over. -->
+                            <div class="chat-hidden done">
+                              <span class="chat-hidden-eyes" aria-hidden="true">👀</span>
+                              <span class="chat-hidden-text">
+                                <strong>Disappearing surprise</strong>
+                                <span>{{ hiddenLabel(m) }}</span>
+                              </span>
+                            </div>
+                          } @else if (m.view_once || (m.gift && !unwrapped().has(m.id))) {
+                            <!-- Disappearing photos look just like surprises until opened. -->
+                            <button
+                              type="button"
+                              class="chat-gift"
+                              (click)="m.view_once ? openHidden(m) : unwrap(m)"
+                              (pointerdown)="$event.stopPropagation()"
+                              aria-label="Open the surprise"
+                            >
+                              <span class="chat-gift-box" aria-hidden="true">🎁</span>
+                              <span>Tap to open</span>
+                            </button>
                           } @else {
                             <app-chat-photos
+                              [class.chat-unwrapped]="m.gift"
                               [photos]="photosOf(m)"
                               [local]="m.localPhotos ?? null"
                             />
@@ -691,7 +714,7 @@ import { RotationData } from '../rotation/rotation.data';
                         }
                       }
                       <span class="meta">
-                        @if (m.expires_at && !m.deleted_at) {
+                        @if (m.expires_at && !m.deleted_at && !m.view_once) {
                           <span
                             class="chat-countdown"
                             [attr.aria-label]="'Disappears in ' + timeLeft(m)"
@@ -701,9 +724,14 @@ import { RotationData } from '../rotation/rotation.data';
                             {{ timeLeft(m) }} ·
                           </span>
                         }
-                        @if (m.edited_at && !m.deleted_at) {
+                        @let byOther = othersEdits().get(m.id);
+                        @if ((m.edited_at || byOther) && !m.deleted_at) {
                           <button type="button" class="chat-edited" (click)="showEdits($event, m)">
-                            edited
+                            @if (byOther) {
+                              edited by {{ nameOf(byOther.editor) }}
+                            } @else {
+                              edited
+                            }
                           </button>
                           ·
                         }
@@ -925,7 +953,11 @@ import { RotationData } from '../rotation/rotation.data';
           @if (editing(); as e) {
             <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
-              Editing message
+              @if (e.sender_id !== myId()) {
+                Editing {{ nameOf(e.sender_id ?? '') }}'s message · cost: 5pts
+              } @else {
+                Editing message
+              }
               <button mat-button type="button" (click)="cancelEdit()">Cancel</button>
             </div>
           }
@@ -946,6 +978,30 @@ import { RotationData } from '../rotation/rotation.data';
                     <mat-icon>close</mat-icon>
                   </button>
                 </span>
+              }
+              @if (!pickedAudio()) {
+                <div class="wrap-chips" role="group" aria-label="How to send">
+                  @if (!pickedVideo()) {
+                    <button
+                      type="button"
+                      class="wrap-chip"
+                      [class.on]="wrapMode() === 'hidden'"
+                      [attr.aria-pressed]="wrapMode() === 'hidden'"
+                      (click)="toggleWrap('hidden')"
+                    >
+                      👀 Disappearing surprise ({{ hiddenSeconds }}s)
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="wrap-chip"
+                    [class.on]="wrapMode() === 'gift'"
+                    [attr.aria-pressed]="wrapMode() === 'gift'"
+                    (click)="toggleWrap('gift')"
+                  >
+                    🎁 Surprise
+                  </button>
+                </div>
               }
             </div>
           }
@@ -1408,6 +1464,8 @@ import { RotationData } from '../rotation/rotation.data';
     .picked {
       flex-basis: 100%;
       display: flex;
+      flex-wrap: wrap;
+      align-items: center;
       gap: 8px;
       padding-block-end: 4px;
     }
@@ -1597,6 +1655,17 @@ export class ChannelPage {
   protected readonly photosOf = photosOf;
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
+  /** How picked photos go: as they are, hidden (seen once for 5 s) or wrapped as a present. */
+  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift'>('none');
+  protected readonly hiddenSeconds = HIDDEN_SECONDS;
+  protected readonly pickedAudio = computed(() => this.picked().some((p) => !!p.audio));
+  protected readonly pickedVideo = computed(() => this.picked().some((p) => !!p.video));
+  /** Messages edited by someone other than their author: who and when (never your own). */
+  protected readonly othersEdits = signal<ReadonlyMap<string, { editor: string; at: string }>>(
+    new Map(),
+  );
+  /** Surprises opened while in this chat (wrapped again when you come back). */
+  protected readonly unwrapped = signal<ReadonlySet<string>>(new Set());
   protected readonly preparing = signal(false);
   private readonly live = inject(LiveLocationService);
   private readonly clubEmoji = inject(ClubEmojiService);
@@ -2334,6 +2403,9 @@ export class ChannelPage {
     this.clearPicked();
     this.channel.set(null);
     this.messages.set([]);
+    this.unwrapped.set(new Set());
+    this.othersEdits.set(new Map());
+    this.wrapMode.set('none');
     this.polls.set([]);
     this.reactions.set(new Map());
     this.lastReactionSeen = null;
@@ -2404,6 +2476,7 @@ export class ChannelPage {
       this.restoreOutbox(channel);
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
+      void this.loadOthersEdits(page.map((m) => m.id));
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
@@ -2433,6 +2506,7 @@ export class ChannelPage {
       this.messages.update((list) => [...page.reverse(), ...list]);
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
+      void this.loadOthersEdits(page.map((m) => m.id));
       // Keep the view where it was after prepending.
       afterNextRender(
         () => {
@@ -2486,6 +2560,9 @@ export class ChannelPage {
       !this.messages().some((x) => x.id === m.id)
     )
       return;
+    // The text changed: someone else may have edited it (shown as "edited by", not to its author).
+    const before = this.messages().find((x) => x.id === m.id);
+    if (before && before.body !== m.body) void this.loadOthersEdits([m.id]);
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -2743,6 +2820,15 @@ export class ChannelPage {
     const now = new Date(chatNow()).toISOString();
     const picked = this.picked();
     this.picked.set([]);
+    const wrap = picked.length && !picked.some((p) => p.audio) ? this.wrapMode() : 'none';
+    this.wrapMode.set('none');
+    // A disappearing photo goes without text: the text stays in the box to send next.
+    let text = body;
+    if (wrap === 'hidden' && text) {
+      this.form.setValue({ body: text });
+      afterNextRender(() => this.autosize(), { injector: this.injector });
+      text = '';
+    }
     if (picked.length) this.pendingPhotos.set(clientId, picked);
     const draft: Row = {
       id: clientId,
@@ -2751,15 +2837,18 @@ export class ChannelPage {
       club_id: channel.club_id,
       sender_id: me,
       kind: 'user',
-      body,
+      body: text,
       payload: {},
       photos: [],
-      mentions,
+      mentions: text ? mentions : [],
       forwarded: false,
       reply_to: replyTo,
       location: null,
       live_until: null,
-      emoji_size: this.takeEmojiSize(body),
+      emoji_size: this.takeEmojiSize(text),
+      view_once: wrap === 'hidden',
+      gift: wrap === 'gift',
+      opened_by: [],
       pinned_at: null,
       pinned_by: null,
       expires_at: this.timer()
@@ -2856,6 +2945,7 @@ export class ChannelPage {
                 ? Math.round((Date.parse(draft.expires_at) - Date.parse(draft.created_at)) / 1000)
                 : null,
               deadline,
+              { viewOnce: !!draft.view_once, gift: !!draft.gift },
             );
       this.pendingPhotos.delete(draft.client_id!);
       outboxRemove(sender, draft.client_id!);
@@ -2988,6 +3078,16 @@ export class ChannelPage {
     void this.deliver({ ...m, pending: true, failed: false });
   }
 
+  private async loadOthersEdits(ids: string[]): Promise<void> {
+    try {
+      const found = await this.data.othersEdits(ids);
+      if (!found.size) return;
+      this.othersEdits.update((prev) => new Map([...prev, ...found]));
+    } catch (e) {
+      console.warn('Could not load edits', e);
+    }
+  }
+
   private async loadReactions(ids: string[]): Promise<void> {
     try {
       this.applyReactions(await this.data.reactions(ids));
@@ -3101,10 +3201,31 @@ export class ChannelPage {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
       canCopy: !locked && !!m.body,
-      canForward: !locked && user && !this.channel()?.is_archived && !m.expires_at,
+      canForward: !locked && user && !this.channel()?.is_archived && !m.expires_at && !m.view_once,
       canReply:
         !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
-      canEdit: !locked && user && mine && !m.location,
+      canEdit:
+        !locked &&
+        user &&
+        !m.location &&
+        (mine ||
+          (!!m.body.trim() &&
+            !m.view_once &&
+            !m.expires_at &&
+            !this.channel()?.is_archived &&
+            // Someone else's: only messages from the last 24 hours.
+            Date.parse(m.created_at) > chatNow() - 24 * 3600_000)),
+      editCosts: !mine,
+      gift:
+        // Your own photos, or anyone's for admins.
+        (mine || this.club.isAdmin()) &&
+        user &&
+        !m.view_once &&
+        photosOf(m).some((p) => p.kind !== 'audio')
+          ? m.gift
+            ? 'unwrap'
+            : 'wrap'
+          : null,
       canDelete: user && (mine || this.club.isAdmin()),
       pin:
         user && !this.channel()?.is_archived && !m.expires_at
@@ -3135,6 +3256,7 @@ export class ChannelPage {
         else if (a.type === 'edit') this.startEdit(m);
         else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
+        else if (a.type === 'gift') void this.setGift(m, !m.gift);
       });
   }
 
@@ -3574,6 +3696,53 @@ export class ChannelPage {
     this.typingIds.set([]);
   }
 
+  protected toggleWrap(mode: 'hidden' | 'gift'): void {
+    this.wrapMode.update((w) => (w === mode ? 'none' : mode));
+  }
+
+  /** Opened already (by me), or my own hidden photo: nothing to open. */
+  protected hiddenDone(m: Row): boolean {
+    const me = this.myId();
+    return m.sender_id === me || (!!me && (m.opened_by ?? []).includes(me));
+  }
+
+  protected hiddenLabel(m: Row): string {
+    const me = this.myId();
+    const opened = m.opened_by ?? [];
+    if (m.sender_id === me) {
+      if (m.pending) return 'Sending…';
+      return opened.length
+        ? 'Opened by ' + opened.map((id) => this.nameOf(id)).join(', ')
+        : 'Not opened yet';
+    }
+    return me && opened.includes(me) ? 'Opened' : `Tap to view · ${HIDDEN_SECONDS} seconds`;
+  }
+
+  protected openHidden(m: Row): void {
+    if (this.hiddenDone(m) || m.pending) return;
+    const me = this.myId();
+    if (me) this.upsert({ ...m, opened_by: [...(m.opened_by ?? []), me] });
+    openHiddenPhoto(this.dialog, async () => {
+      const photos = await this.data.openHidden(m.id);
+      const urls = await Promise.all(photos.map((p) => this.data.hiddenPhotoBlob(p.path)));
+      return urls.filter((u): u is string => !!u);
+    });
+  }
+
+  protected unwrap(m: Row): void {
+    this.unwrapped.update((set) => new Set(set).add(m.id));
+  }
+
+  private async setGift(m: Row, gift: boolean): Promise<void> {
+    try {
+      await this.data.setGift(m.id, gift);
+      this.upsert({ ...m, gift });
+      this.notify.success(gift ? 'Wrapped as a surprise' : 'Unwrapped');
+    } catch (e) {
+      this.notify.error(e, 'Could not change it.');
+    }
+  }
+
   protected startEdit(m: Row): void {
     if (isEncryptedText(m.body)) return;
     this.editing.set(m);
@@ -3638,7 +3807,10 @@ export class ChannelPage {
     openEditHistory(this.dialog, {
       messageId: m.id,
       body: m.body,
-      editedAt: m.edited_at ?? m.created_at,
+      editedAt: [m.edited_at, this.othersEdits().get(m.id)?.at, m.created_at]
+        .filter((t): t is string => !!t)
+        .sort()
+        .pop()!,
     });
   }
 
@@ -3739,6 +3911,7 @@ export class ChannelPage {
   protected quoteText(m: Row): string {
     if (m.deleted_at) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
+    if (m.view_once || m.gift) return '🎁 Surprise';
     const media = (m.photos ?? []) as { audio?: boolean; video?: boolean; poster?: string }[];
     const text = m.body.trim();
     if (text) return text.length > 140 ? text.slice(0, 140) + '…' : text;
@@ -4080,6 +4253,7 @@ function isOffline(e: unknown): boolean {
 
 /** A short label for a message without text (pinned bar). */
 function mediaPreview(m: Message): string {
+  if (m.view_once || m.gift) return '🎁 Surprise';
   if (m.location) return m.live_until ? '📍 Live location' : '📍 Location';
   const kinds = photosOf(m).map((p) => p.kind ?? 'photo');
   if (kinds.includes('audio')) return '🎤 Voice message';
