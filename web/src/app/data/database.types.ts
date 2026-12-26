@@ -251,7 +251,6 @@ export type Database = {
       };
       chat_message_edits: {
         Row: {
-          sealed_envelope: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -259,11 +258,11 @@ export type Database = {
           edited_at: string;
           id: string;
           message_id: string;
+          sealed_envelope: string | null;
           updated_at: string;
         };
         ComputedFields: never;
         Insert: {
-          sealed_envelope?: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -271,10 +270,10 @@ export type Database = {
           edited_at?: string;
           id?: string;
           message_id: string;
+          sealed_envelope?: string | null;
           updated_at?: string;
         };
         Update: {
-          sealed_envelope?: string | null;
           body?: string;
           channel_id?: string;
           club_id?: string;
@@ -282,6 +281,7 @@ export type Database = {
           edited_at?: string;
           id?: string;
           message_id?: string;
+          sealed_envelope?: string | null;
           updated_at?: string;
         };
         Relationships: [
@@ -323,7 +323,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -331,6 +330,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           message_preview: string | null;
@@ -350,7 +350,6 @@ export type Database = {
           id?: string;
           kind?: string;
           live_until?: string | null;
-          sealed_live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
@@ -358,6 +357,7 @@ export type Database = {
           pinned_at?: string | null;
           pinned_by?: string | null;
           reply_to?: string | null;
+          sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -375,7 +375,6 @@ export type Database = {
           id?: string;
           kind?: string;
           live_until?: string | null;
-          sealed_live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
           payload?: NonNullable<Json>;
@@ -383,6 +382,7 @@ export type Database = {
           pinned_at?: string | null;
           pinned_by?: string | null;
           reply_to?: string | null;
+          sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
         };
@@ -522,9 +522,6 @@ export type Database = {
       };
       chat_scheduled_messages: {
         Row: {
-          sealed_envelope: string | null;
-          sealed_client_id: string | null;
-          sealed_roster_hash: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -533,6 +530,9 @@ export type Database = {
           id: string;
           mentions: string[];
           message_id: string | null;
+          sealed_client_id: string | null;
+          sealed_envelope: string | null;
+          sealed_roster_hash: string | null;
           send_at: string;
           status: string;
           updated_at: string;
@@ -540,9 +540,6 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
-          sealed_envelope?: string | null;
-          sealed_client_id?: string | null;
-          sealed_roster_hash?: string | null;
           body: string;
           channel_id: string;
           club_id: string;
@@ -551,15 +548,15 @@ export type Database = {
           id?: string;
           mentions?: string[];
           message_id?: string | null;
+          sealed_client_id?: string | null;
+          sealed_envelope?: string | null;
+          sealed_roster_hash?: string | null;
           send_at: string;
           status?: string;
           updated_at?: string;
           user_id: string;
         };
         Update: {
-          sealed_envelope?: string | null;
-          sealed_client_id?: string | null;
-          sealed_roster_hash?: string | null;
           body?: string;
           channel_id?: string;
           club_id?: string;
@@ -568,6 +565,9 @@ export type Database = {
           id?: string;
           mentions?: string[];
           message_id?: string | null;
+          sealed_client_id?: string | null;
+          sealed_envelope?: string | null;
+          sealed_roster_hash?: string | null;
           send_at?: string;
           status?: string;
           updated_at?: string;
@@ -2920,13 +2920,13 @@ export type Database = {
       };
       add_fund_entry: {
         Args: {
-          p_request_id?: string;
           p_amount_cents: number;
           p_club_id: string;
           p_kind: string;
           p_note: string;
           p_period: string;
           p_receipt_path: string;
+          p_request_id?: string;
           p_user_id: string;
         };
         Returns: string;
@@ -3129,10 +3129,10 @@ export type Database = {
       chat_claim_keys: {
         Args: {
           p_channel_id: string;
+          p_client_id: string;
+          p_request_id: string;
           p_roster: Json;
           p_users: string[];
-          p_request_id: string;
-          p_client_id: string;
         };
         Returns: Json;
       };
@@ -3172,6 +3172,7 @@ export type Database = {
         };
         Returns: undefined;
       };
+      claim_chat_preview: { Args: { p_token: string }; Returns: Json };
       claim_job: {
         Args: { p_club_id: string; p_job_key: string; p_period_key: string };
         Returns: boolean;
@@ -3439,7 +3440,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3447,6 +3447,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -3590,8 +3591,8 @@ export type Database = {
         };
         Returns: string;
       };
-      fund_snapshot: { Args: { p_club_id: string; p_period: string }; Returns: Json };
       fund_money: { Args: { p_cents: number }; Returns: string };
+      fund_snapshot: { Args: { p_club_id: string; p_period: string }; Returns: Json };
       get_invitation: { Args: { p_token: string }; Returns: Json };
       home_week: { Args: { p_club_id: string }; Returns: Json };
       iban_valid: { Args: { p_iban: string }; Returns: boolean };
@@ -3774,11 +3775,11 @@ export type Database = {
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
       report_fund_payment: {
         Args: {
-          p_request_id?: string;
           p_amount_cents: number;
           p_club_id: string;
           p_note: string;
           p_period: string;
+          p_request_id?: string;
         };
         Returns: string;
       };
@@ -3873,6 +3874,46 @@ export type Database = {
         Returns: undefined;
       };
       review_fund_entry: { Args: { p_confirm: boolean; p_entry_id: string }; Returns: undefined };
+      revise_sealed_message: {
+        Args: {
+          p_envelope: string;
+          p_live?: boolean;
+          p_message_id: string;
+          p_roster: Json;
+          p_version: number;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sealed_live_until: string | null;
+          sender_id: string | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
@@ -3904,6 +3945,9 @@ export type Database = {
           id: string;
           mentions: string[];
           message_id: string | null;
+          sealed_client_id: string | null;
+          sealed_envelope: string | null;
+          sealed_roster_hash: string | null;
           send_at: string;
           status: string;
           updated_at: string;
@@ -3917,6 +3961,18 @@ export type Database = {
         };
       };
       schedule_minute: { Args: { p: Json }; Returns: number };
+      schedule_sealed_message: {
+        Args: {
+          p_channel_id: string;
+          p_client_id: string;
+          p_envelope: string;
+          p_mentions?: string[];
+          p_replace_id?: string;
+          p_roster: Json;
+          p_send_at: string;
+        };
+        Returns: string;
+      };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
       search_messages: {
         Args: { p_channel_id?: string; p_club_id: string; p_query: string };
@@ -3944,7 +4000,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3952,6 +4007,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -3962,6 +4018,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
       send_location: {
         Args: {
           p_accuracy?: number;
@@ -3986,7 +4043,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -3994,6 +4050,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -4004,7 +4061,6 @@ export type Database = {
           isSetofReturn: false;
         };
       };
-      send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
       send_lock_test: { Args: { p_endpoint?: string }; Returns: string };
       send_message: {
         Args: {
@@ -4031,7 +4087,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4039,6 +4094,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -4075,7 +4131,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4083,6 +4138,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -4094,59 +4150,6 @@ export type Database = {
         };
       };
       send_scheduled_messages: { Args: { p_now?: string }; Returns: number };
-      claim_chat_preview: { Args: { p_token: string }; Returns: Json };
-      schedule_sealed_message: {
-        Args: {
-          p_channel_id: string;
-          p_client_id: string;
-          p_envelope: string;
-          p_roster: Json;
-          p_send_at: string;
-          p_replace_id?: string;
-          p_mentions?: string[];
-        };
-        Returns: string;
-      };
-      revise_sealed_message: {
-        Args: {
-          p_message_id: string;
-          p_version: number;
-          p_envelope: string;
-          p_roster: Json;
-          p_live?: boolean;
-        };
-        Returns: {
-          body: string;
-          channel_id: string;
-          client_id: string | null;
-          club_id: string;
-          created_at: string;
-          deleted_at: string | null;
-          edited_at: string | null;
-          emoji_size: number | null;
-          expires_at: string | null;
-          forwarded: boolean;
-          id: string;
-          kind: string;
-          live_until: string | null;
-          sealed_live_until: string | null;
-          location: Json | null;
-          mentions: string[];
-          payload: NonNullable<Json>;
-          photos: NonNullable<Json>;
-          pinned_at: string | null;
-          pinned_by: string | null;
-          reply_to: string | null;
-          sender_id: string | null;
-          updated_at: string;
-        };
-        SetofOptions: {
-          from: '*';
-          to: 'chat_messages';
-          isOneToOne: true;
-          isSetofReturn: false;
-        };
-      };
       send_sealed_message: {
         Args: {
           p_channel_id: string;
@@ -4174,7 +4177,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4182,6 +4184,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -4306,8 +4309,8 @@ export type Database = {
       };
       set_fund_settings: {
         Args: {
-          p_expected_updated_at?: string;
           p_club_id: string;
+          p_expected_updated_at?: string;
           p_iban: string;
           p_monthly_cents: number;
           p_recipient: string;
@@ -4467,7 +4470,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4475,6 +4477,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
@@ -4622,7 +4625,6 @@ export type Database = {
           id: string;
           kind: string;
           live_until: string | null;
-          sealed_live_until: string | null;
           location: Json | null;
           mentions: string[];
           payload: NonNullable<Json>;
@@ -4630,6 +4632,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
         };
