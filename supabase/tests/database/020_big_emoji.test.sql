@@ -1,6 +1,9 @@
 -- pgTAP: big emoji (hold the quick-emoji button): size 1–3, emoji only, members only,
 -- editing clears the size.
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

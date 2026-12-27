@@ -1,6 +1,6 @@
 // E2E: online presence (club topic), last seen, and live "seen by" read states.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
 const mk = () => createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -44,7 +44,7 @@ const rs = tomas.channel(`e2e-reads-${general.id}`)
   .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_states', filter: `channel_id=eq.${general.id}` }, (p) => reads.push(p.new));
 await subscribed(rs);
 await sleep(3000); // change listeners need a moment after SUBSCRIBED
-const msg = (await tomas.rpc('send_message', { p_channel_id: general.id, p_body: 'Did you see this?', p_client_id: crypto.randomUUID() })).data;
+const msg = (await sendSealed(tomas, general.id)).data;
 ok(!(await aiste.rpc('mark_channel_read', { p_channel_id: general.id })).error, 'Aistė reads the channel');
 ok(await until(() => reads.some((r) => r.user_id === aisteId)), 'Tomas gets her read time live');
 const st = (await tomas.from('chat_read_states').select('user_id, last_read_at').eq('channel_id', general.id).eq('user_id', aisteId).single()).data;

@@ -10,8 +10,8 @@ export interface Position {
   acc: number;
 }
 
-/** Sends at most every 10 s, and at least every 60 s while the position is known. */
-const MIN_GAP_MS = 10_000;
+/** Sends at most every 20 s, and at least every 60 s while the position is known. */
+const MIN_GAP_MS = 20_000;
 const MAX_GAP_MS = 60_000;
 /** Movement below this (metres) isn't worth an update before MAX_GAP_MS. */
 const MIN_MOVE_M = 15;
@@ -83,7 +83,7 @@ export class LiveLocationService {
       seen = revision;
       untracked(() => {
         const active = this.active();
-        if (active && isSealed(active.row)) this.clear();
+        if (active) this.clear();
       });
     });
     effect(() => {
@@ -126,9 +126,9 @@ export class LiveLocationService {
   }
 
   start(row: Message, first?: Position): void {
-    const deadline = isSealed(row) ? row.sealed_live_until : row.live_until;
+    if (!isSealed(row)) return;
+    const deadline = row.sealed_live_until;
     if (!deadline || !row.sender_id || row.sender_id !== this.auth.user()?.id) return;
-    if (!isSealed(row) && !row.location) return;
     const until = Date.parse(deadline);
     this.clear();
     if (!Number.isFinite(until) || until <= chatNow() || !('geolocation' in navigator)) return;
@@ -174,29 +174,24 @@ export class LiveLocationService {
     const gap = last ? chatNow() - last.at : Infinity;
     // Keep an hour of continuous movement under a full 256-key pool,
     // including for a recipient who is asleep throughout the share.
-    const spacing = isSealed(a.row) ? 20_000 : MIN_GAP_MS;
-    if (last && (gap < spacing || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M))) return;
+    if (last && (gap < MIN_GAP_MS || (gap < MAX_GAP_MS && metres(last.pos, pos) < MIN_MOVE_M)))
+      return;
     this.lastSent = { at: chatNow(), pos };
     const updating = (this.updating = {});
     const current = () =>
       this.active() === a && a.session === this.auth.generation() && chatNow() < a.until;
     try {
-      if (isSealed(a.row)) {
-        const row = await this.secure.revise(
-          a.user,
-          a.row,
-          { ...pos, at: new Date(chatNow()).toISOString() },
-          current,
-        );
-        if (current()) this.active.set({ ...a, row });
-      } else if (a.row.location) {
-        // Only a previously started, explicitly plaintext pin uses the old API.
-        await this.data.updateLiveLocation(a.user, a.messageId, pos, current);
-      }
+      const row = await this.secure.revise(
+        a.user,
+        a.row,
+        { ...pos, at: new Date(chatNow()).toISOString() },
+        current,
+      );
+      if (current()) this.active.set({ ...a, row });
     } catch (e) {
       if (this.active() !== a) return;
       const code = (e as { code?: string })?.code;
-      if (isSealed(a.row) && code === 'P7503') {
+      if (code === 'P7503') {
         // A timed-out request may have committed. Refresh only the original share.
         this.lastSent = null;
         try {
@@ -218,7 +213,7 @@ export class LiveLocationService {
         }
         return;
       }
-      if (isSealed(a.row) && (code === 'P7505' || code === 'P7507')) {
+      if (code === 'P7505' || code === 'P7507') {
         // Wait for the next eligible position. Never skip a member of
         // the approved audience or switch to unencrypted updates.
         return;

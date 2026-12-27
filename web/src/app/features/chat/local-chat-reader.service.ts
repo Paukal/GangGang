@@ -36,7 +36,12 @@ export class LocalChatReader {
 
   async preview(user: string, channel: ChannelOverview): Promise<string | null> {
     const latest = channel.last_message;
-    if (!previewableChannel(channel) || latest?.body !== 'Encrypted message' || latest.deleted)
+    if (
+      !previewableChannel(channel) ||
+      latest?.body !== 'Encrypted message' ||
+      latest.deleted ||
+      latest.media === 'gift'
+    )
       return null;
     const token = await this.data.senderAuthorization(user);
     // The overview intentionally contains a placeholder, never the envelope.
@@ -53,7 +58,8 @@ export class LocalChatReader {
       .abortSignal(AbortSignal.timeout(6000));
     if (error || data.length !== 1) return null;
     const row = data[0];
-    if (!isSealed(row) || row.sender_id !== latest.sender_id) return null;
+    if (row.view_once || row.gift || !isSealed(row) || row.sender_id !== latest.sender_id)
+      return null;
     // Learn the current keys through the same trust checks used when opening a chat.
     await this.sealed.inspect(user, channel.id);
     const opened = await this.sealed.open(user, row);
@@ -135,7 +141,13 @@ export class LocalChatReader {
     const inspected = new Map<string, Promise<unknown>>();
     const matches = await Promise.all(
       rows.map(async (row): Promise<LocalSearchHit | null> => {
-        if (!scope.channels.has(row.channel_id) || !messageAvailable(row)) return null;
+        if (
+          row.view_once ||
+          row.gift ||
+          !scope.channels.has(row.channel_id) ||
+          !messageAvailable(row)
+        )
+          return null;
         let text = row.body;
         const old = previous?.get(row.id);
         if (isSealed(row)) {

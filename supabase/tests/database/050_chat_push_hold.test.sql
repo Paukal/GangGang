@@ -1,6 +1,9 @@
 -- pgTAP: chat pushes for someone who just read the chat wait, then go out only if still unread;
 -- any chat push already read in the app is dropped instead of sent.
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

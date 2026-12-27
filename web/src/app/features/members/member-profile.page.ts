@@ -36,10 +36,12 @@ import { MembersData, type MemberDetail } from './members.data';
 import { OutService } from '../out/out.service';
 import { openOutViewer } from '../out/out-viewer.dialog';
 import { MatMenuModule } from '@angular/material/menu';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatMenuModule,
+    MatSlideToggleModule,
     PhotoStats,
     FormsModule,
     RouterLink,
@@ -155,6 +157,20 @@ import { MatMenuModule } from '@angular/material/menu';
 
       <app-score-card [userId]="m.user_id" [name]="name()" />
 
+      @if (club.isAdmin() && !isMe() && giftPhotos() !== null) {
+        <mat-card appearance="outlined">
+          <mat-card-content class="gift-admin">
+            <mat-slide-toggle [checked]="giftPhotos()" (change)="setGiftPhotos($event.checked)">
+              🎁 Photos as surprises
+            </mat-slide-toggle>
+            <p class="muted">
+              Their new photos in channels arrive wrapped (not in private chats). Only admins see
+              this.
+            </p>
+          </mat-card-content>
+        </mat-card>
+      }
+
       <mat-card appearance="outlined">
         <mat-card-header><mat-card-title>Details</mat-card-title></mat-card-header>
         <mat-card-content>
@@ -230,6 +246,9 @@ import { MatMenuModule } from '@angular/material/menu';
       display: flex;
       flex-direction: column;
       gap: 16px;
+    }
+    .gift-admin p {
+      margin: 4px 0 0;
     }
     .back {
       align-self: flex-start;
@@ -337,7 +356,9 @@ import { MatMenuModule } from '@angular/material/menu';
 })
 export class MemberProfilePage {
   private readonly data = inject(MembersData);
-  private readonly club = inject(ClubService);
+  protected readonly club = inject(ClubService);
+  /** Admins: their channel photos arrive as presents (null = not loaded / not admin). */
+  protected readonly giftPhotos = signal<boolean | null>(null);
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
 
@@ -468,6 +489,20 @@ export class MemberProfilePage {
     });
   }
 
+  protected async setGiftPhotos(on: boolean): Promise<void> {
+    const clubId = this.club.clubId();
+    const m = this.member();
+    if (!clubId || !m) return;
+    this.giftPhotos.set(on);
+    try {
+      await this.data.setGiftPhotos(clubId, m.user_id, on);
+      this.notify.success(on ? 'Their photos will arrive as surprises' : 'Surprises off');
+    } catch (e) {
+      this.giftPhotos.set(!on);
+      this.notify.error(e, 'Could not change it.');
+    }
+  }
+
   async load(): Promise<void> {
     const clubId = this.club.clubId();
     if (!clubId) return;
@@ -476,6 +511,12 @@ export class MemberProfilePage {
     try {
       const m = await this.data.get(clubId, this.userId());
       this.member.set(m);
+      this.giftPhotos.set(null);
+      if (m && this.club.isAdmin() && !this.isMe())
+        void this.data.giftPhotos(clubId, m.user_id).then(
+          (on) => this.giftPhotos.set(on),
+          (e) => console.warn('Could not load the surprises setting', e),
+        );
       this.notFound.set(!m);
       const photo = untracked(() => this.photo());
       if (m && photo) {

@@ -7,8 +7,6 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
-## 8.6.0 · 2026-12-26
-
 - Fund saves can be retried after a connection problem without recording the same payment twice. Totals include the full ledger, and receipts follow the entries they belong to.
 - Fund uploads stop when you leave the form or change accounts. Bank details refresh before copying or showing a payment QR code.
 - The lock-screen notification test checks only the device that started it.
@@ -20,14 +18,21 @@ minor for new features, major for big changes people must notice. New lines go u
 - Reload GangGang on each device after updating so notifications can resume. If alerts stay paused, open Notification settings and tap “Try again”.
 - Chat previews are on by default and may show on your lock screen. To hide them, turn off “Show encrypted chat text on this device” in Notification settings.
 - For live location, keep the tab that started sharing open. Forwarding shares just one spot.
-- Group admins can require encryption. Older apps can still send unencrypted messages where it’s optional.
+- All chats require encryption. Update GangGang to send messages, then review and reschedule earlier scheduled texts. Only the sender can edit a new message.
 - Club statuses are visible to the club. You can also send an encrypted copy to chat.
 - Only people who joined a call can exchange call signals. Signing out stops your microphone and camera and clears this app’s notifications.
 - Invitations and organizer requests expire when a member leaves or pauses. Rejoining gives member access only.
-- Switching accounts clears the previous view. Older live location shares may ask you to continue on this device.
+- Switching accounts clears the previous view. Start a new live location share after updating.
 - Offline messages saved in different tabs no longer overwrite each other. You can rejoin a group call right after hanging up.
 - Cancelling or editing a scheduled message sticks across tabs. Undo can only restore your latest status.
 - Events stay current until their end time. Photo points follow attendance and uploaded photos.
+
+## 8.6.0 · 2026-12-26
+
+- New: disappearing surprises. After picking a photo, tap "👀 Disappearing surprise (3s)". It looks just like a surprise until it's opened, each person can open it once for 3 seconds, and it's deleted once everyone has seen it.
+- New: send photos as surprises 🎁. Tap "🎁 Surprise" after picking a photo. It shows as a wrapped surprise until tapped, and wraps itself again when you come back to the chat. Long-press a photo you posted to wrap or unwrap it later (admins can do this for any photo). Admins can also turn on "Photos as surprises" on someone's profile so all their new channel photos arrive wrapped.
+- You can now edit someone else's message from the last 24 hours, once a day (resets at midnight). It costs 5 points. Everyone else sees "edited by" with your name, but the person whose message you changed won't notice (admins see all edits).
+- Fixed: turning push notifications off on a phone now stays off after you close the app.
 
 ## 8.5.0 · 2026-12-23
 

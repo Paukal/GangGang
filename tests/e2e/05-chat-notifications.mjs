@@ -1,6 +1,6 @@
 // E2E: Chat (overview, paging, realtime, edit, mute, announcements), notification list and settings.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
 const mk = () => createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Overview as the list page loads it
 let ov = (await tomas.rpc('chat_overview', { p_club_id: CLUB })).data;
 const gen = ov.find((c) => c.slug === 'general');
-ok(ov.length === 3 && gen.unread === 4, `overview: 3 channels (${ov.length}), General unread for Tomas = ${gen.unread} (expected 4: Aistė, Admin, hike and dinner announcements)`);
+ok(ov.length === 3 && gen.unread === 2, `overview: 3 channels (${ov.length}), General unread for Tomas = ${gen.unread} (expected 2: hike and dinner announcements)`);
 // The seed posts the hike and dinner announcements in the same instant, so either can be last.
 ok(gen.last_message?.kind === 'system' && gen.last_message?.body?.startsWith('New event: '), 'overview last message is an event announcement');
 
@@ -31,14 +31,15 @@ for (let i = 0; i < 40 && !subscribed; i++) await sleep(250);
 await sleep(3000);
 
 // Pagination: post 45 messages, then page backwards with the keyset filter
-for (let i = 1; i <= 45; i++) await aiste.rpc('send_message', { p_channel_id: ch.id, p_body: `Msg ${i}`, p_client_id: crypto.randomUUID() });
+let latest;
+for (let i = 1; i <= 45; i++) latest = (await sendSealed(aiste, ch.id)).data;
 const q = (before) => { let x = tomas.from('chat_messages').select('*').eq('channel_id', ch.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(40);
   if (before) x = x.or(`created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id})`); return x; };
-const p1 = await q(); ok(!p1.error && p1.data.length === 40 && p1.data[0].body === 'Msg 45', `page 1: ${p1.data?.length} newest messages ${p1.error?.message ?? ''}`);
+const p1 = await q(); ok(!p1.error && p1.data.length === 40 && p1.data[0].id === latest.id && p1.data[0].body === 'Encrypted message', `page 1: ${p1.data?.length} newest messages ${p1.error?.message ?? ''}`);
 const p2 = await q(p1.data[39]);
 ok(!p2.error && p2.data.length > 0 && !p2.data.some((m) => p1.data.some((n) => n.id === m.id)), `page 2 keyset: ${p2.data?.length} older, no overlap ${p2.error?.message ?? ''}`);
 const all = [...p1.data, ...p2.data]; const p3 = p2.data.length === 40 ? await q(p2.data[39]) : { data: [] };
-ok(all.length + p3.data.length === 50, `all messages reachable: ${all.length + p3.data.length} (5 seed + 45)`);
+ok(all.length + p3.data.length === 47, `all messages reachable: ${all.length + p3.data.length} (2 seed + 45)`);
 
 await sleep(1500);
 ok(got.filter((p) => p.eventType === 'INSERT').length === 45, `realtime: Tomas received ${got.length} inserts`);
@@ -51,10 +52,15 @@ ok(!bf.error && bf.data.length === 5, `backfill since a timestamp: ${bf.data?.le
 
 // Edit → realtime UPDATE
 got.length = 0;
-const mine = (await aiste.rpc('send_message', { p_channel_id: ch.id, p_body: 'Typo', p_client_id: crypto.randomUUID() })).data;
-await aiste.rpc('edit_message', { p_message_id: mine.id, p_body: 'Fixed' });
+const mine = (await sendSealed(aiste, ch.id)).data;
+await aiste.rpc('revise_sealed_message', {
+  p_message_id: mine.id,
+  p_version: 0,
+  p_envelope: 'signed.revised.envelope',
+  p_roster: (await aiste.rpc('chat_key_roster', { p_channel_id: ch.id }).throwOnError()).data,
+}).throwOnError();
 await sleep(1200);
-ok(got.some((p) => p.eventType === 'UPDATE' && p.new.body === 'Fixed' && p.new.edited_at), 'edit arrives live');
+ok(got.some((p) => p.eventType === 'UPDATE' && p.new.body === 'Encrypted message' && p.new.payload.sealed === 'signed.revised.envelope' && p.new.edited_at), 'edit arrives live');
 
 // Mark read via RPC, overview drops to 0
 await tomas.rpc('mark_channel_read', { p_channel_id: ch.id });
@@ -68,13 +74,13 @@ ok(ov.find((c) => c.slug === 'general').muted === true, 'mute shows in overview'
 
 // Announcements: member refused, admin posts, notification realtime for Tomas
 const ann = ov.find((c) => c.slug === 'announcements');
-const refused = await tomas.rpc('send_message', { p_channel_id: ann.id, p_body: 'hi', p_client_id: crypto.randomUUID() });
+const refused = await sendSealed(tomas, ann.id);
 ok(refused.error?.code === '42501', 'members cannot post announcements');
 const nEvents = []; let nSub = false;
 const rt3 = tomas.channel(`notifications:${tomasId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${tomasId}` }, (p) => nEvents.push(p)).subscribe((s) => { if (s === 'SUBSCRIBED') nSub = true; });
 for (let i = 0; i < 40 && !nSub; i++) await sleep(250);
 await sleep(500);
-await admin.rpc('send_message', { p_channel_id: ann.id, p_body: 'Club dinner moved to Friday', p_client_id: crypto.randomUUID() });
+await sendSealed(admin, ann.id);
 await sleep(1500);
 ok(nEvents.some((p) => p.new.category === 'announcement'), 'announcement notification arrives live');
 
@@ -113,7 +119,7 @@ const pc = await rasa.rpc('create_channel', { p_club_id: CLUB, p_name: 'Paused',
 ok(pc.error?.code === '42501', 'paused members cannot create channels');
 const arch = await admin.rpc('update_channel', { p_channel_id: nc.data.id, p_name: 'Book club', p_description: 'Monthly reads', p_archived: true });
 ok(arch.data?.is_archived === true, 'admin archives a channel');
-const post = await tomas.rpc('send_message', { p_channel_id: nc.data.id, p_body: 'late', p_client_id: crypto.randomUUID() });
+const post = await sendSealed(tomas, nc.data.id);
 ok(!!post.error, 'cannot post in an archived channel');
 
 for (const c of [rt, rt2, rt3]) await tomas.removeChannel(c);

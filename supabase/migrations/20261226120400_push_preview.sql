@@ -22,7 +22,7 @@ begin
   if v_id is null or not exists (
     select 1 from public.chat_messages m
      where m.id = v_id and m.club_id = d.club_id and m.payload ? 'sealed'
-       and m.deleted_at is null and m.expires_at is null and m.sender_id <> d.user_id
+       and m.deleted_at is null and m.expires_at is null and not m.gift and not m.view_once and m.sender_id <> d.user_id
   ) then return null; end if;
   v_token := encode(extensions.gen_random_bytes(24), 'hex') || '.' || p_device;
   insert into public.push_action_tokens (token_hash, user_id, action, target_id, expires_at)
@@ -56,7 +56,7 @@ begin
   join public.push_subscriptions s on s.id = split_part(p_token, '.', 2)::uuid and s.user_id = t.user_id
   join public.club_members cm on cm.club_id = m.club_id and cm.user_id = t.user_id and cm.status = 'active'
   where m.id = t.target_id and m.kind = 'user' and m.sender_id <> t.user_id
-    and m.payload ? 'sealed' and m.deleted_at is null and m.expires_at is null
+    and m.payload ? 'sealed' and m.deleted_at is null and m.expires_at is null and not m.gift and not m.view_once
     and exists (select 1 from chat_private.recipients(m.channel_id) r where r.user_id = t.user_id);
   return v_result;
 end;

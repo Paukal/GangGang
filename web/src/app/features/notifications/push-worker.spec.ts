@@ -232,3 +232,14 @@ it('reports a storage failure if neither writing nor deleting is possible', asyn
     open.mockRestore();
   }
 });
+
+it('mirrors the old device opt-out before granting any worker access', async () => {
+  const { self, push, preview } = fixture();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'gg-push-off' ? '1' : null) });
+  await rememberPreviewSession(alice);
+  vi.stubGlobal('localStorage', undefined);
+  await push({ owner: alice.user, preview: { user: alice.user }, notification: alert });
+  expect(await activePushSession(alice.user)).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+  expect(self.registration.showNotification).not.toHaveBeenCalled();
+});

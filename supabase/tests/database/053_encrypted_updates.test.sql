@@ -43,7 +43,6 @@ insert into public.club_members (club_id, user_id, role, status) values
   (pg_temp.ident('f0'), pg_temp.ident('e1'), 'member', 'former');
 
 select pg_temp.login('a1');
-select public.set_channel_sealed_only(pg_temp.ch('general'),true);
 select public.chat_key_set(pg_temp.bundle('a'),pg_temp.backup(),pg_temp.verifier('a'));
 select pg_temp.login('b1');
 select public.chat_key_set(pg_temp.bundle('b'),pg_temp.backup(),pg_temp.verifier('b'));
@@ -84,16 +83,12 @@ select throws_ok($$ select pg_temp.revise('03',0,true) $$,'42501',null,'cannot r
 select public.delete_message((select id from public.chat_messages where client_id=pg_temp.ident('01')));
 select is((select count(*) from public.chat_message_edits),0::bigint,'removal clears edit history');
 select throws_ok($$ select pg_temp.revise('01',1) $$,'42501',null,'deleted messages stay deleted');
-select pg_temp.login('a1');
-select public.set_channel_sealed_only(pg_temp.ch('general'),false);
-select pg_temp.login('b1');
 select pg_temp.post('04',15);
-select public.send_location(pg_temp.ch('general'),54.0,25.0,5,15,pg_temp.ident('05'));
-select throws_ok($$ select pg_temp.revise('04',0,true) $$,'42501',null,'an older client starting a share ends the encrypted one');
-select pg_temp.post('06',60);
-select ok((select live_until<=clock_timestamp() from public.chat_messages where client_id=pg_temp.ident('05')),
-  'starting an encrypted share stops a legacy one');
-select public.send_location(pg_temp.ch('general'),54.0,25.0,5,15,pg_temp.ident('05'));
-select ok((pg_temp.revise('06',0,true)).sealed_live_until>clock_timestamp(),'a legacy retry does not stop the newer encrypted share');
+select throws_ok($$ select public.send_location(pg_temp.ch('general'),54.0,25.0,5,15,pg_temp.ident('05')) $$,
+  '42501',null,'an older client cannot start an unencrypted share');
+select ok((pg_temp.revise('04',0,true)).sealed_live_until>clock_timestamp(),
+  'a rejected plaintext send leaves the encrypted share active');
+select is((select count(*) from public.chat_messages where client_id=pg_temp.ident('05')),0::bigint,
+  'no plaintext coordinates were saved');
 select * from finish();
 rollback;

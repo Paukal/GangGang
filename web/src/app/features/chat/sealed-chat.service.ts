@@ -69,6 +69,7 @@ export interface Spot {
   at: string;
 }
 interface MessageOptions {
+  viewOnce?: boolean;
   location?: Spot;
   forwarded?: boolean;
   mentions?: string[];
@@ -89,6 +90,7 @@ export interface SealedPayload {
   roster: Directory;
   deadline: number;
   liveMinutes?: 15 | 60;
+  visual?: boolean;
 }
 export function isSealed(row: Message): boolean {
   return (
@@ -978,6 +980,7 @@ export class SealedChatService {
       sealed,
       roster: directory,
       paths: files.map((f) => f.path),
+      visual: files.some((f) => !f.mime.startsWith('audio/')),
       deadline: chatNow() + (timer ?? 86400) * 1000,
     };
   }
@@ -1280,6 +1283,9 @@ export class SealedChatService {
         p_roster: roster as unknown as Json,
         p_deadline: new Date(deadline).toISOString(),
         p_paths: paths,
+        p_view_once: !!row.view_once,
+        p_gift: !!row.gift,
+        p_visual: !!(row.payload as unknown as SealedPayload).visual,
         p_mentions: row.mentions?.length ? row.mentions : undefined,
         p_live_minutes: (row.payload as unknown as SealedPayload).liveMinutes,
         p_reply_to: row.reply_to ?? undefined,
@@ -1372,6 +1378,9 @@ export class SealedChatService {
     if ((content.version ?? 0) !== ((row.payload as { version?: number }).version ?? 0))
       throw new Error('Wrong message version');
     validateContent(content, binding);
+    // Opening policy is part of the signed content. Never render a
+    // disappearing photo inline if a stale row lost its view-once flag.
+    if (!!content.viewOnce !== !!row.view_once) throw new Error('Photo policy changed');
     this.check(user);
     return content;
   }
@@ -1529,6 +1538,14 @@ function validateContent(content: Opened, binding: Binding) {
     ![null, 1, 2, 3].includes(content.size)
   )
     throw new Error('Invalid message');
+  if (
+    content.viewOnce !== undefined &&
+    (content.viewOnce !== true ||
+      content.text ||
+      !content.files.length ||
+      content.files.some((file) => !file.mime.startsWith('image/')))
+  )
+    throw new Error('Invalid disappearing photo');
   const spot = content.location;
   if (
     spot !== undefined &&

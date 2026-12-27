@@ -50,7 +50,6 @@ returns uuid language sql as $$
 $$;
 
 select pg_temp.login('a1');
-select public.set_channel_sealed_only(pg_temp.ch('general'), true);
 select public.chat_key_set(pg_temp.bundle('a'), pg_temp.backup(), pg_temp.verifier('a'));
 select pg_temp.login('b1');
 select throws_ok($$ select pg_temp.queue('01') $$,'P7502',null,'sender needs a key');

@@ -1,6 +1,9 @@
 -- pgTAP: chat permissions, unread counts, system posts, notification preferences,
 -- push outbox (queueing, throttling, mute) and the dispatcher's claim/complete API.
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
@@ -102,8 +105,9 @@ select ok((select d.next_attempt_at > now() + interval '30 seconds' from public.
 select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 
 -- Edit / delete
-select throws_ok($$ select public.edit_message((select id from t where k = 'm1'), 'Hacked') $$, '42501', null,
-  'members cannot edit others'' messages');
+select throws_ok($$ select public.edit_message((select id from t where k = 'm1'), 'Hacked') $$, 'P0001',
+  'Editing someone''s message costs 5 points. You have 0.',
+  'editing others'' messages costs points (see 053)');
 select throws_ok($$ select public.delete_message((select id from t where k = 'm1')) $$, '42501', null,
   'members cannot delete others'' messages');
 select pg_temp.login('00000000-0000-4000-8000-0000000007b1');

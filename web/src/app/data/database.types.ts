@@ -249,6 +249,46 @@ export type Database = {
           },
         ];
       };
+      chat_hidden_views: {
+        Row: {
+          created_at: string;
+          message_id: string;
+          opened_at: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          message_id: string;
+          opened_at?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          message_id?: string;
+          opened_at?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_hidden_views_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_hidden_views_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_message_edits: {
         Row: {
           body: string;
@@ -256,6 +296,7 @@ export type Database = {
           club_id: string;
           created_at: string;
           edited_at: string;
+          editor_id: string | null;
           id: string;
           message_id: string;
           sealed_envelope: string | null;
@@ -268,6 +309,7 @@ export type Database = {
           club_id: string;
           created_at?: string;
           edited_at?: string;
+          editor_id?: string | null;
           id?: string;
           message_id: string;
           sealed_envelope?: string | null;
@@ -279,6 +321,7 @@ export type Database = {
           club_id?: string;
           created_at?: string;
           edited_at?: string;
+          editor_id?: string | null;
           id?: string;
           message_id?: string;
           sealed_envelope?: string | null;
@@ -297,6 +340,13 @@ export type Database = {
             columns: ['club_id'];
             isOneToOne: false;
             referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_message_edits_editor_id_fkey';
+            columns: ['editor_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
             referencedColumns: ['id'];
           },
           {
@@ -320,11 +370,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -333,6 +385,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
           message_preview: string | null;
         };
         ComputedFields: 'message_preview';
@@ -347,11 +400,13 @@ export type Database = {
           emoji_size?: number | null;
           expires_at?: string | null;
           forwarded?: boolean;
+          gift?: boolean;
           id?: string;
           kind?: string;
           live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
+          opened_by?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
           pinned_at?: string | null;
@@ -360,6 +415,7 @@ export type Database = {
           sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
+          view_once?: boolean;
         };
         Update: {
           body?: string;
@@ -372,11 +428,13 @@ export type Database = {
           emoji_size?: number | null;
           expires_at?: string | null;
           forwarded?: boolean;
+          gift?: boolean;
           id?: string;
           kind?: string;
           live_until?: string | null;
           location?: Json | null;
           mentions?: string[];
+          opened_by?: string[];
           payload?: NonNullable<Json>;
           photos?: NonNullable<Json>;
           pinned_at?: string | null;
@@ -385,6 +443,7 @@ export type Database = {
           sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
+          view_once?: boolean;
         };
         Relationships: [
           {
@@ -1318,6 +1377,53 @@ export type Database = {
             columns: ['club_id'];
             isOneToOne: true;
             referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      gift_photo_members: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'gift_photo_members_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'gift_photo_members_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'gift_photo_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
             referencedColumns: ['id'];
           },
         ];
@@ -3437,11 +3543,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -3450,6 +3558,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -3692,6 +3801,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      open_hidden_photo: { Args: { p_message_id: string }; Returns: Json };
       organizer_excused: { Args: { p_week_id: string }; Returns: boolean };
       override_organizer: {
         Args: { p_user_id: string; p_week_id: string };
@@ -3893,11 +4003,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -3906,6 +4018,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -3997,11 +4110,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4010,6 +4125,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4040,11 +4156,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4053,6 +4171,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4069,9 +4188,11 @@ export type Database = {
           p_client_id?: string;
           p_expires_in?: number;
           p_forwarded?: boolean;
+          p_gift?: boolean;
           p_mentions?: string[];
           p_photos?: Json;
           p_reply_to?: string;
+          p_view_once?: boolean;
         };
         Returns: {
           body: string;
@@ -4084,11 +4205,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4097,6 +4220,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4113,9 +4237,11 @@ export type Database = {
           p_deadline: string;
           p_expires_in?: number;
           p_forwarded?: boolean;
+          p_gift?: boolean;
           p_mentions?: string[];
           p_photos?: Json;
           p_reply_to?: string;
+          p_view_once?: boolean;
         };
         Returns: {
           body: string;
@@ -4128,11 +4254,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4141,6 +4269,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4157,11 +4286,14 @@ export type Database = {
           p_deadline: string;
           p_envelope: string;
           p_expires_in?: number;
+          p_gift?: boolean;
           p_live_minutes?: number;
           p_mentions?: string[];
           p_paths?: string[];
           p_reply_to?: string;
           p_roster: Json;
+          p_view_once?: boolean;
+          p_visual?: boolean;
         };
         Returns: {
           body: string;
@@ -4174,11 +4306,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4187,6 +4321,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4268,10 +4403,6 @@ export type Database = {
       };
       set_channel_muted: { Args: { p_channel_id: string; p_muted: boolean }; Returns: undefined };
       set_channel_photo: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
-      set_channel_sealed_only: {
-        Args: { p_channel_id: string; p_sealed_only: boolean };
-        Returns: boolean;
-      };
       set_channel_wallpaper: { Args: { p_channel_id: string; p_path: string }; Returns: undefined };
       set_event_organizer: { Args: { p_event_id: string; p_user_id: string }; Returns: undefined };
       set_event_pinned: {
@@ -4317,6 +4448,10 @@ export type Database = {
         };
         Returns: undefined;
       };
+      set_member_gift_photos: {
+        Args: { p_club_id: string; p_on: boolean; p_user_id: string };
+        Returns: undefined;
+      };
       set_member_score: {
         Args: {
           p_attended: number;
@@ -4328,6 +4463,7 @@ export type Database = {
         };
         Returns: undefined;
       };
+      set_message_gift: { Args: { p_gift: boolean; p_message_id: string }; Returns: undefined };
       set_message_pin: { Args: { p_message_id: string; p_pinned: boolean }; Returns: undefined };
       set_mood_like: {
         Args: { p_author_id: string; p_liked: boolean; p_week_id: string };
@@ -4467,11 +4603,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4480,6 +4618,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';
@@ -4622,11 +4761,13 @@ export type Database = {
           emoji_size: number | null;
           expires_at: string | null;
           forwarded: boolean;
+          gift: boolean;
           id: string;
           kind: string;
           live_until: string | null;
           location: Json | null;
           mentions: string[];
+          opened_by: string[];
           payload: NonNullable<Json>;
           photos: NonNullable<Json>;
           pinned_at: string | null;
@@ -4635,6 +4776,7 @@ export type Database = {
           sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
+          view_once: boolean;
         };
         SetofOptions: {
           from: '*';

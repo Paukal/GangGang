@@ -47,12 +47,24 @@ export function previewPreference(user: string, value?: boolean): Promise<boolea
   });
 }
 
+// 8.6 stored this device-wide choice in localStorage. Mirror it into the
+// worker's per-account store before publishing any signed-in session.
+function legacyPushOff(): boolean {
+  try {
+    return localStorage.getItem('gg-push-off') === '1';
+  } catch {
+    return false;
+  }
+}
+
 // Turning push off is separate from choosing to hide message text. Remember
 // the former so automatic subscription repair respects a deliberate shutdown.
 export function pushPaused(user: string, value?: boolean): Promise<boolean> {
-  return previewStorage(value === undefined ? 'readonly' : 'readwrite', (store) => {
+  const inherited = legacyPushOff();
+  if (value === false && inherited) localStorage.removeItem('gg-push-off');
+  return previewStorage(value === undefined && !inherited ? 'readonly' : 'readwrite', (store) => {
     const key = pushPausedKey(user);
-    if (value === true) store.put(true, key);
+    if (value === true || (value === undefined && inherited)) store.put(true, key);
     if (value === false) store.delete(key);
     const paused = store.get(key);
     return () => paused.result !== undefined;
@@ -65,6 +77,7 @@ export function rememberPreviewSession(
   repairing = false,
 ) {
   return previewStorage('readwrite', (store) => {
+    if (session && legacyPushOff()) store.put(true, pushPausedKey(session.user));
     if (ended) store.put(true, ['push-ended-session', ended]);
     const current = store.get(previewSession);
     current.onsuccess = () => {

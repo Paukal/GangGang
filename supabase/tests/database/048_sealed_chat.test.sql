@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(107);
+select plan(109);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000043' || suffix)::uuid
@@ -90,16 +90,27 @@ select throws_ok($$ select pg_temp.send('51',
 select lives_ok($$ select public.send_sealed_message(pg_temp.ch('general'), pg_temp.ident('54'),
     'header.envelope.signature', public.chat_key_roster(pg_temp.ch('general')), clock_timestamp() + interval '1 minute') $$,
   'missing keys, including paused members, do not stop club-wide posts');
-select ok(not (select sealed_only from public.chat_channels where id = pg_temp.ch('private')),
-  'encrypted sends do not turn on the lock');
+select ok((select sealed_only from public.chat_channels where id = pg_temp.ch('private')),
+  'new private chats require encrypted messages automatically');
 select throws_ok($$ select public.send_sealed_message(pg_temp.ch('dm'), pg_temp.ident('51'),
     'header.envelope.signature', public.chat_key_roster(pg_temp.ch('dm')), clock_timestamp() + interval '1 minute') $$,
   'P7502', null, 'a direct chat still needs enrolled keys for both participants');
 select throws_ok($$ select public.set_channel_sealed_only(pg_temp.ch('private'), true) $$,
-  '42501', null, 'the channel creator cannot change encryption policy');
-select lives_ok($$ select public.send_message(pg_temp.ch('private'), 'mixed history', pg_temp.ident('52')) $$,
-  'legacy posting continues in an unlocked group after an encrypted send');
+  '42883', null, 'the old policy RPC is unavailable to channel creators');
+-- Simulate rows that were already present when 8.6 was upgraded.
+reset role;
+alter table public.chat_channels drop constraint chat_channels_require_encryption;
+update public.chat_channels set sealed_only=false where id in (pg_temp.ch('private'),pg_temp.ch('dm'));
+select pg_temp.login('b1');
+select public.send_message(pg_temp.ch('private'), 'mixed history', pg_temp.ident('52'));
 select public.send_location(pg_temp.ch('private'), 1, 2, null, 15, pg_temp.ident('53'));
+select public.send_message(pg_temp.ch('dm'), 'legacy history', pg_temp.ident('10'));
+select set_config('test.draft', (public.schedule_message(pg_temp.ch('private'),'legacy draft',now()+interval '1 hour')).id::text,true);
+reset role;
+update public.chat_channels set sealed_only=true where not sealed_only;
+alter table public.chat_channels add constraint chat_channels_require_encryption check (sealed_only);
+select throws_ok($$ update public.chat_channels set sealed_only=false where id=pg_temp.ch('private') $$,
+  '23514', null, 'the database rejects any downgrade, even by a privileged writer');
 -- Fixture timestamps in this transaction otherwise tie with the next send.
 reset role;
 update public.chat_messages set created_at = now() - interval '1 minute'
@@ -178,7 +189,6 @@ values ('chat-sealed',pg_temp.path('01'),pg_temp.ident('b1')::text),
        ('chat-sealed',pg_temp.path('02'),pg_temp.ident('b1')::text);
 select is((select count(*) from storage.objects where name = pg_temp.path('01')), 0::bigint,
   'unreferenced uploads cannot be downloaded');
-select set_config('test.draft', (public.schedule_message(pg_temp.ch('private'),'legacy draft',now()+interval '1 hour')).id::text,true);
 select throws_ok($$ select pg_temp.send('01',current_setting('test.roster')::jsonb,array[pg_temp.path('02')]) $$,
   '22023', null, 'path must belong to this message');
 select throws_ok($$ select pg_temp.send('03',current_setting('test.roster')::jsonb,array[pg_temp.path('03')]) $$,
@@ -214,13 +224,13 @@ select pg_temp.login('b1');
 select throws_ok($$ select public.send_sealed_message(pg_temp.ch('private'),pg_temp.ident('01'),
     'header.envelope.signature',current_setting('test.roster')::jsonb,now(),p_paths => array[pg_temp.path('01')]) $$,
   'P7501', null, 'an expired retry fails before deduplication');
-select ok(not (select sealed_only from public.chat_channels where id = pg_temp.ch('private')),
-  'sealed sends and retries leave the admin setting unchanged');
+select ok((select sealed_only from public.chat_channels where id = pg_temp.ch('private')),
+  'sealed sends and retries preserve the encryption requirement');
 select pg_temp.login('a1');
 select throws_ok($$ select public.set_channel_sealed_only(pg_temp.ch('dm'), true) $$,
-  '42501', null, 'admins cannot change the encryption policy for direct chats');
-select is(public.set_channel_sealed_only(pg_temp.ch('private'), true), true,
-  'admin can require encrypted posts in private groups');
+  '42883', null, 'admins cannot change the encryption policy for direct chats');
+select throws_ok($$ select public.set_channel_sealed_only(pg_temp.ch('private'), false) $$,
+  '42883', null, 'a private group cannot be downgraded by an admin');
 select pg_temp.login('b1');
 select throws_ok($$ select public.schedule_message(pg_temp.ch('private'),'new draft',now()+interval '1 hour') $$,
   '42501', null, 'a locked channel refuses plaintext before saving a scheduled draft');
@@ -232,8 +242,15 @@ select is((select status from public.chat_scheduled_messages where body='legacy 
 select pg_temp.login('c1');
 select throws_ok($$ select public.cancel_scheduled_message(current_setting('test.draft')::uuid) $$, 'P0001', null, 'another member cannot remove the draft');
 select pg_temp.login('b1');
-select public.cancel_scheduled_message((select id from public.chat_scheduled_messages where body='legacy draft'));
-select is((select count(*) from public.chat_scheduled_messages),0::bigint,'the author can remove blocked drafts');
+select set_config('test.replacement',public.schedule_sealed_message(
+  pg_temp.ch('private'),pg_temp.ident('56'),'header.replacement.signature',public.chat_key_roster(pg_temp.ch('private')),
+  now()+interval '1 hour',p_replace_id=>current_setting('test.draft')::uuid)::text,true);
+select is((select count(*) from public.chat_scheduled_messages where body='legacy draft'),0::bigint,
+  'rescheduling removes the held plaintext');
+select is((select sealed_envelope from public.chat_scheduled_messages where id=current_setting('test.replacement')::uuid),
+  'header.replacement.signature','the owner can replace a held legacy schedule with an encrypted one');
+select public.cancel_scheduled_message(current_setting('test.replacement')::uuid);
+select is((select count(*) from public.chat_scheduled_messages),0::bigint,'the author can remove the replacement');
 select ok((select body = 'Encrypted message' and photos = '[]' and cardinality(mentions) = 0
     and payload = jsonb_build_object('sealed','header.envelope.signature','paths',array[pg_temp.path('01')],
         'reply_to',null,'sender_sig',pg_temp.bundle('b')->'sig')
@@ -289,8 +306,8 @@ select throws_ok($$ select public.edit_message((select id from public.chat_messa
   '42501', null, 'legacy edits are blocked in locked groups');
 select throws_ok($$ select public.send_big_emoji(pg_temp.ch('private'),'😀',2::smallint) $$,
   '42501', null, 'legacy big emoji are blocked in locked groups');
-select lives_ok($$ select public.update_live_location((select id from public.chat_messages
-    where client_id=pg_temp.ident('53')), 2, 3) $$, 'an ongoing live share can continue in a locked group');
+select throws_ok($$ select public.update_live_location((select id from public.chat_messages
+    where client_id=pg_temp.ident('53')), 2, 3) $$, '42501', null, 'old live shares cannot send new plaintext coordinates');
 select lives_ok($$ select public.stop_live_location((select id from public.chat_messages
     where client_id=pg_temp.ident('53'))) $$, 'an ongoing live share can stop in a locked group');
 select throws_ok($$ select public.update_live_location((select id from public.chat_messages
@@ -299,16 +316,13 @@ select throws_ok($$ insert into storage.objects (bucket_id,name) values ('chat-p
    pg_temp.ident('f0') || '/' || pg_temp.ch('private') || '/' || pg_temp.ident('b1') || '/a.webp') $$,
   '42501', null, 'legacy photo upload is blocked');
 select pg_temp.login('a1');
-select is(public.set_channel_sealed_only(pg_temp.ch('private'), false), false,
-  'admin can restore legacy posting in a group');
+select throws_ok($$ update public.chat_channels set sealed_only=false where id=pg_temp.ch('private') $$,
+  '42501', null, 'a club admin cannot turn off encryption');
 select pg_temp.login('b1');
-select lives_ok($$ select public.send_message(pg_temp.ch('private'),'after unlocking') $$,
-  'legacy posts resume after an explicit unlock');
+select throws_ok($$ select public.send_message(pg_temp.ch('private'),'legacy') $$,
+  '42501', null, 'the channel stays protected after a failed downgrade');
 select throws_ok($$ select public.edit_message((select id from public.chat_messages where client_id=pg_temp.ident('01')), 'x') $$,
-  '42501', null, 'existing encrypted messages still cannot be edited after unlock');
-select pg_temp.login('a1');
-select public.set_channel_sealed_only(pg_temp.ch('private'), true);
-select pg_temp.login('b1');
+  '42501', null, 'existing encrypted messages still cannot be edited in plaintext');
 select public.delete_message((select id from public.chat_messages where client_id=pg_temp.ident('01')));
 select ok((select payload = '{}' and body = '' and deleted_at is not null from public.chat_messages
            where client_id = pg_temp.ident('01')), 'deletion removes the envelope and paths');
@@ -333,7 +347,6 @@ select is((select count(*) from public.storage_cleanup where bucket = 'chat-seal
 select pg_temp.login('d1');
 select public.chat_key_set(pg_temp.bundle('d'), pg_temp.backup(), pg_temp.verifier('d'));
 select pg_temp.login('b1');
-select public.send_message(pg_temp.ch('dm'), 'legacy history', pg_temp.ident('10'));
 select throws_ok($$ select public.send_sealed_message(pg_temp.ch('dm'),pg_temp.ident('10'),
     'header.envelope.signature',public.chat_key_roster(pg_temp.ch('dm')),clock_timestamp()+interval '1 minute') $$,
   '42501', null, 'client ID collision cannot turn a plaintext message into a sealed message');
@@ -357,17 +370,14 @@ select public.run_cleanup();
 select ok(exists(select 1 from public.storage_cleanup where bucket='chat-sealed' and name=pg_temp.path('60')),
   'abandoned encrypted uploads enter daily cleanup');
 
--- A group-level setting does not silently change other channels or direct chats.
 select pg_temp.login('b1');
-select lives_ok($$ select public.send_message(pg_temp.ch('general'), 'legacy') $$,
-  'other group channels retain their own setting');
-select lives_ok($$ select public.send_message(pg_temp.ch('dm'), 'legacy') $$,
-  'mixed clients can still post in direct chats');
+select throws_ok($$ select public.send_message(pg_temp.ch('general'), 'legacy') $$,
+  '42501',null,'every group rejects plaintext');
+select throws_ok($$ select public.send_message(pg_temp.ch('dm'), 'legacy') $$,
+  '42501',null,'direct chats also reject plaintext');
 
 -- A turn change deletes prior Meet posts and their sealed attachments. A
 -- newer post in the same chat and its upload must survive.
-select pg_temp.login('a1');
-select public.set_channel_sealed_only(pg_temp.ch('weekly'), true);
 select pg_temp.login('b1');
 insert into storage.objects (bucket_id, name) values
   ('chat-sealed', pg_temp.path('61', p_slug => 'weekly')),
@@ -397,7 +407,6 @@ select throws_ok($$ select public.send_sealed_message(pg_temp.ch('weekly'), pg_t
 
 select pg_temp.login('a1');
 select public.chat_key_set(pg_temp.bundle('a'), pg_temp.backup(), pg_temp.verifier('a'));
-select public.set_channel_sealed_only(pg_temp.ch('announcements'), true);
 insert into storage.objects (bucket_id, name) values
   ('chat-sealed', pg_temp.path('63', 'a1', p_slug => 'announcements')),
   ('chat-sealed', pg_temp.path('64', 'a1', p_slug => 'announcements'));

@@ -82,6 +82,7 @@ async function setup(shared = false, overlay = false) {
     voicePlays: async () => new Map(),
     scheduled: empty,
     reactions: empty,
+    othersEdits: async () => new Map(),
     readStates: empty,
     pinned: empty,
     markRead: vi.fn(),
@@ -987,9 +988,75 @@ describe('encrypted chat composer', () => {
     }));
     page['form'].controls.body.setValue('offline');
     page['refreshMissingKeys']();
-    expect(inspect).not.toHaveBeenCalled();
+    expect(inspect).toHaveBeenCalledOnce();
+    await Promise.resolve();
     expect(page['keysReady']()).toBe(true);
     expect(page['form'].controls.body.value).toBe('offline');
+  });
+
+  it('picks up a first-time group member automatically without replacing a draft', async () => {
+    const { page, secure } = await setup();
+    const status = page['status']()!;
+    const missing = { user: 'bob', fingerprint: null, verified: false, changed: false };
+    page['status'].set({ ...status, peers: [missing] });
+    page['form'].controls.body.setValue('still typing');
+    vi.spyOn(secure, 'inspect').mockResolvedValueOnce({
+      ...status,
+      peers: [{ ...missing, fingerprint: 'new' }],
+    } as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(page['keyLabel']()).toContain('Encrypted'));
+    expect(page['form'].controls.body.value).toBe('still typing');
+  });
+
+  it.each(['gift', 'hidden'] as const)(
+    'sends a %s photo through encryption and keeps hidden captions out of the outbox',
+    async (mode) => {
+      const { page, encrypt, send, clearDraft } = await setup();
+      const picked = [
+        {
+          url: 'blob:example',
+          photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' as const },
+        },
+      ];
+      page['picked'].set(picked);
+      page['toggleWrap'](mode);
+      page['form'].controls.body.setValue('a caption');
+      await page.submit();
+      expect(encrypt.mock.calls[0][1]).toBe(mode === 'hidden' ? '' : 'a caption');
+      expect(encrypt.mock.calls[0][2]).toBe(picked);
+      expect(send.mock.calls[0][0]).toMatchObject({
+        body: 'Encrypted message',
+        photos: [],
+        gift: mode === 'gift',
+        view_once: mode === 'hidden',
+      });
+      expect(JSON.stringify(send.mock.calls)).not.toContain('a caption');
+      expect(page['form'].controls.body.value).toBe(mode === 'hidden' ? 'a caption' : '');
+      if (mode === 'hidden') expect(clearDraft).not.toHaveBeenCalled();
+      expect(page['wrapMode']()).toBe('none');
+    },
+  );
+
+  it('preserves the photo, caption and timer when a view-once send conflicts with the timer', async () => {
+    const { page, encrypt, send } = await setup();
+    page['picked'].set([
+      { url: 'blob:example', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+    ]);
+    page['form'].controls.body.setValue('keep this caption');
+    page['setTimer'](60);
+    page['toggleWrap']('hidden');
+    await page.submit();
+    expect(page['notify'].error).toHaveBeenCalledWith(
+      null,
+      expect.stringContaining('Turn off the self-destruct timer'),
+    );
+    expect(page['form'].controls.body.value).toBe('keep this caption');
+    expect(page['timer']()).toBe(60);
+    expect(page['wrapMode']()).toBe('hidden');
+    expect(page['picked']()).toHaveLength(1);
+    expect(encrypt).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('requires an enrolled peer in direct messages', async () => {

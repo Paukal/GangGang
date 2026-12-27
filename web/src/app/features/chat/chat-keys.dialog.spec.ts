@@ -1,21 +1,15 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef, MatDialogState } from '@angular/material/dialog';
-import { By } from '@angular/platform-browser';
 import { Subject, of } from 'rxjs';
 import { vi } from 'vitest';
-import { AuthService } from '../../core/auth.service';
-import { ClubService } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
-import { ChannelEncryptionSettings } from './channel-encryption-settings';
 import { ChatKeysDialog, type ChatKeysData } from './chat-keys.dialog';
-import { ChatData, type Channel } from './chat.data';
 import { SealedChatService, type KeyStatus } from './sealed-chat.service';
 
 async function setup(
   status: KeyStatus | null,
   localKeys = status?.unlocked ?? false,
-  details?: Channel,
   channel: string | null = 'room',
 ) {
   const active = signal(true);
@@ -42,30 +36,17 @@ async function setup(
     disableClose: false,
     beforeClosed: () => closing,
   };
-  const modeChanged = vi.fn();
-  const setChannelSealedOnly = vi.fn();
   const data: ChatKeysData = {
     user: 'alice',
     channel,
     nameOf: (user) => user,
     active,
-    details,
-    modeChanged,
   };
   TestBed.configureTestingModule({
     providers: [
       { provide: MAT_DIALOG_DATA, useValue: data },
       { provide: MatDialogRef, useValue: ref },
       { provide: SealedChatService, useValue: service },
-      { provide: AuthService, useValue: { user: () => ({ id: 'alice' }) } },
-      {
-        provide: ClubService,
-        useValue: {
-          membership: () => ({ user_id: 'alice', club_id: 'club' }),
-          isAdmin: () => true,
-        },
-      },
-      { provide: ChatData, useValue: { setChannelSealedOnly } },
       { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
     ],
   }).overrideComponent(ChatKeysDialog, {
@@ -86,8 +67,6 @@ async function setup(
     active,
     ref,
     fixture,
-    setChannelSealedOnly,
-    modeChanged,
     closing,
   };
 }
@@ -180,47 +159,11 @@ it('removes the recovery prompt when another tab confirms that the code was save
   expect(fixture.nativeElement.textContent).not.toContain('Show recovery code');
 });
 
-it('holds the dialog open while saving and keeps the new mode after backing out of key creation', async () => {
-  const channel = {
-    id: 'room',
-    club_id: 'club',
-    kind: 'general',
-    sealed_only: true,
-    is_archived: false,
-  } as Channel;
-  const { dialog, service, fixture, ref, setChannelSealedOnly, modeChanged } = await setup(
-    unregistered,
-    false,
-    channel,
-  );
-  const control = fixture.debugElement.query(By.directive(ChannelEncryptionSettings))
-    .componentInstance as ChannelEncryptionSettings;
-  let finish!: (required: boolean) => void;
-  setChannelSealedOnly.mockReturnValueOnce(new Promise<boolean>((resolve) => (finish = resolve)));
-
-  const change = control['changeMode']();
-  expect(ref.disableClose).toBe(true);
-  fixture.detectChanges();
-  const close = [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find(
-    (button) => button.textContent.trim() === 'Close',
-  );
-  expect(close?.disabled).toBe(true);
-  await dialog['prepareKey'](false);
-  expect(service.prepare).not.toHaveBeenCalled();
-
-  await vi.waitFor(() => expect(setChannelSealedOnly).toHaveBeenCalledWith('alice', 'room', false));
-  finish(false);
-  await change;
-  expect(modeChanged).toHaveBeenCalledExactlyOnceWith(false);
-  expect(ref.disableClose).toBe(false);
-
-  await dialog['prepareKey'](false);
-  fixture.detectChanges();
-  expect(fixture.debugElement.query(By.directive(ChannelEncryptionSettings))).toBeNull();
-  dialog['discardKey']();
-  await vi.waitFor(() => expect(dialog['busy']()).toBe(false));
-  fixture.detectChanges();
-  expect(fixture.nativeElement.textContent).toContain('Require encrypted messages');
+it('keeps recovery and verification independent of channel encryption policy', async () => {
+  const { fixture } = await setup(pendingRecovery);
+  expect(fixture.nativeElement.textContent).toContain('Show recovery code');
+  expect(fixture.nativeElement.textContent).not.toContain('Allow unencrypted messages');
+  expect(fixture.nativeElement.textContent).not.toContain('Require encrypted messages');
 });
 
 it('requires acknowledgement of a saved recovery code before registering', async () => {
@@ -300,7 +243,7 @@ it('requires a current local identity before offering replacement', async () => 
 });
 
 it('saves recovery from the app reminder without exposing chat controls or needing a roster', async () => {
-  const { dialog, service, fixture, ref } = await setup(pendingRecovery, true, undefined, null);
+  const { dialog, service, fixture, ref } = await setup(pendingRecovery, true, null);
   expect(service.inspect).not.toHaveBeenCalled();
   expect(fixture.nativeElement.textContent).not.toContain('Replace chat key');
   expect(fixture.nativeElement.textContent).not.toContain('Forget keys');

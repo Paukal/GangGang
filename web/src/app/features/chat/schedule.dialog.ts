@@ -143,7 +143,7 @@ import { SealedChatService, canReceive } from './sealed-chat.service';
                 {{ s.status === 'failed' ? 'Not sent' : 'Pending' }} · {{ label(s.send_at) }}
               </strong>
               @if (!s.encrypted) {
-                <p>Unencrypted. Requires a chat that allows unencrypted posts.</p>
+                <p>This earlier message is on hold. Reschedule it to send it encrypted.</p>
               }
               @if (s.changed) {
                 <p>Members or keys changed. Check who can read new messages before rescheduling.</p>

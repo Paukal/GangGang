@@ -32,6 +32,7 @@ import { ChatService } from '../../features/chat/chat.service';
 import { NotificationService } from '../../features/notifications/notification.service';
 import { VersionService } from '../version.service';
 import { ChatBubble } from './chat-bubble';
+import { watchChatEnrollment } from './chat-enrollment';
 import { TabSwipe } from './tab-swipe';
 import { PullToRefresh } from './pull-to-refresh';
 import { OutService } from '../../features/out/out.service';
@@ -188,21 +189,7 @@ export class Shell {
     inject(InstallService);
     // A live location share still running (from before the app closed) keeps moving.
     const live = inject(LiveLocationService);
-    // Enroll on sign-in, even before a member opens a conversation. A fresh
-    // device for a registered account must still use its recovery code.
-    effect((onCleanup) => {
-      const user = this.member();
-      if (!user) return;
-      const enroll = () => {
-        if (this.member() === user)
-          void this.secure.ensureChatKey(user).catch(() => {
-            /* Retry on reconnect or when opening chat. */
-          });
-      };
-      untracked(enroll);
-      window.addEventListener('online', enroll);
-      onCleanup(() => window.removeEventListener('online', enroll));
-    });
+    watchChatEnrollment(this.member, (user) => this.secure.ensureChatKey(user));
     effect((onCleanup) => {
       const user = this.member();
       this.secure.revision();

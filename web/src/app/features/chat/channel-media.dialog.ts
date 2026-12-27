@@ -191,7 +191,7 @@ export class ChannelMediaDialog {
       )
       .pipe(takeUntilDestroyed())
       .subscribe((row) => {
-        if (!row.deleted_at) return;
+        if (!row.deleted_at && !row.view_once && !row.gift) return;
         this.deleted.add(row.id);
         this.prune();
       });
@@ -360,7 +360,7 @@ export class ChannelMediaDialog {
   private async mediaOf(row: Message, user: string): Promise<Media[] | null> {
     const expires = this.expiration(row);
     const context = { messageId: row.id, expires };
-    if (row.deleted_at || !this.visible(context)) return [];
+    if (row.view_once || row.gift || row.deleted_at || !this.visible(context)) return [];
     if (!isSealed(row)) {
       return photosOf(row)
         .filter((p) => p.kind !== 'audio')

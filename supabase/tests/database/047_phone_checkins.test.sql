@@ -53,15 +53,22 @@ select is((select count(*)::int from public.notifications
             where user_id::text like '00000000-0000-4000-8000-000000004%'), 0, 'check-ins aren''t in Notifications');
 select is(public.queue_phone_checkins(), 0, 'no second check-in while one is waiting');
 
+-- Only this test's check-in (seed users may qualify too, depending on the time of day).
 create temp table claimed as
   select public.claim_push_deliveries((select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret')) as j;
 select is((select jsonb_array_length(e -> 'subscriptions') from claimed, jsonb_array_elements(j) e
-            where e ->> 'collapse_key' = 'checkin'), 1, 'never sent to an iPhone/iPad subscription');
+            where e ->> 'collapse_key' = 'checkin'
+              and e ->> 'id' in (select id::text from public.notification_deliveries
+                                  where user_id = '00000000-0000-4000-8000-0000000047a1')), 1, 'never sent to an iPhone/iPad subscription');
 select ok((select e -> 'dismiss' = 'null'::jsonb and e ->> 'reach' ~ '^[0-9a-f]{48}$'
-             from claimed, jsonb_array_elements(j) e where e ->> 'collapse_key' = 'checkin'),
+             from claimed, jsonb_array_elements(j) e where e ->> 'collapse_key' = 'checkin'
+              and e ->> 'id' in (select id::text from public.notification_deliveries
+                                  where user_id = '00000000-0000-4000-8000-0000000047a1')),
   'it carries only the "phone connected" link');
 select public.run_push_action((select e ->> 'reach' from claimed, jsonb_array_elements(j) e
-                                where e ->> 'collapse_key' = 'checkin'));
+                                where e ->> 'collapse_key' = 'checkin'
+              and e ->> 'id' in (select id::text from public.notification_deliveries
+                                  where user_id = '00000000-0000-4000-8000-0000000047a1')));
 select ok((select reachable_at > now() - interval '1 minute' from public.profiles
             where id = '00000000-0000-4000-8000-0000000047a1'), 'the check-in records phone connected');
 

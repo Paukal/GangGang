@@ -1,10 +1,9 @@
 import { chatNow, syncChatClock } from './chat-clock';
-import { containsChatKey, isEncryptedText, KEY_PREFIX } from './encrypted-text';
 import { Injectable, inject } from '@angular/core';
 import { resizeImage } from '../profile/resize-image';
 import { Observable, Subject } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
-import type { Json, Tables } from '../../data/database.types';
+import type { Tables } from '../../data/database.types';
 
 /** A suspended tab may still show the previous account after another tab signs in. */
 export class ChatSessionChanged extends Error {
@@ -74,7 +73,7 @@ export interface ChannelOverview {
     sender_first_name: string | null;
     sender_id?: string | null;
     /** Photo or video message (body may be empty). */
-    media?: 'photo' | 'video' | 'audio' | 'location' | null;
+    media?: 'photo' | 'video' | 'audio' | 'location' | 'gift' | null;
     /** Who has read up to this message (not you, not its author). */
     seen_by?: string[];
   } | null;
@@ -240,6 +239,25 @@ export class ChatData {
     return data;
   }
 
+  /**
+   * Who last edited someone else's message, per message. The database hides these from the
+   * message's author (admins see all), so authors never get rows for their own messages.
+   */
+  async othersEdits(ids: string[]): Promise<Map<string, { editor: string; at: string }>> {
+    const out = new Map<string, { editor: string; at: string }>();
+    if (!ids.length) return out;
+    const { data, error } = await this.supabase
+      .from('chat_message_edits')
+      .select('message_id, editor_id, edited_at')
+      .in('message_id', ids)
+      .not('editor_id', 'is', null)
+      .order('edited_at');
+    if (error) throw error;
+    for (const r of data)
+      if (r.editor_id) out.set(r.message_id, { editor: r.editor_id, at: r.edited_at });
+    return out;
+  }
+
   /** Count both encrypted and earlier schedules for the signed-in author. */
   async scheduled(channelId: string, senderId: string): Promise<ScheduledMessage[]> {
     const authorization = await this.senderAuthorization(senderId);
@@ -284,19 +302,6 @@ export class ChatData {
     if (error) throw error;
   }
 
-  /** Messages containing `query` (at least 2 characters), newest first, max 50. */
-  async search(clubId: string, query: string, channelId?: string | null): Promise<SearchHit[]> {
-    // Search runs as the user types, before a transfer code is complete.
-    if (query.includes(KEY_PREFIX) || query.includes('ggrestore1.')) return [];
-    const { data, error } = await this.supabase.rpc('search_messages', {
-      p_club_id: clubId,
-      p_query: query,
-      ...(channelId ? { p_channel_id: channelId } : {}),
-    });
-    if (error) throw error;
-    return ((data ?? []) as SearchHit[]).filter((hit) => !isEncryptedText(hit.body));
-  }
-
   /** Messages created or changed after `since` (backfill after reconnecting). */
   async changedSince(channelId: string, since: string): Promise<Message[]> {
     const { data, error } = await this.supabase
@@ -321,50 +326,6 @@ export class ChatData {
       throw new ChatSessionChanged();
     }
     return `Bearer ${session.access_token}`;
-  }
-
-  async send(
-    senderId: string,
-    channelId: string,
-    body: string,
-    clientId: string,
-    photos: ChatPhoto[] = [],
-    mentions: string[] = [],
-    forwarded = false,
-    replyTo: string | null = null,
-    /** Self-destructing: seconds until it's deleted for everyone (60, 300, 3600, 86400). */
-    expiresIn: number | null = null,
-    deadline?: number,
-  ): Promise<Message> {
-    if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
-    const authorization = await this.senderAuthorization(senderId);
-    const args = {
-      p_channel_id: channelId,
-      p_body: body,
-      p_client_id: clientId,
-      p_photos: photos as unknown as Json,
-      p_mentions: mentions,
-      p_forwarded: forwarded,
-      p_reply_to: replyTo ?? undefined,
-      ...(expiresIn ? { p_expires_in: expiresIn } : {}),
-    };
-    // Never fall back to the legacy RPC for an envelope or timed request. The
-    // deadline-aware RPC is installed after the generic notification previews.
-    if (deadline === undefined && (expiresIn || isEncryptedText(body))) {
-      throw new Error('Missing send deadline.');
-    }
-    if (deadline !== undefined && !(deadline > chatNow())) throw new ChatRetryExpired();
-    const request =
-      deadline === undefined
-        ? this.supabase.rpc('send_message', args)
-        : this.supabase.rpc('send_message_before', {
-            ...args,
-            p_deadline: new Date(deadline).toISOString(),
-          });
-    const { data, error } = await request.setHeader('Authorization', authorization);
-    if (error?.code === 'P7501') throw new ChatRetryExpired();
-    if (error) throw error;
-    return data as Message;
   }
 
   /** Resolve a lost acknowledgement even if the message is outside the loaded page. */
@@ -415,50 +376,6 @@ export class ChatData {
     return rows;
   }
 
-  /** A location: liveMinutes null = this spot only; 15 or 60 = live (the app moves the pin). */
-  async sendLocation(
-    senderId: string,
-    channelId: string,
-    pos: { lat: number; lng: number; acc: number },
-    liveMinutes: 15 | 60 | null,
-    clientId: string,
-    forwarded = false,
-  ): Promise<Message> {
-    const authorization = await this.senderAuthorization(senderId);
-    const { data, error } = await this.supabase
-      .rpc('send_location', {
-        p_channel_id: channelId,
-        p_lat: pos.lat,
-        p_lng: pos.lng,
-        p_accuracy: pos.acc,
-        p_live_minutes: liveMinutes ?? undefined,
-        p_client_id: clientId,
-        p_forwarded: forwarded,
-      })
-      .setHeader('Authorization', authorization);
-    if (error) throw error;
-    return data as Message;
-  }
-
-  async updateLiveLocation(
-    senderId: string,
-    messageId: string,
-    pos: { lat: number; lng: number; acc: number },
-    current: () => boolean,
-  ): Promise<void> {
-    const authorization = await this.senderAuthorization(senderId);
-    if (!current()) return;
-    const { error } = await this.supabase
-      .rpc('update_live_location', {
-        p_message_id: messageId,
-        p_lat: pos.lat,
-        p_lng: pos.lng,
-        p_accuracy: pos.acc,
-      })
-      .setHeader('Authorization', authorization);
-    if (error) throw error;
-  }
-
   async stopLiveLocation(messageId: string): Promise<void> {
     const { error } = await this.supabase.rpc('stop_live_location', { p_message_id: messageId });
     if (error) throw error;
@@ -472,33 +389,12 @@ export class ChatData {
       .from('chat_messages')
       .select('*')
       .eq('sender_id', userId)
-      .or('live_until.gt.' + now + ',sealed_live_until.gt.' + now)
+      .gt('sealed_live_until', now)
       .is('deleted_at', null)
-      .order('live_until', { ascending: false })
+      .order('sealed_live_until', { ascending: false })
       .setHeader('Authorization', authorization);
     if (error) throw error;
     return data ?? [];
-  }
-
-  /** One emoji at size 1–3 (held quick-emoji button). */
-  async sendBigEmoji(
-    senderId: string,
-    channelId: string,
-    emoji: string,
-    size: number,
-    clientId: string,
-  ): Promise<Message> {
-    const authorization = await this.senderAuthorization(senderId);
-    const { data, error } = await this.supabase
-      .rpc('send_big_emoji', {
-        p_channel_id: channelId,
-        p_emoji: emoji,
-        p_size: size,
-        p_client_id: clientId,
-      })
-      .setHeader('Authorization', authorization);
-    if (error) throw error;
-    return data as Message;
   }
 
   /** Admins: deletes every message (and its files) in the Announcements chat. */
@@ -578,23 +474,6 @@ export class ChatData {
     return path;
   }
 
-  /** Uploads a shrunk photo into my folder for this channel; returns its path. */
-  async uploadPhoto(
-    clubId: string,
-    channelId: string,
-    userId: string,
-    blob: Blob,
-    ext: string,
-  ): Promise<string> {
-    // Photos and short videos share the bucket; its allowed types are checked on upload.
-    const path = `${clubId}/${channelId}/${userId}/${crypto.randomUUID()}.${ext}`;
-    const { error } = await this.supabase.storage
-      .from('chat-photos')
-      .upload(path, blob, { contentType: blob.type, upsert: false });
-    if (error) throw error;
-    return path;
-  }
-
   /** Visual media candidates, including encrypted rows whose media type is private. */
   async channelMediaMessages(
     channelId: string,
@@ -606,6 +485,8 @@ export class ChatData {
       .select('*')
       .eq('channel_id', channelId)
       .is('deleted_at', null)
+      .eq('view_once', false)
+      .eq('gift', false)
       .or('photos.neq.[],payload->paths->>0.not.is.null')
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -635,6 +516,15 @@ export class ChatData {
     return url;
   }
 
+  /** A just-opened hidden photo, loaded once into memory (the link works for one minute). */
+  async hiddenPhotoBlob(path: string): Promise<Blob | null> {
+    const { data } = await this.supabase.storage.from('chat-photos').createSignedUrl(path, 60);
+    if (!data?.signedUrl) return null;
+    const res = await fetch(data.signedUrl);
+    if (!res.ok) return null;
+    return res.blob();
+  }
+
   /** Typing indicator on a private Realtime topic (club members only, see migration). */
   typing(channelId: string, myId: string): TypingLink {
     const subject = new Subject<string>();
@@ -658,17 +548,26 @@ export class ChatData {
     };
   }
 
-  async edit(senderId: string, id: string, body: string): Promise<Message> {
-    if (containsChatKey(body)) throw new Error('Share keys outside GangGang.');
-    const authorization = await this.senderAuthorization(senderId);
+  /** Opens a hidden photo (once): its photos, which can be loaded for the next 2 minutes. */
+  async openHidden(id: string, user: string): Promise<ChatPhoto[]> {
+    const authorization = await this.senderAuthorization(user);
     const { data, error } = await this.supabase
-      .rpc('edit_message', {
+      .rpc('open_hidden_photo', { p_message_id: id })
+      .setHeader('Authorization', authorization);
+    if (error) throw error;
+    return (data ?? []) as unknown as ChatPhoto[];
+  }
+
+  /** Admin: wrap a photo message as a present, or unwrap it. */
+  async setGift(id: string, gift: boolean, user: string): Promise<void> {
+    const authorization = await this.senderAuthorization(user);
+    const { error } = await this.supabase
+      .rpc('set_message_gift', {
         p_message_id: id,
-        p_body: body,
+        p_gift: gift,
       })
       .setHeader('Authorization', authorization);
     if (error) throw error;
-    return data as Message;
   }
 
   async remove(id: string): Promise<void> {
@@ -836,19 +735,6 @@ export class ChatData {
     });
     if (error) throw error;
     return data as Channel;
-  }
-
-  async setChannelSealedOnly(
-    userId: string,
-    channelId: string,
-    required: boolean,
-  ): Promise<boolean> {
-    const authorization = await this.senderAuthorization(userId);
-    const { data, error } = await this.supabase
-      .rpc('set_channel_sealed_only', { p_channel_id: channelId, p_sealed_only: required })
-      .setHeader('Authorization', authorization);
-    if (error) throw error;
-    return data;
   }
 
   /** days null = permanent. */

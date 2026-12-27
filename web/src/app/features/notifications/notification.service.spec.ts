@@ -120,6 +120,25 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('honours the previous device opt-out during repair and prompts until explicit enable', async () => {
+  const { service, sw, data, choices, hasAccess, openDialog } = await setup();
+  localStorage.setItem('gg-push-off', '1');
+  try {
+    hasAccess.mockReturnValue(true);
+    await service.promptOnOpen();
+    expect(service.pushState()).toBe('off');
+    expect(sw.requestSubscription).not.toHaveBeenCalled();
+    expect(data.saveSubscription).not.toHaveBeenCalled();
+    expect(openDialog).not.toHaveBeenCalled();
+    expect(choices.get(JSON.stringify(['push-paused', 'alice']))).toBe(true);
+    await service.enablePush();
+    expect(localStorage.getItem('gg-push-off')).toBeNull();
+    expect(service.pushState()).toBe('on');
+  } finally {
+    localStorage.removeItem('gg-push-off');
+  }
+});
+
 it('keeps push off during automatic repair and restores the default on explicit re-enable', async () => {
   const { service, sw, data, choices } = await setup();
   await service.disablePush();

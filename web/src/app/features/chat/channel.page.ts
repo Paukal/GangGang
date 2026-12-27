@@ -24,7 +24,7 @@ import { Subject, debounceTime, firstValueFrom } from 'rxjs';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
-import { MatDialog } from '@angular/material/dialog';
+import { MatDialog, MatDialogState } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -60,6 +60,7 @@ import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { LongPress } from '../../shared/ui/long-press';
 import { openPhotoViewer } from '../../shared/ui/photo-viewer';
+import { HIDDEN_SECONDS, openHiddenPhoto } from './hidden-photo.dialog';
 import { ReactionsSheet, type ReactionEntry } from './reactions.sheet';
 import { StoryTap } from '../out/story-tap';
 import { PeopleRow, type Person } from './people';
@@ -638,13 +639,35 @@ interface BodyPart {
                             </span>
                           </button>
                         }
-                        @if (isSealed(m)) {
+                        @if (m.view_once && hiddenDone(m)) {
+                          <!-- Sent by me, or already opened: the surprise is over. -->
+                          <div class="chat-hidden done">
+                            <span class="chat-hidden-eyes" aria-hidden="true">👀</span>
+                            <span class="chat-hidden-text">
+                              <strong>Disappearing surprise</strong>
+                              <span>{{ hiddenLabel(m) }}</span>
+                            </span>
+                          </div>
+                        } @else if (m.view_once || (m.gift && !unwrapped().has(m.id))) {
+                          <!-- Disappearing photos look just like surprises until opened. -->
+                          <button
+                            type="button"
+                            class="chat-gift"
+                            (click)="m.view_once ? openHidden(m) : unwrap(m)"
+                            (pointerdown)="$event.stopPropagation()"
+                            aria-label="Open the surprise"
+                          >
+                            <span class="chat-gift-box" aria-hidden="true">🎁</span>
+                            <span>Tap to open</span>
+                          </button>
+                        } @else if (isSealed(m)) {
                           <ng-template #richMessage let-item>
                             <!-- prettier-ignore -->
                             <span class="text" >@for (part of bodyParts({body:item.text, mentions:item.mentions}); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
                           </ng-template>
                           <app-sealed-message
                             [row]="m"
+                            [class.chat-unwrapped]="m.gift"
                             (keys)="chatKeys()"
                             [rich]="richMessage"
                             [unplayed]="voiceUnplayed(m)"
@@ -669,8 +692,6 @@ interface BodyPart {
                               [at]="loc.at"
                               [liveUntil]="m.live_until"
                               [mine]="m.sender_id === myId()"
-                              [canContinue]="live.active()?.messageId !== m.id"
-                              (continueSharing)="continueLegacyLive(m)"
                               (stop)="stopLive(m)"
                             />
                           }
@@ -687,6 +708,7 @@ interface BodyPart {
                               />
                             } @else {
                               <app-chat-photos
+                                [class.chat-unwrapped]="m.gift"
                                 [photos]="photosOf(m)"
                                 [local]="m.localPhotos ?? null"
                               />
@@ -714,7 +736,7 @@ interface BodyPart {
                         }
                       }
                       <span class="meta">
-                        @if (m.expires_at && !m.deleted_at) {
+                        @if (m.expires_at && !m.deleted_at && !m.view_once) {
                           <span
                             class="chat-countdown"
                             [attr.aria-label]="'Disappears in ' + timeLeft(m)"
@@ -724,9 +746,14 @@ interface BodyPart {
                             {{ timeLeft(m) }} ·
                           </span>
                         }
-                        @if (m.edited_at && !m.deleted_at) {
+                        @let byOther = othersEdits().get(m.id);
+                        @if ((m.edited_at || byOther) && !m.deleted_at) {
                           <button type="button" class="chat-edited" (click)="showEdits($event, m)">
-                            edited
+                            @if (byOther) {
+                              edited by {{ nameOf(byOther.editor) }}
+                            } @else {
+                              edited
+                            }
                           </button>
                           ·
                         }
@@ -1033,7 +1060,36 @@ interface BodyPart {
                   </button>
                 </span>
               }
+              @if (!pickedAudio()) {
+                <div class="wrap-chips" role="group" aria-label="How to send">
+                  @if (!pickedVideo()) {
+                    <button
+                      type="button"
+                      class="wrap-chip"
+                      [class.on]="wrapMode() === 'hidden'"
+                      [attr.aria-pressed]="wrapMode() === 'hidden'"
+                      (click)="toggleWrap('hidden')"
+                    >
+                      👀 Disappearing surprise ({{ hiddenSeconds }}s)
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="wrap-chip"
+                    [class.on]="wrapMode() === 'gift'"
+                    [attr.aria-pressed]="wrapMode() === 'gift'"
+                    (click)="toggleWrap('gift')"
+                  >
+                    🎁 Surprise
+                  </button>
+                </div>
+              }
             </div>
+          }
+          @if (wrapMode() === 'hidden' && timer()) {
+            <p class="chat-preparing" role="status">
+              Turn off the self-destruct timer to send a disappearing photo.
+            </p>
           }
           @if (videoProgress() !== null) {
             <p class="chat-preparing" aria-live="polite">
@@ -1073,10 +1129,6 @@ interface BodyPart {
               <mat-icon>add_circle</mat-icon>
             </button>
             <mat-menu #plusMenu="matMenu" yPosition="above">
-              <button mat-menu-item type="button" (click)="chatKeys()">
-                <mat-icon>lock</mat-icon>
-                <span>Chat keys</span>
-              </button>
               @if (c.kind !== 'direct') {
                 <button mat-menu-item type="button" (click)="newPoll()">
                   <mat-icon>ballot</mat-icon>
@@ -1254,6 +1306,9 @@ interface BodyPart {
       gap: 6px;
       margin: 0;
       font: var(--mat-sys-title-large);
+    }
+    .title h1 > mat-icon {
+      flex: 0 0 24px;
     }
     .title h1 .name {
       min-inline-size: 0;
@@ -1492,6 +1547,8 @@ interface BodyPart {
     .picked {
       flex-basis: 100%;
       display: flex;
+      flex-wrap: wrap;
+      align-items: center;
       gap: 8px;
       padding-block-end: 4px;
     }
@@ -1700,8 +1757,8 @@ export class ChannelPage {
       return 'Only you can read new messages · Chat keys';
     if (missing && unverified) return missing + ' can’t read · ' + unverified + ' unverified';
     if (missing) return missing + ' can’t read new messages · Chat keys';
-    if (unverified) return unverified + ' unverified · Check chat keys';
-    return 'Encrypted messages · Chat keys';
+    if (unverified) return 'Encrypted · ' + unverified + ' unverified';
+    return 'Messages encrypted · Chat keys';
   });
   /** The message the next one replies to. */
   protected readonly replyingTo = signal<Row | null>(null);
@@ -1724,6 +1781,17 @@ export class ChannelPage {
   protected readonly photosOf = photosOf;
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
+  /** How picked photos go: as they are, hidden (seen once for 3 s) or wrapped as a present. */
+  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift'>('none');
+  protected readonly hiddenSeconds = HIDDEN_SECONDS;
+  protected readonly pickedAudio = computed(() => this.picked().some((p) => !!p.audio));
+  protected readonly pickedVideo = computed(() => this.picked().some((p) => !!p.video));
+  /** Messages edited by someone other than their author: who and when (never your own). */
+  protected readonly othersEdits = signal<ReadonlyMap<string, { editor: string; at: string }>>(
+    new Map(),
+  );
+  /** Surprises opened while in this chat (wrapped again when you come back). */
+  protected readonly unwrapped = signal<ReadonlySet<string>>(new Set());
   protected readonly preparing = signal(false);
   protected readonly live = inject(LiveLocationService);
   private readonly clubEmoji = inject(ClubEmojiService);
@@ -1793,15 +1861,13 @@ export class ChannelPage {
   });
 
   protected readonly isEncryptedText = isEncryptedText;
-  // A new account or route invalidates pending work and the optional in-memory key.
+  // A new account or route invalidates pending work.
   private readonly channelId = computed(() => this.channel()?.id);
   private readonly chatSession = computed(() => ({
     user: this.myId(),
     channel: this.channelId(),
     slug: this.slug(),
     club: this.club.clubId(),
-    label: '',
-    key: null as CryptoKey | null,
   }));
 
   // Auth and route signals change before the effect that clears the old form runs.
@@ -1896,7 +1962,7 @@ export class ChannelPage {
     await this.refreshKeys();
   }
 
-  private async refreshKeys() {
+  private async refreshKeys(background = false) {
     const request = ++this.keyRequest;
     const user = this.composerOwner(),
       channel = this.channelId();
@@ -1927,7 +1993,12 @@ export class ChannelPage {
       ) {
         // A shared link must wait for the encrypted draft, even when key
         // setup or recovery happens after the channel first opens.
-        if (keys.unlocked && this.canRestoreDraft() && !this.restoringLegacyDraft()) {
+        if (
+          keys.unlocked &&
+          !background &&
+          this.canRestoreDraft() &&
+          !this.restoringLegacyDraft()
+        ) {
           const text = await this.secure.readDraft(user, channel).catch(() => null);
           if (
             request !== this.keyRequest ||
@@ -1955,7 +2026,10 @@ export class ChannelPage {
         this.status.set(keys);
       }
     } catch {
+      // Polling for a new group member must not erase a usable offline
+      // composer. The server still checks the exact roster before delivery.
       if (
+        !background &&
         !this.destroyRef.destroyed &&
         request === this.keyRequest &&
         session === this.chatSession()
@@ -1969,17 +2043,14 @@ export class ChannelPage {
 
   private refreshMissingKeys() {
     const keys = this.status();
-    if (
-      !this.startingKeys() &&
-      (!keys?.registered ||
-        keys.setupPending ||
-        keys.peers.some((p) => p.needsDevice) ||
-        (this.channel()?.kind === 'direct' &&
-          keys.unlocked &&
-          !this.keysReady() &&
-          keys.peers.some((p) => !canReceive(p))))
-    )
+    if (this.startingKeys() || this.sealing() || navigator.onLine === false) return;
+    if (!keys?.registered || keys.setupPending) {
       void this.refreshKeys();
+    } else if (keys.unlocked && keys.peers.some((peer) => !canReceive(peer))) {
+      // A member's first sign-in publishes their identity and then the device keys.
+      // Refresh both steps in open groups as well as waiting direct chats.
+      void this.refreshKeys(this.keysReady());
+    }
   }
 
   protected async chatKeys() {
@@ -1995,32 +2066,11 @@ export class ChannelPage {
     const active = () => !this.destroyRef.destroyed && this.chatSession() === session;
     const { ChatKeysDialog } = await import('./chat-keys.dialog');
     if (!active()) return;
-    let details: Channel | undefined = this.channel()!;
-    if (details.kind !== 'direct' && this.club.isAdmin()) {
-      // Another admin may have changed the legacy policy since the page loaded.
-      try {
-        const current = await this.data.channelBySlug(details.club_id, details.slug);
-        if (!active()) return;
-        if (!current || current.id !== channel) return;
-        details = current;
-        this.channel.set(current);
-      } catch {
-        if (active()) this.notify.error(null, 'Could not refresh the channel setting.');
-        // Keep key recovery available even if we cannot read the admin setting.
-        details = undefined;
-      }
-    }
-    if (!active()) return;
     const data: ChatKeysData = {
       user,
       channel,
       active,
       nameOf: (id) => this.nameOf(id),
-      details,
-      modeChanged: (required) => {
-        if (active())
-          this.channel.update((c) => (c?.id === channel ? { ...c, sealed_only: required } : c));
-      },
     };
     const ref = this.dialog.open(ChatKeysDialog, {
       data,
@@ -2042,36 +2092,27 @@ export class ChannelPage {
     const active = () =>
       !this.destroyRef.destroyed &&
       session === this.chatSession() &&
-      (!message ||
-        this.items().some(
-          ({ msg }) =>
-            msg &&
-            msg.id === message.id &&
-            !msg.deleted_at &&
-            msg.body === message.body &&
-            msg.sender_id === message.sender_id &&
-            msg.client_id === message.client_id &&
-            msg.channel_id === channel.id,
-        ));
+      this.items().some(
+        ({ msg }) =>
+          msg &&
+          msg.id === message.id &&
+          !msg.deleted_at &&
+          msg.body === message.body &&
+          msg.sender_id === message.sender_id &&
+          msg.client_id === message.client_id &&
+          msg.channel_id === channel.id,
+      );
     const { EncryptedTextDialog } = await import('./encrypted-text.dialog');
     if (!active()) return;
-    const ref = this.dialog.open<EncryptedTextDialog, EncryptedTextData, Message>(
-      EncryptedTextDialog,
-      {
-        width: '460px',
-        maxWidth: '95vw',
-        data: {
-          channelId: channel.id,
-          name: this.peer()?.name ?? channel.name,
-          userId,
-          message,
-          timer: this.timer(),
-          timerLabel: this.timerLabel() ?? undefined,
-          active,
-          session,
-        },
+    const ref = this.dialog.open<EncryptedTextDialog, EncryptedTextData>(EncryptedTextDialog, {
+      width: '460px',
+      maxWidth: '95vw',
+      data: {
+        name: this.peer()?.name ?? channel.name,
+        message,
+        active,
       },
-    );
+    });
     const guard = effect(
       () => {
         if (!active()) ref.close();
@@ -2541,6 +2582,8 @@ export class ChannelPage {
           row &&
           !row.deleted_at &&
           row.channel_id === session.channel &&
+          !row.gift &&
+          !row.view_once &&
           isSealed(row) &&
           (!row.expires_at || Date.parse(row.expires_at) > this.tick())
         )
@@ -2735,8 +2778,7 @@ export class ChannelPage {
       const t = setInterval(() => {
         touch();
         // Another member might have just opened the app for the first time.
-        if (!this.keysReady() || this.status()?.peers.some((p) => p.needsDevice))
-          this.refreshMissingKeys();
+        this.refreshMissingKeys();
       }, 20_000);
       onCleanup(() => {
         clearInterval(t);
@@ -2787,6 +2829,9 @@ export class ChannelPage {
     this.clearPicked();
     this.channel.set(null);
     this.messages.set([]);
+    this.unwrapped.set(new Set());
+    this.othersEdits.set(new Map());
+    this.wrapMode.set('none');
     this.polls.set([]);
     this.reactions.set(new Map());
     this.lastReactionSeen = null;
@@ -2860,6 +2905,7 @@ export class ChannelPage {
       void this.refreshKeys();
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
+      void this.loadOthersEdits(page.map((m) => m.id));
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
@@ -2905,6 +2951,7 @@ export class ChannelPage {
       this.messages.update((list) => [...page.reverse(), ...list]);
       this.hasOlder.set(result.length === PAGE_SIZE && page.length > 0);
       void this.loadReactions(page.map((m) => m.id));
+      void this.loadOthersEdits(page.map((m) => m.id));
       // Keep the view where it was after prepending.
       afterNextRender(
         () => {
@@ -3062,6 +3109,9 @@ export class ChannelPage {
       if (pending) this.messages.update((list) => list.filter((x) => x !== pending));
       return;
     }
+    // The text changed: someone else may have edited it (shown as "edited by", not to its author).
+    const before = this.messages().find((x) => x.id === m.id);
+    if (before && before.body !== m.body) void this.loadOthersEdits([m.id]);
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -3391,7 +3441,21 @@ export class ChannelPage {
       this.notify.error(null, 'Chat keys changed. Review the recipients before sending again.');
       return;
     }
-    const body = this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
+    const picked = this.picked();
+    const wrap = picked.length && !this.pickedAudio() ? this.wrapMode() : 'none';
+    const viewOnce = wrap === 'hidden';
+    // Never silently turn a disappearing photo into a regular attachment.
+    if (viewOnce && this.timer()) {
+      this.notify.error(null, 'Turn off the self-destruct timer to send a disappearing photo.');
+      return;
+    }
+    if (viewOnce && this.pickedVideo()) {
+      this.notify.error(null, 'Remove the video to send a disappearing photo.');
+      return;
+    }
+    const body = viewOnce
+      ? ''
+      : this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
     const me = this.composerOwner();
     if (!channel || !me || !this.canSubmit() || !this.canPost() || channel.is_archived) return;
@@ -3401,7 +3465,6 @@ export class ChannelPage {
     }
     const session = this.chatSession();
     const clientId = crypto.randomUUID();
-    const picked = this.picked();
     const timer = this.timer();
     const replyTo = this.replyingTo()?.id ?? null;
     if (this.reviewed() !== reviewed) return;
@@ -3410,9 +3473,10 @@ export class ChannelPage {
       this.notify.error(null, 'The unsent message expired.');
       return;
     }
-    const snapshot = reviewed
-      ? undefined
-      : this.secure.submittedDraft(me, channel.id, this.form.controls.body.value);
+    const snapshot =
+      reviewed || viewOnce
+        ? undefined
+        : this.secure.submittedDraft(me, channel.id, this.form.controls.body.value);
     this.sealing.set(true);
     const active = () => !this.destroyRef.destroyed && session === this.chatSession();
     try {
@@ -3424,7 +3488,7 @@ export class ChannelPage {
         this.takeEmojiSize(body),
         timer,
         status,
-        { mentions, queueOffline: true },
+        { mentions, queueOffline: true, ...(viewOnce ? { viewOnce: true } : {}) },
       );
       const draftCiphertext = await snapshot;
       if (
@@ -3452,6 +3516,9 @@ export class ChannelPage {
         location: null,
         live_until: null,
         sealed_live_until: null,
+        view_once: viewOnce,
+        gift: wrap === 'gift',
+        opened_by: [],
         emoji_size: null,
         pinned_at: null,
         pinned_by: null,
@@ -3516,9 +3583,12 @@ export class ChannelPage {
       if (!active()) return;
       if (reviewed) this.timer.set(this.previousTimer);
       this.reviewed.set(null);
-      this.form.reset();
-      this.mentionIds.clear();
-      this.mentionQuery.set(null);
+      // A disappearing photo carries no caption. Preserve any text for the next send.
+      if (!viewOnce) {
+        this.form.reset();
+        this.mentionIds.clear();
+        this.mentionQuery.set(null);
+      } else if (reviewed) this.saveDraft();
       this.replyingTo.set(null);
       this.clearPicked();
       afterNextRender(() => this.autosize(), { injector: this.injector });
@@ -3848,6 +3918,7 @@ export class ChannelPage {
         return;
       if (row.expires_at && Date.parse(row.expires_at) <= chatNow()) throw new ChatRetryExpired();
       this.previousTimer = this.timer();
+      this.wrapMode.set(row.view_once ? 'hidden' : row.gift ? 'gift' : 'none');
       this.picked.set(
         media.map((item) => ({
           ...item,
@@ -3880,6 +3951,17 @@ export class ChannelPage {
         this.notify.error(null, 'Could not restore this message. Check chat keys.');
     } finally {
       if (!this.destroyRef.destroyed && session === this.chatSession()) this.sealing.set(false);
+    }
+  }
+
+  private async loadOthersEdits(ids: string[]): Promise<void> {
+    const session = this.chatSession();
+    try {
+      const found = await this.data.othersEdits(ids);
+      if (!found.size || session !== this.chatSession() || this.destroyRef.destroyed) return;
+      this.othersEdits.update((prev) => new Map([...prev, ...found]));
+    } catch (e) {
+      console.warn('Could not load edits', e);
     }
   }
 
@@ -4041,13 +4123,18 @@ export class ChannelPage {
     const user = m.kind === 'user';
     const locked = isEncryptedText(m.body);
     const opened = isSealed(m) ? this.openedMessage(m) : null;
-    const readable = user && !locked && (!isSealed(m) || !!opened);
+    const readable =
+      user &&
+      !locked &&
+      !m.view_once &&
+      (!m.gift || this.unwrapped().has(m.id)) &&
+      (!isSealed(m) || !!opened);
     const byUser = this.reactions().get(m.id);
     const data: MessageActionsData = {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
-      canCopy: !!this.copyText(m),
-      canForward: readable && !this.channel()?.is_archived && !m.expires_at,
+      canCopy: readable && !!this.copyText(m),
+      canForward: readable && !m.view_once && !this.channel()?.is_archived && !m.expires_at,
       canReply:
         !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
       canEdit:
@@ -4056,7 +4143,22 @@ export class ChannelPage {
         !m.location &&
         !opened?.location &&
         !this.channel()?.is_archived &&
-        (isSealed(m) ? !!opened?.audience && !opened.earlierKey : !this.channel()?.sealed_only),
+        !m.view_once &&
+        !!opened?.audience &&
+        !opened.earlierKey,
+      gift:
+        // Your own photos, or anyone's for admins.
+        (mine || this.club.isAdmin()) &&
+        user &&
+        !m.view_once &&
+        (m.gift ||
+          (isSealed(m)
+            ? opened?.files.some((f) => !f.mime.startsWith('audio/'))
+            : photosOf(m).some((p) => p.kind !== 'audio')))
+          ? m.gift
+            ? 'unwrap'
+            : 'wrap'
+          : null,
       canDelete: user && (mine || this.club.isAdmin()),
       pin:
         user && !this.channel()?.is_archived && !m.expires_at
@@ -4088,6 +4190,7 @@ export class ChannelPage {
         else if (a.type === 'forward') void this.forward(m);
         else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
+        else if (a.type === 'gift') void this.setGift(m, !m.gift);
       });
   }
 
@@ -4312,7 +4415,7 @@ export class ChannelPage {
     const { EditMessageDialog } = await import('./edit-message.dialog');
     if (!active()) return;
     const opened = this.openedMessage(m);
-    if (isSealed(m) ? !opened || opened.location || opened.earlierKey : this.channel()?.sealed_only)
+    if (!isSealed(m) || m.view_once || !opened?.audience || opened.location || opened.earlierKey)
       return;
     const ref = this.dialog.open<EditMessageDialog, EditData, Message>(EditMessageDialog, {
       data: {
@@ -4369,7 +4472,16 @@ export class ChannelPage {
       clubId = this.club.clubId(),
       me = this.composerOwner();
     const active = this.messageGuard(m);
-    if (!channel || !clubId || !me || !active() || m.expires_at || isEncryptedText(m.body)) return;
+    if (
+      !channel ||
+      !clubId ||
+      !me ||
+      !active() ||
+      m.view_once ||
+      m.expires_at ||
+      isEncryptedText(m.body)
+    )
+      return;
     const { ForwardDialog } = await import('./forward.dialog');
     if (!active()) return;
     const ref = this.dialog.open<ForwardDialog, ForwardData, ForwardTarget>(ForwardDialog, {
@@ -4533,31 +4645,6 @@ export class ChannelPage {
     }
   }
 
-  protected async continueLegacyLive(m: Row): Promise<void> {
-    const user = this.composerOwner();
-    const session = this.chatSession();
-    if (
-      !user ||
-      m.sender_id !== user ||
-      m.channel_id !== this.channelId() ||
-      this.sharingLocation()
-    )
-      return;
-    const active = () => session === this.chatSession() && this.composerOwner() === user;
-    this.sharingLocation.set(true);
-    try {
-      await currentPosition();
-      if (active()) {
-        const latest = this.messages().find((row) => row.id === m.id);
-        if (latest && !latest.deleted_at && !isSealed(latest)) this.live.start(latest);
-      }
-    } catch (e) {
-      if (active()) this.notify.error(null, locationError(e));
-    } finally {
-      this.sharingLocation.set(false);
-    }
-  }
-
   protected async stopLive(m: Row): Promise<void> {
     try {
       if (this.live.active()?.messageId === m.id) await this.live.stop();
@@ -4697,12 +4784,14 @@ export class ChannelPage {
     const p = this.picked()[index];
     if (p) URL.revokeObjectURL(p.url);
     this.picked.update((list) => list.filter((_, i) => i !== index));
+    if (!this.picked().length) this.wrapMode.set('none');
     this.endEmptyReview();
   }
 
   private clearPicked(): void {
     for (const p of this.picked()) URL.revokeObjectURL(p.url);
     this.picked.set([]);
+    this.wrapMode.set('none');
   }
 
   /** Broadcast presence only, never draft content. */
@@ -4738,6 +4827,88 @@ export class ChannelPage {
     for (const t of this.typingTimers.values()) clearTimeout(t);
     this.typingTimers.clear();
     this.typingIds.set([]);
+  }
+
+  protected toggleWrap(mode: 'hidden' | 'gift'): void {
+    if (this.sealing()) return;
+    this.wrapMode.update((w) => (w === mode ? 'none' : mode));
+  }
+
+  /** Opened already (by me), or my own hidden photo: nothing to open. */
+  protected hiddenDone(m: Row): boolean {
+    const me = this.myId();
+    return m.sender_id === me || (!!me && (m.opened_by ?? []).includes(me));
+  }
+
+  protected hiddenLabel(m: Row): string {
+    const me = this.myId();
+    const opened = m.opened_by ?? [];
+    if (m.sender_id === me) {
+      if (m.pending) return 'Sending…';
+      return opened.length
+        ? 'Opened by ' + opened.map((id) => this.nameOf(id)).join(', ')
+        : 'Not opened yet';
+    }
+    return me && opened.includes(me) ? 'Opened' : `Tap to view · ${HIDDEN_SECONDS} seconds`;
+  }
+
+  protected openHidden(m: Row): void {
+    const me = this.composerOwner();
+    const current = this.messageGuard(m);
+    if (!me || !m.view_once || this.hiddenDone(m) || m.pending || !current()) return;
+    const ref = openHiddenPhoto(this.dialog, async () => {
+      await Promise.resolve();
+      // Verify the signed attachment before using the single opening attempt.
+      const content = isSealed(m) ? await this.secure.open(me, m) : null;
+      if (!current() || ref.getState() !== MatDialogState.OPEN) return [];
+      const photos = await this.data.openHidden(m.id, me);
+      if (!current()) return [];
+      const latest = this.messages().find((row) => row.id === m.id);
+      if (latest && !this.hiddenDone(latest))
+        this.upsert({ ...latest, opened_by: [...latest.opened_by, me] });
+      if (ref.getState() !== MatDialogState.OPEN) return [];
+      const blobs = content
+        ? await Promise.all(content.files.map((file) => this.secure.download(me, file)))
+        : await Promise.all(photos.map((p) => this.data.hiddenPhotoBlob(p.path)));
+      if (!current() || blobs.some((blob) => !blob)) return [];
+      return blobs.map((blob) => URL.createObjectURL(blob!));
+    });
+    const guard = effect(
+      () => {
+        if (!current()) ref.close();
+      },
+      { injector: this.injector },
+    );
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    ref.afterClosed().subscribe(() => {
+      guard.destroy();
+      unregister();
+    });
+  }
+
+  protected unwrap(m: Row): void {
+    this.unwrapped.update((set) => new Set(set).add(m.id));
+  }
+
+  private async setGift(m: Row, gift: boolean): Promise<void> {
+    const user = this.composerOwner();
+    const current = this.messageGuard(m);
+    if (!user || !current()) return;
+    try {
+      await this.data.setGift(m.id, gift, user);
+      if (!current()) return;
+      const latest = this.messages().find((row) => row.id === m.id);
+      if (!latest) return;
+      this.unwrapped.update((ids) => {
+        const next = new Set(ids);
+        next.delete(m.id);
+        return next;
+      });
+      this.upsert({ ...latest, gift });
+      this.notify.success(gift ? 'Wrapped as a surprise' : 'Unwrapped');
+    } catch (e) {
+      if (current()) this.notify.error(e, 'Could not change it.');
+    }
   }
 
   // ------------------------------------------------------------- unread line, voice, edits, seen, scheduled
@@ -4798,7 +4969,10 @@ export class ChannelPage {
       body: opened?.text ?? m.body,
       active,
       encrypted: opened ? { row: m, user } : undefined,
-      editedAt: m.edited_at ?? m.created_at,
+      editedAt: [m.edited_at, this.othersEdits().get(m.id)?.at, m.created_at]
+        .filter((t): t is string => !!t)
+        .sort()
+        .pop()!,
     });
     const unregister = this.destroyRef.onDestroy(() => ref.close());
     await firstValueFrom(ref.afterClosed());
@@ -4934,6 +5108,7 @@ export class ChannelPage {
   protected quoteText(m: Row): string {
     if (m.deleted_at) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
+    if (m.view_once || m.gift) return '🎁 Surprise';
     if (isSealed(m)) {
       if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) return 'Message expired';
       if (!this.status()?.unlocked) return 'Encrypted message';
@@ -5017,11 +5192,12 @@ export class ChannelPage {
   }
 
   protected pinText(m: Message): string {
-    const text = isSealed(m)
-      ? this.quoteText(m)
-      : isEncryptedText(m.body)
-        ? 'Encrypted text'
-        : m.body.trim() || mediaPreview(m);
+    const text =
+      isSealed(m) || m.gift || m.view_once
+        ? this.quoteText(m)
+        : isEncryptedText(m.body)
+          ? 'Encrypted text'
+          : m.body.trim() || mediaPreview(m);
     const who = m.sender_id === this.myId() ? 'You' : this.nameOf(m.sender_id ?? '');
     return `${who}: ${text}`;
   }
@@ -5299,6 +5475,7 @@ function isTransientSendError(e: unknown): boolean {
 
 /** A short label for a message without text (pinned bar). */
 function mediaPreview(m: Message): string {
+  if (m.view_once || m.gift) return '🎁 Surprise';
   if (m.location) return m.live_until ? '📍 Live location' : '📍 Location';
   const kinds = photosOf(m).map((p) => p.kind ?? 'photo');
   if (kinds.includes('audio')) return '🎤 Voice message';

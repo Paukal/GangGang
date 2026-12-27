@@ -33,6 +33,9 @@ function pin(id = 'live-share'): Message {
     sealed_live_until: new Date(now.getTime() + 60_000).toISOString(),
     mentions: [],
     photos: [],
+    gift: false,
+    view_once: false,
+    opened_by: [],
     pinned_at: null,
     pinned_by: null,
     reply_to: null,
@@ -118,20 +121,15 @@ describe('legacy live location', () => {
     },
   );
 
-  it('resumes when the tab remembers the legacy share it chose to transmit', async () => {
-    const { service, row, data, reportPosition, geolocation } = setup(legacyPin());
+  it('never sends plaintext coordinates, even with a remembered legacy share', async () => {
+    const { service, row, data, geolocation } = setup(legacyPin());
     sessionStorage.setItem(resumeKey, row.id);
     await service.resume(owner);
     TestBed.tick();
-
-    expect(geolocation.watchPosition).toHaveBeenCalledOnce();
-    await reportPosition();
-    expect(data.updateLiveLocation).toHaveBeenCalledExactlyOnceWith(
-      owner,
-      row.id,
-      location,
-      expect.any(Function),
-    );
+    service.start(row);
+    expect(service.active()).toBeNull();
+    expect(geolocation.watchPosition).not.toHaveBeenCalled();
+    expect(data.updateLiveLocation).not.toHaveBeenCalled();
   });
 
   it('discards pending resumption if the same account has since started a different session', async () => {
@@ -145,22 +143,6 @@ describe('legacy live location', () => {
     await resume;
 
     expect(geolocation.watchPosition).not.toHaveBeenCalled();
-  });
-
-  it('remembers explicit continuation and stops on a permanent server rejection', async () => {
-    const { service, row, data, reportPosition, geolocation } = setup(legacyPin());
-    TestBed.tick();
-    service.start(row);
-    expect(sessionStorage.getItem(resumeKey)).toBe(row.id);
-
-    data.updateLiveLocation.mockRejectedValueOnce({ code: 'P0001' });
-    await reportPosition();
-
-    expect(service.active()).toBeNull();
-    expect(sessionStorage.getItem(resumeKey)).toBeNull();
-    expect(geolocation.clearWatch).toHaveBeenCalledExactlyOnceWith(1);
-    await reportPosition();
-    expect(data.updateLiveLocation).toHaveBeenCalledOnce();
   });
 });
 

@@ -2,7 +2,8 @@
 // PostgREST. The database treats the backup and envelope as opaque fixtures.
 // Web tests cover opening real messages and recovering the signing keys.
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { registration } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 
 const url = process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321';
@@ -25,25 +26,25 @@ async function login(name) {
   return { client, id: data.user.id };
 }
 
-function registration() {
-  const publicKey = () =>
-    generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({
-      format: 'jwk',
-    });
-  const secret = randomBytes(32).toString('base64url');
-  return {
-    secret,
-    args: {
-      p_keys: { enc: publicKey(), sig: publicKey() },
-      p_backup: 'header..abcdefghijklmnop.ciphertext.abcdefghijklmnopqrstuv',
-      p_rotation_hash: createHash('sha256').update(secret).digest('hex'),
-    },
-  };
-}
-
 const { client: admin } = await login('admin');
-const { client: sender, id } = await login('aiste');
-const { client: peer, id: peerId } = await login('tomas');
+// Earlier chat suites have already enrolled the demo accounts.
+async function join() {
+  const client = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: invite } = await admin
+    .rpc('create_invitation', { p_club_id: club, p_name: 'Chat fixture' })
+    .throwOnError();
+  const { data, error } = await client.auth.signUp({
+    email: 'chat-' + randomUUID() + '@example.com',
+    password: 'password123',
+  });
+  assert.ifError(error);
+  await client.rpc('accept_invitation_token', { p_token: invite.token }).throwOnError();
+  return { client, id: data.user.id };
+}
+const { client: sender, id } = await join();
+const { client: peer, id: peerId } = await join();
 const { data: group } = await sender
   .from('chat_channels')
   .select('id')
@@ -138,18 +139,19 @@ await sender.rpc('chat_key_set', { ...next, p_rotation_secret: first.secret }).t
 assert.deepEqual((await roster(group))[id], next.p_keys);
 console.log('ok   Key replacement needs proof from the previous registration');
 
-assert.equal((await mode(sender, true)).error?.code, '42501');
+assert.equal((await mode(sender, false)).error?.code, 'PGRST202');
 const { data: current } = await admin
   .from('chat_channels')
   .select('sealed_only')
   .eq('id', group.id)
   .single()
   .throwOnError();
-assert.equal(current.sealed_only, false);
-try {
-  assert.equal((await mode(admin, true).throwOnError()).data, true);
-  await send(group, await roster(group)).throwOnError();
-} finally {
-  assert.equal((await mode(admin, false).throwOnError()).data, false);
+assert.equal(current.sealed_only, true);
+assert.equal(dm.sealed_only, true);
+assert.equal((await mode(admin, false)).error?.code, 'PGRST202');
+for (const room of [group, dm]) {
+  const { error } = await sender.rpc('send_message', { p_channel_id: room.id, p_body: 'legacy' });
+  assert.equal(error?.code, '42501');
+  await send(room, await roster(room)).throwOnError();
 }
-console.log('ok   Group encryption requirement is explicit, reversible and admin-only');
+console.log('ok   Direct and group chats require encrypted messages automatically, even for admins');

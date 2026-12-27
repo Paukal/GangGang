@@ -5,7 +5,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { NotifyService } from '../../core/notify.service';
-import { ChatData, type Message } from './chat.data';
+import type { Message } from './chat.data';
 import { containsChatKey, isEncryptedText } from './encrypted-text';
 import { SealedChatService, isSealed } from './sealed-chat.service';
 
@@ -36,11 +36,7 @@ export interface EditData {
           (ngModelChange)="text.set($event)"
         ></textarea>
       </mat-form-field>
-      @if (encrypted) {
-        <p>Only original recipients still in the chat can read this edit.</p>
-      } @else {
-        <p>This earlier message and its edit history are unencrypted.</p>
-      }
+      <p>Only original recipients still in the chat can read this edit.</p>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button mat-dialog-close [disabled]="saving()">Cancel</button>
@@ -49,18 +45,16 @@ export interface EditData {
         (click)="save()"
         [disabled]="saving() || (!text().trim() && !data.hasFiles) || text().trim() === data.body"
       >
-        {{ encrypted ? 'Save edit' : 'Save unencrypted edit' }}
+        Save edit
       </button>
     </mat-dialog-actions>
   `,
 })
 export class EditMessageDialog {
   protected readonly data = inject<EditData>(MAT_DIALOG_DATA);
-  protected readonly encrypted = isSealed(this.data.row);
   protected readonly text = signal(this.data.body);
   protected readonly saving = signal(false);
   private readonly ref = inject(MatDialogRef<EditMessageDialog, Message>);
-  private readonly chat = inject(ChatData);
   private readonly secure = inject(SealedChatService);
   private readonly notify = inject(NotifyService);
   constructor() {
@@ -72,7 +66,15 @@ export class EditMessageDialog {
   protected async save() {
     const { user, row, active } = this.data;
     const body = this.text().trim();
-    if (!active() || this.saving() || (!body && !this.data.hasFiles)) return;
+    if (
+      !isSealed(row) ||
+      row.view_once ||
+      user !== row.sender_id ||
+      !active() ||
+      this.saving() ||
+      (!body && !this.data.hasFiles)
+    )
+      return;
     if (containsChatKey(body) || isEncryptedText(body)) {
       this.notify.error(null, 'Keep recovery codes and keys outside chat.');
       return;
@@ -80,9 +82,7 @@ export class EditMessageDialog {
     this.saving.set(true);
     this.ref.disableClose = true;
     try {
-      const updated = this.encrypted
-        ? await this.secure.revise(user, row, body, active)
-        : await this.chat.edit(user, row.id, body);
+      const updated = await this.secure.revise(user, row, body, active);
       if (active()) this.ref.close(updated);
     } catch (e) {
       if (active())

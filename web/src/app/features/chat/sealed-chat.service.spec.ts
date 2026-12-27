@@ -658,3 +658,60 @@ it('stops waiting for an upload without preparing a message or caching the file'
     vi.useRealTimers();
   }
 });
+
+it('keeps disappearing media sealed and verifies its opening policy before display', async () => {
+  const { service, verify, b, write, download } = await setup();
+  await verify(b.keys);
+  const photo = {
+    blob: new Blob(['disappearing bytes'], { type: 'image/jpeg' }),
+    width: 2,
+    height: 2,
+    ext: 'jpg' as const,
+  };
+  const payload = await service.encrypt(
+    binding,
+    '',
+    [{ photo }],
+    null,
+    null,
+    await service.inspect(alice, room),
+    { viewOnce: true },
+  );
+  const row = { ...sentRow(payload), view_once: true };
+  await service.deliver(row);
+  expect(write).toHaveBeenCalledWith(
+    'send_sealed_message',
+    expect.objectContaining({
+      p_visual: true,
+      p_gift: false,
+      p_view_once: true,
+      p_envelope: payload.sealed,
+      p_paths: payload.paths,
+    }),
+  );
+  expect(JSON.stringify(write.mock.calls)).not.toContain('disappearing bytes');
+  await expect(service.open(alice, { ...row, view_once: false })).rejects.toThrow(
+    'Photo policy changed',
+  );
+  await expect(service.open(alice, row)).resolves.toMatchObject({ viewOnce: true, text: '' });
+  expect(download).not.toHaveBeenCalled();
+});
+
+it('rejects attempts to deliver an unsealed message or an expired request', async () => {
+  const { service, write } = await setup();
+  const payload = await service.encrypt(
+    binding,
+    'temporary',
+    [],
+    null,
+    60,
+    await service.inspect(alice, room),
+  );
+  await expect(service.deliver({ ...sentRow(payload), payload: {}, body: 'text' })).rejects.toThrow(
+    'Expected encrypted message',
+  );
+  await expect(service.deliver(sentRow({ ...payload, deadline: Date.now() - 1 }))).rejects.toThrow(
+    'Retry expired',
+  );
+  expect(write).not.toHaveBeenCalled();
+});

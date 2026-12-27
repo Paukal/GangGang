@@ -23,16 +23,12 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { hasLegacyOutbox } from './chat-storage';
-import type { Channel } from './chat.data';
-import { ChannelEncryptionSettings } from './channel-encryption-settings';
 import { RecoveryKeyChanged, SealedChatService, type KeyStatus } from './sealed-chat.service';
 
 export interface ChatKeysData {
   user: string;
   /** Outside a chat, only show the recovery reminder for this browser. */
   channel: string | null;
-  details?: Channel;
-  modeChanged?: (required: boolean) => void;
   nameOf?: (user: string) => string;
   active: () => boolean;
 }
@@ -40,7 +36,6 @@ export interface ChatKeysData {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    ChannelEncryptionSettings,
     MatButtonModule,
     MatCheckboxModule,
     MatDialogModule,
@@ -239,14 +234,6 @@ export interface ChatKeysData {
       } @else if (busy()) {
         <p role="status">Loading chat keys…</p>
       }
-      @if (!prepared() && details(); as channel) {
-        <app-channel-encryption-settings
-          [channel]="channel"
-          [disabled]="keysBusy()"
-          (modeChanged)="saveMode($event)"
-          (busyChanged)="setModeBusy($event)"
-        />
-      }
       @if (hasLocalKeys() && !prepared()) {
         <button
           mat-button
@@ -323,10 +310,7 @@ export class ChatKeysDialog {
 
   protected readonly status = signal<KeyStatus | null>(null);
   protected readonly hasLocalKeys = signal(false);
-  protected readonly details = signal(this.data.details);
-  protected readonly keysBusy = signal(false);
-  private readonly modeBusy = signal(false);
-  protected readonly busy = computed(() => this.keysBusy() || this.modeBusy());
+  protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly prepared = signal<{
     code: string;
@@ -531,18 +515,6 @@ export class ChatKeysDialog {
     }
   }
 
-  protected saveMode(required: boolean): void {
-    if (!this.active()) return;
-    this.details.update((channel) => (channel ? { ...channel, sealed_only: required } : channel));
-    this.data.modeChanged?.(required);
-  }
-
-  protected setModeBusy(busy: boolean): void {
-    if (busy) this.hideRecovery();
-    this.modeBusy.set(busy);
-    this.ref.disableClose = this.busy();
-  }
-
   protected hideRecovery(): void {
     this.disclosure.set(null);
     this.recoverySaved.set(false);
@@ -585,7 +557,7 @@ export class ChatKeysDialog {
   private async perform(operation: () => Promise<void>, error: string): Promise<void> {
     if (this.busy() || !this.active()) return;
     this.hideRecovery();
-    this.keysBusy.set(true);
+    this.busy.set(true);
     this.error.set('');
     this.ref.disableClose = true;
     try {
@@ -598,7 +570,7 @@ export class ChatKeysDialog {
             : error,
         );
     } finally {
-      this.keysBusy.set(false);
+      this.busy.set(false);
       this.ref.disableClose = this.busy();
     }
   }

@@ -25,6 +25,8 @@ export interface MessageActionsData {
   canReply?: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  /** Admin: wrap this photo message as a present, or unwrap it. */
+  gift?: 'wrap' | 'unwrap' | null;
   /** Offer "Pin" or "Unpin" (null: neither). */
   pin?: 'pin' | 'unpin' | null;
   /** Who reacted with what (names already resolved). */
@@ -38,7 +40,8 @@ export type MessageAction =
   | { type: 'forward' }
   | { type: 'edit' }
   | { type: 'delete' }
-  | { type: 'pin' };
+  | { type: 'pin' }
+  | { type: 'gift' };
 
 /** Long-press / hover sheet for a chat message: react, copy, edit, delete. */
 @Component({
@@ -109,7 +112,8 @@ export type MessageAction =
         data.canForward ||
         data.canEdit ||
         data.canDelete ||
-        data.pin
+        data.pin ||
+        data.gift
       ) {
         <mat-action-list>
           @if (data.canReply) {
@@ -142,6 +146,14 @@ export type MessageAction =
             <button mat-list-item type="button" (click)="done({ type: 'edit' })">
               <mat-icon matListItemIcon>edit</mat-icon>
               <span matListItemTitle>Edit</span>
+            </button>
+          }
+          @if (data.gift) {
+            <button mat-list-item type="button" (click)="done({ type: 'gift' })">
+              <mat-icon matListItemIcon>redeem</mat-icon>
+              <span matListItemTitle>
+                {{ data.gift === 'wrap' ? 'Wrap as a surprise' : 'Unwrap the surprise' }}
+              </span>
             </button>
           }
           @if (data.canDelete) {

@@ -3,7 +3,7 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { vi } from 'vitest';
 import { SUPABASE } from '../../core/supabase';
-import { ChatData, ChatRetryExpired, ChatSessionChanged } from './chat.data';
+import { ChatData, ChatSessionChanged } from './chat.data';
 
 // Use the installed SDK including its asynchronous auth lookup, with a local fetch stand-in.
 function setup() {
@@ -32,17 +32,10 @@ function setup() {
 describe('chat send identity', () => {
   it('refuses to submit the old account’s messages after a cross-tab account switch', async () => {
     const { chat, requests } = setup();
-    await expect(chat.send('alice', 'room', 'queued', 'id')).rejects.toBeInstanceOf(
-      ChatSessionChanged,
-    );
-    await expect(chat.sendBigEmoji('alice', 'room', '🙂', 2, 'id')).rejects.toBeInstanceOf(
-      ChatSessionChanged,
-    );
-    await expect(
-      chat.sendLocation('alice', 'room', { lat: 0, lng: 0, acc: 0 }, null, 'id'),
-    ).rejects.toBeInstanceOf(ChatSessionChanged);
+    await expect(chat.senderAuthorization('alice')).rejects.toBeInstanceOf(ChatSessionChanged);
     await expect(chat.clearChannel('room', 'alice')).rejects.toBeInstanceOf(ChatSessionChanged);
-    await expect(chat.edit('alice', 'id', 'edited')).rejects.toBeInstanceOf(ChatSessionChanged);
+    await expect(chat.openHidden('id', 'alice')).rejects.toBeInstanceOf(ChatSessionChanged);
+    await expect(chat.setGift('id', true, 'alice')).rejects.toBeInstanceOf(ChatSessionChanged);
     expect(requests).toHaveLength(0);
   });
 
@@ -60,52 +53,21 @@ describe('chat send identity', () => {
   it('keeps the original sender when auth changes between the check and fetch', async () => {
     const { chat, requests, getSession, session } = setup();
     getSession.mockResolvedValueOnce(session('alice'));
-    await chat.send('alice', 'room', 'queued', 'id');
+    await chat.openHidden('id', 'alice');
     expect(getSession.mock.calls.length).toBeGreaterThan(1);
     expect(requests[0].get('Authorization')).toBe('Bearer alice-test-token');
-    await chat.send('bob', 'room', 'next', 'id-2');
+    await chat.setGift('id-2', true, 'bob');
     expect(requests[1].get('Authorization')).toBe('Bearer bob-test-token');
   });
 
-  it('does not send if the deadline passes during authorization', async () => {
-    const { chat, getSession, session, requests } = setup();
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
-    try {
-      getSession.mockImplementationOnce(async () => {
-        clock.mockReturnValue(61000);
-        return session('bob');
-      });
-      await expect(
-        chat.send('bob', 'room', 'temporary', 'id', [], [], false, null, 60, 61000),
-      ).rejects.toBeInstanceOf(ChatRetryExpired);
-      expect(requests).toHaveLength(0);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it('sends a fixed deadline to the new RPC while ordinary text uses the old one', async () => {
+  it('sends only attachment IDs and presentation options to the surprise RPCs', async () => {
     const { chat, calls } = setup();
-    const deadline = Date.now() + 60000;
-    await chat.send('bob', 'room', 'temporary', 'id', [], [], false, null, 60, deadline);
-    await chat.send('bob', 'room', 'ordinary', 'id-2');
-    expect(calls[0].url).toMatch(/rpc\/send_message_before$/);
-    expect(calls[0].args).toMatchObject({
-      p_deadline: new Date(deadline).toISOString(),
-      p_expires_in: 60,
-    });
-    expect(calls[1].url).toMatch(/rpc\/send_message$/);
-    expect(calls[1].args).not.toHaveProperty('p_deadline');
-  });
-
-  it('keeps pasted chat keys out of search, edits and ordinary messages', async () => {
-    const { chat, requests } = setup();
-    const key = 'here is my ggkey1.' + 'a'.repeat(43);
-    await expect(chat.search('club', key)).resolves.toEqual([]);
-    await expect(chat.search('club', key.slice(0, -2))).resolves.toEqual([]);
-    await expect(chat.send('bob', 'room', key, 'id')).rejects.toThrow('Share keys outside');
-    await expect(chat.edit('bob', 'id', key)).rejects.toThrow('Share keys outside');
-    expect(requests).toHaveLength(0);
+    await chat.openHidden('first', 'bob');
+    await chat.setGift('second', true, 'bob');
+    expect(calls.map((call) => call.args)).toEqual([
+      { p_message_id: 'first' },
+      { p_message_id: 'second', p_gift: true },
+    ]);
   });
 });
 
@@ -211,6 +173,8 @@ it('uses separate media and pagination filters on the same query', async () => {
   const before = { created_at: '2026-01-01T00:00:00.000Z', id: 'm' };
   await chat.channelMediaMessages('room', 30, before);
   const query = requests[0].searchParams;
+  expect(query.get('gift')).toBe('eq.false');
+  expect(query.get('view_once')).toBe('eq.false');
   expect(query.getAll('or')).toEqual([
     '(photos.neq.[],payload->paths->>0.not.is.null)',
     `(created_at.lt.${before.created_at},and(created_at.eq.${before.created_at},id.lt.${before.id}))`,

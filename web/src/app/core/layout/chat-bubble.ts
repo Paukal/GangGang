@@ -456,11 +456,13 @@ export class ChatBubble {
       if (!untracked(() => this.showBubble())) return;
       const text = isEncryptedText(m.body)
         ? 'Encrypted text'
-        : m.media === 'location'
-          ? '📍 Location'
-          : m.media === 'audio'
-            ? '🎤 Voice message'
-            : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+        : m.media === 'gift'
+          ? '🎁 Surprise'
+          : m.media === 'location'
+            ? '📍 Location'
+            : m.media === 'audio'
+              ? '🎤 Voice message'
+              : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
       this.toast.set({ text: `${m.sender_first_name ?? 'Someone'}: ${text}`, at: m.created_at });
       clearTimeout(this.toastTimer);
       this.toastTimer = setTimeout(() => this.toast.set(null), 5000);

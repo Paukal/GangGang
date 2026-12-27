@@ -63,6 +63,7 @@ async function setup(expires?: string, page?: Promise<unknown[]>, clearsMessages
     user,
     close,
     download,
+    open,
     display,
     changes,
     messageLifetimes,
@@ -207,4 +208,17 @@ it('closes a photo after a bulk clear while the gallery stays open', async () =>
     revoke.mockRestore();
     visibility.mockRestore();
   }
+});
+
+it('never opens or downloads wrapped and disappearing photos from the gallery', async () => {
+  const page = Promise.resolve([
+    { ...legacy, view_once: true },
+    { ...encrypted, view_once: true },
+    { ...encrypted, gift: true },
+  ]);
+  const { dialog, open, download } = await setup(undefined, page);
+  await vi.waitFor(() => expect(dialog['loading']()).toBe(false));
+  expect(dialog['photos']()).toEqual([]);
+  expect(open).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
 });

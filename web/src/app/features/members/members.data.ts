@@ -102,6 +102,27 @@ export class MembersData {
     return data as unknown as MemberDetail | null;
   }
 
+  /** Admins: whether this member's channel photos always arrive as presents. */
+  async giftPhotos(clubId: string, userId: string): Promise<boolean> {
+    const { data, error } = await this.supabase
+      .from('gift_photo_members')
+      .select('user_id')
+      .eq('club_id', clubId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    return !!data;
+  }
+
+  async setGiftPhotos(clubId: string, userId: string, on: boolean): Promise<void> {
+    const { error } = await this.supabase.rpc('set_member_gift_photos', {
+      p_club_id: clubId,
+      p_user_id: userId,
+      p_on: on,
+    });
+    if (error) throw error;
+  }
+
   /** Anyone in the club can set or clear (null/blank) anyone's nickname. */
   async setNickname(userId: string, nickname: string | null): Promise<void> {
     const { error } = await this.supabase.rpc('set_nickname', {

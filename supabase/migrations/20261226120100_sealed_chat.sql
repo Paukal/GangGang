@@ -176,32 +176,10 @@ begin
 end;
 $$;
 
--- Admins explicitly choose whether to require encrypted posts in each group.
+-- No client permission to turn off protection. The last migration closes
+-- admission for legacy writes after all encrypted RPCs have been installed.
 alter table public.chat_channels add column sealed_only boolean not null default false;
 grant select (sealed_only) on public.chat_channels to authenticated;
-
-create function public.set_channel_sealed_only(p_channel_id uuid, p_sealed_only boolean)
-returns boolean language plpgsql security definer set search_path = '' as $$
-declare
-  v_channel_id uuid;
-begin
-  if p_sealed_only is null then
-    raise exception 'Choose whether to require encrypted posts' using errcode = '22023';
-  end if;
-  select c.id into v_channel_id
-    from public.chat_channels c
-    join public.club_members m on m.club_id = c.club_id and m.user_id = auth.uid()
-   where c.id = p_channel_id and c.kind <> 'direct' and m.status = 'active' and m.role = 'admin'
-     and (c.expires_at is null or c.expires_at > statement_timestamp())
-   for no key update of c for share of m;
-  if v_channel_id is null then
-    raise exception 'Only club admins can change group encryption settings' using errcode = '42501';
-  end if;
-  update public.chat_channels set sealed_only = p_sealed_only
-   where id = v_channel_id and sealed_only is distinct from p_sealed_only;
-  return p_sealed_only;
-end;
-$$;
 
 -- Old schedulers store plaintext. Serialize admission with encryption policy changes.
 -- At delivery, message_write also checks the lock for previously queued messages.
@@ -256,6 +234,10 @@ begin
     select 1 from public.chat_messages m join public.chat_channels c on c.id = m.channel_id
     where m.client_id = v_client and m.channel_id = v_channel and m.deleted_at is null
       and m.payload ? 'sealed' and (m.payload->'paths') ? p_name
+      and (not m.view_once or m.sender_id = auth.uid() or exists (
+        select 1 from public.chat_hidden_views v where v.message_id = m.id
+          and v.user_id = auth.uid() and v.opened_at > statement_timestamp() - interval '2 minutes'
+      ))
       and (m.expires_at is null or m.expires_at > statement_timestamp())
       and (c.kind <> 'direct' or m.created_at > statement_timestamp() - interval '24 hours')
   );
@@ -267,27 +249,8 @@ create policy "sealed upload to sender folder" on storage.objects for insert to 
 create policy "sealed files of visible messages" on storage.objects for select to authenticated
   using (bucket_id = 'chat-sealed' and public.can_access_chat_sealed(name, false));
 
--- Keep old attachments readable. Lock against policy changes while authorizing writes.
-create or replace function public.can_access_chat_photo(p_name text, p_write boolean)
-returns boolean language plpgsql security definer set search_path = '' as $$
-declare
-  v_parts text[] := storage.foldername(p_name);
-  v_channel public.chat_channels;
-begin
-  if coalesce(array_length(v_parts, 1), 0) < 3 then
-    return false;
-  end if;
-  if p_write then
-    select * into v_channel from public.chat_channels c
-      where c.id::text = v_parts[2] and c.club_id::text = v_parts[1] for share;
-  else
-    select * into v_channel from public.chat_channels c
-      where c.id::text = v_parts[2] and c.club_id::text = v_parts[1];
-  end if;
-  return v_channel.id is not null and public.can_see_channel(v_channel.id)
-    and (not p_write or (v_parts[3] = auth.uid()::text and not v_channel.is_archived and not v_channel.sealed_only));
-end;
-$$;
+-- Keep 8.6's hidden-photo storage checks until legacy_chat_lifecycle
+-- adds reference, deletion and expiry checks.
 
 -- The existing send_message_before path owns timers, replies, read state, pushes
 -- and idempotency. Pass the request to its INSERT in transaction-local state, as
@@ -328,15 +291,6 @@ begin
   if v_request is null then
     select * into v_channel from public.chat_channels where id = new.channel_id for share;
     if v_channel.sealed_only then
-      -- A live share already in progress can finish. No text, media or new
-      -- shared locations are admitted by this exception.
-      if tg_op = 'UPDATE' and old.sender_id = auth.uid()
-         and old.location is not null and old.live_until > clock_timestamp()
-         and (to_jsonb(old) - 'location' - 'updated_at') = (to_jsonb(new) - 'location' - 'updated_at')
-         and not v_channel.is_archived
-         and exists (select 1 from chat_private.recipients(new.channel_id) where user_id = auth.uid()) then
-        return new;
-      end if;
       raise exception 'Encrypted messages required' using errcode = '42501';
     end if;
     return new;
@@ -408,6 +362,21 @@ begin
   new.payload := jsonb_build_object('sealed', v_request->'sealed', 'paths', v_request->'paths',
                                     'sender_sig', v_roster->(new.sender_id::text)->'sig',
                                     'reply_to', new.reply_to);
+  -- The file name and the presentation flags are routing metadata. The
+  -- actual attachment type, keys, caption and dimensions stay encrypted.
+  if (v_request->>'visual')::boolean then
+    new.payload := new.payload || '{"visual":true}'::jsonb;
+    new.view_once := (v_request->>'view_once')::boolean;
+    if new.view_once then
+      new.expires_at := now() + interval '7 days';
+    elsif (v_request->>'gift')::boolean then
+      new.gift := true;
+      new.payload := new.payload || '{"requested_gift":true}'::jsonb;
+    elsif v_channel.kind <> 'direct' then
+      new.gift := exists (select 1 from public.gift_photo_members g
+                           where g.club_id = new.club_id and g.user_id = new.sender_id);
+    end if;
+  end if;
   return new;
 end;
 $$;
@@ -417,7 +386,8 @@ create trigger chat_messages_sealed before insert or update of body, edited_at, 
 create function public.send_sealed_message(
   p_channel_id uuid, p_client_id uuid, p_envelope text, p_roster jsonb, p_deadline timestamptz,
   p_reply_to uuid default null, p_expires_in integer default null, p_paths text[] default '{}',
-  p_mentions uuid[] default '{}', p_live_minutes integer default null
+  p_mentions uuid[] default '{}', p_live_minutes integer default null,
+  p_view_once boolean default false, p_gift boolean default false, p_visual boolean default false
 )
 returns public.chat_messages language plpgsql security definer set search_path = '' as $$
 declare
@@ -425,6 +395,10 @@ declare
 begin
   if p_client_id is null or p_envelope is null or octet_length(p_envelope) > 524288
      or p_paths is null or cardinality(p_paths) > 2
+     or p_view_once is null or p_gift is null or p_visual is null
+     or (p_visual and cardinality(p_paths) = 0)
+     or ((p_view_once or p_gift) and not p_visual)
+     or (p_view_once and (p_gift or p_expires_in is not null))
      or cardinality(p_mentions) > 20
      or (p_live_minutes is not null and (p_live_minutes not in (15,60)
           or cardinality(p_paths) > 0 or p_expires_in is not null)) then
@@ -453,7 +427,8 @@ begin
     end if;
   end if;
   perform set_config('gg.sealed_request', jsonb_build_object(
-    'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster, 'minutes', p_live_minutes)::text, true);
+    'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster, 'minutes', p_live_minutes,
+    'view_once', p_view_once, 'gift', p_gift, 'visual', p_visual)::text, true);
   v_msg := public.send_message_before(p_deadline, p_channel_id, 'Encrypted message', p_client_id,
     '[]', p_mentions, false, p_reply_to, p_expires_in);
   perform set_config('gg.sealed_request', '', true);
@@ -463,6 +438,9 @@ begin
   if v_msg.channel_id is distinct from p_channel_id or v_msg.client_id is distinct from p_client_id
      or v_msg.sender_id is distinct from auth.uid()
      or v_msg.payload->'paths' is distinct from to_jsonb(p_paths)
+     or v_msg.view_once is distinct from p_view_once
+     or (v_msg.payload ? 'visual') is distinct from p_visual
+     or (v_msg.payload ? 'requested_gift') is distinct from p_gift
      or v_msg.payload->'reply_to' is distinct from coalesce(to_jsonb(p_reply_to), 'null'::jsonb)
      or (v_msg.sealed_live_until is null) <> (p_live_minutes is null)
      -- Edits may race a retry of the original send. Never restore an old version.
@@ -515,7 +493,7 @@ begin
    where id = p_message_id and sender_id = auth.uid() and channel_id = v_channel.id
      and kind = 'user' and deleted_at is null and payload ? 'sealed' for update;
   v_now := clock_timestamp();
-  if v_msg.id is null or (v_msg.expires_at is not null and v_msg.expires_at <= v_now)
+  if v_msg.id is null or v_msg.view_once or (v_msg.expires_at is not null and v_msg.expires_at <= v_now)
      or p_live <> (v_msg.sealed_live_until is not null) or (p_live and v_msg.sealed_live_until <= v_now)
      or v_msg.payload->'sender_sig' is distinct from p_roster->(auth.uid()::text)->'sig' then
     raise exception 'Message not available' using errcode = '42501';
@@ -653,16 +631,14 @@ revoke all on all functions in schema chat_private from public, anon, authentica
 revoke all on function public.run_cleanup() from public, anon, authenticated;
 revoke all on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
-  public.set_channel_sealed_only(uuid, boolean),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean),
   public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)
 from public, anon;
 grant execute on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
-  public.set_channel_sealed_only(uuid, boolean),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean),
   public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)

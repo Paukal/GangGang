@@ -182,7 +182,7 @@ begin
     select * into v_channel from public.chat_channels c
       where c.id::text = v_parts[2] and c.club_id::text = v_parts[1];
   end if;
-  if v_channel.id is null or not public.can_see_channel(v_channel.id)
+  if v_channel.id is null or not coalesce(public.can_see_channel(v_channel.id), false)
      or v_channel.expires_at <= statement_timestamp() then return false; end if;
   if p_write then
     return v_parts[3] = auth.uid()::text and not v_channel.is_archived and not v_channel.sealed_only;
@@ -193,6 +193,10 @@ begin
        and (m.expires_at is null or m.expires_at > statement_timestamp())
        and (v_channel.kind <> 'direct' or m.created_at > statement_timestamp() - interval '24 hours')
        and m.photos @> jsonb_build_array(jsonb_build_object('path', p_name))
+       and (not m.view_once or m.sender_id = auth.uid() or exists (
+         select 1 from public.chat_hidden_views v where v.message_id = m.id
+           and v.user_id = auth.uid() and v.opened_at > statement_timestamp() - interval '2 minutes'
+       ))
   );
 end;
 $$;
