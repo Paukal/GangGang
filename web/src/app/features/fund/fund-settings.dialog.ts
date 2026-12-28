@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -45,7 +45,7 @@ export interface FundSettingsData {
         </mat-form-field>
       </mat-dialog-content>
       <mat-dialog-actions align="end">
-        <button mat-button type="button" mat-dialog-close>Cancel</button>
+        <button mat-button type="button" mat-dialog-close [disabled]="busy()">Cancel</button>
         <button mat-flat-button type="submit" [disabled]="busy()">Save</button>
       </mat-dialog-actions>
     </form>
@@ -65,6 +65,16 @@ export class FundSettingsDialog {
   private readonly ref = inject(MatDialogRef<FundSettingsDialog>);
   private readonly api = inject(FundData);
   private readonly notify = inject(NotifyService);
+  private readonly session = this.api.session(inject(DestroyRef));
+  private closing = false;
+
+  constructor() {
+    this.ref.beforeClosed().subscribe(() => (this.closing = true));
+  }
+
+  private current(): boolean {
+    return !this.closing && this.session.current();
+  }
   protected readonly busy = signal(false);
 
   protected readonly form = inject(NonNullableFormBuilder).group({
@@ -76,6 +86,7 @@ export class FundSettingsDialog {
   });
 
   protected async save(): Promise<void> {
+    if (!this.current() || this.busy()) return;
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
@@ -87,13 +98,32 @@ export class FundSettingsDialog {
       return;
     }
     this.busy.set(true);
+    this.ref.disableClose = true;
     try {
-      await this.api.saveSettings(this.data.clubId, v.iban, v.recipient, monthly);
+      await this.api.saveSettings(
+        this.data.clubId,
+        v.iban,
+        v.recipient,
+        monthly,
+        this.data.current?.updated_at ?? null,
+        this.session,
+      );
+      if (!this.current()) return;
       this.notify.success('Fund settings saved');
       this.ref.close(true);
     } catch (e) {
-      this.notify.error(e, 'Could not save the settings.');
+      if (!this.current()) return;
+      if ((e as { code?: string } | null)?.code === 'P7502') {
+        this.notify.error(
+          null,
+          'Someone changed the fund settings. Reopen them to see the latest details.',
+        );
+        this.ref.close(true);
+      } else {
+        this.notify.error(e, 'Could not save the settings.');
+      }
     } finally {
+      this.ref.disableClose = false;
       this.busy.set(false);
     }
   }

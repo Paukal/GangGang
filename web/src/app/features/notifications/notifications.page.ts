@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
@@ -10,6 +11,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { formatClubInstant, localDate } from '../../shared/time/club-time';
 import { PageState } from '../../shared/ui/page-state';
@@ -214,9 +216,14 @@ export class NotificationsPage {
   private readonly data = inject(NotificationsData);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
+  private readonly destroyed = inject(DestroyRef);
+  private readonly generation = this.auth.generation();
+  private readonly user = this.auth.user()?.id;
   protected readonly service = inject(NotificationService);
 
-  protected readonly items = signal<AppNotification[] | null>(null);
+  private readonly list = signal<AppNotification[] | null>(null);
+  protected readonly items = computed(() => (this.active() ? this.list() : null));
   protected readonly error = signal(false);
   protected readonly hasMore = signal(false);
 
@@ -251,20 +258,32 @@ export class NotificationsPage {
     return !n.read_at || this.fresh().has(n.id);
   }
 
+  private active(): boolean {
+    return !!this.user && !this.destroyed.destroyed && this.generation === this.auth.generation();
+  }
+
   async load(): Promise<void> {
+    if (!this.user || !this.active()) return;
     try {
-      const list = await this.data.list();
+      const list = await this.data.list(this.user);
+      if (!this.active()) return;
       // Opening Notifications marks everything read.
       const unread = list.filter((n) => !n.read_at).map((n) => n.id);
       if (unread.length) {
         this.fresh.update((s) => new Set([...s, ...unread]));
-        this.service.unread.set(0);
-        void this.data.markRead().catch((e) => console.warn(e));
+        this.service.clearUnread();
+        void this.data.markAllRead(this.user).catch((e) => {
+          if (this.active()) {
+            console.warn(e);
+            void this.service.refreshCount();
+          }
+        });
       }
-      this.items.set(list);
+      this.list.set(list);
       this.hasMore.set(list.length === 50);
       this.error.set(false);
     } catch (e) {
+      if (!this.active()) return;
       console.error(e);
       if (!this.items()) this.error.set(true);
     }
@@ -272,22 +291,23 @@ export class NotificationsPage {
 
   async loadMore(): Promise<void> {
     const list = this.items();
-    if (!list?.length) return;
+    if (!this.user || !list?.length || !this.active()) return;
     try {
-      const older = await this.data.list(50, list[list.length - 1].created_at);
-      this.items.set([...list, ...older]);
+      const older = await this.data.list(this.user, 50, list[list.length - 1].created_at);
+      if (!this.active() || list !== this.list()) return;
+      this.list.set([...list, ...older]);
       this.hasMore.set(older.length === 50);
     } catch (e) {
-      this.notify.error(e);
+      if (this.active()) this.notify.error(e);
     }
   }
 
   async open(n: AppNotification): Promise<void> {
-    if (n.url?.startsWith('/')) await this.router.navigateByUrl(n.url);
+    if (this.active() && n.url?.startsWith('/')) await this.router.navigateByUrl(n.url);
   }
 
   async openGroup(g: ChatGroup): Promise<void> {
-    await this.router.navigateByUrl(g.url);
+    if (this.active()) await this.router.navigateByUrl(g.url);
   }
 
   protected icon(category: string): string {

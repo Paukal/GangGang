@@ -1,6 +1,6 @@
 // E2E: private 1-to-1 chats: open, chat live, admins locked out, messages and photos
 // gone after 24 h. Runs against a freshly reset local stack; see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed, attachment, enroll } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 import pg from 'pg';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
@@ -20,14 +20,16 @@ const again = await tomas.rpc('open_direct_chat', { p_club_id: CLUB, p_user_id: 
 ok(again.data?.id === dm.id, 'Tomas opening it gets the same chat');
 
 // Live message to Tomas
+await enroll(tomas);
 const live = [];
 const sub = tomas.channel(`e2e-dm-${dm.id}`)
-  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `channel_id=eq.${dm.id}` }, (p) => live.push(p.new.body));
+  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `channel_id=eq.${dm.id}` }, (p) => live.push(p.new.id));
 await new Promise((res) => sub.subscribe((s) => s === 'SUBSCRIBED' && res()));
 await sleep(3000);
-ok(!(await aiste.rpc('send_message', { p_channel_id: dm.id, p_body: 'Secret plan', p_client_id: crypto.randomUUID() })).error, 'Aistė sends a message');
+const first = await sendSealed(aiste, dm.id);
+ok(!first.error, 'Aistė sends a message');
 for (let i = 0; i < 40 && !live.length; i++) await sleep(200);
-ok(live.includes('Secret plan'), 'Tomas gets it live');
+ok(live.includes(first.data.id), 'Tomas gets it live');
 await tomas.removeChannel(sub);
 
 const ov = (await tomas.rpc('chat_overview', { p_club_id: CLUB })).data.find((c) => c.id === dm.id);
@@ -36,14 +38,13 @@ ok(ov?.peer_id === aisteId && ov.unread >= 1, 'his chat list shows Aistė with a
 // Admin locked out
 ok((await admin.from('chat_messages').select('id').eq('channel_id', dm.id)).data?.length === 0, 'the admin cannot read it');
 ok(!(await admin.rpc('chat_overview', { p_club_id: CLUB })).data.some((c) => c.id === dm.id), 'or see it in the list');
-ok(!!(await admin.rpc('send_message', { p_channel_id: dm.id, p_body: 'x', p_client_id: crypto.randomUUID() })).error, 'or post in it');
+ok(!!(await sendSealed(admin, dm.id)).error, 'or post in it');
 
 // Photo + 24 h expiry
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const path = `${CLUB}/${dm.id}/${aisteId}/${crypto.randomUUID()}.png`;
-ok(!(await aiste.storage.from('chat-photos').upload(path, new Blob([png], { type: 'image/png' }), { contentType: 'image/png' })).error, 'photo uploaded');
-ok(!(await admin.storage.from('chat-photos').createSignedUrl(path, 60)).data?.signedUrl, 'the admin cannot open the photo');
-ok(!(await aiste.rpc('send_message', { p_channel_id: dm.id, p_body: '', p_client_id: crypto.randomUUID(), p_photos: [{ path, w: 1, h: 1 }] })).error, 'photo sent');
+const { path, bytes, args } = attachment(dm.id, aisteId);
+ok(!(await aiste.storage.from('chat-sealed').upload(path, bytes, { contentType: 'application/octet-stream' })).error, 'photo uploaded');
+ok(!(await admin.storage.from('chat-sealed').createSignedUrl(path, 60)).data?.signedUrl, 'the admin cannot open the photo');
+ok(!(await sendSealed(aiste, dm.id, args)).error, 'photo sent');
 
 const db = new pg.Client({ connectionString: (process.env.SUPABASE_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres') });
 await db.connect();
@@ -54,7 +55,7 @@ ok((await tomas.from('chat_messages').select('id').eq('channel_id', dm.id)).data
 let left = 1;
 for (let i = 0; i < 30 && left; i++) {
   await sleep(500);
-  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-photos' and name = $1`, [path])).rows[0].n;
+  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-sealed' and name = $1`, [path])).rows[0].n;
 }
 ok(left === 0, 'the photo file was removed from storage');
 await db.end();

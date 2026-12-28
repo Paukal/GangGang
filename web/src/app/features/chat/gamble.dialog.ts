@@ -6,6 +6,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSliderModule } from '@angular/material/slider';
 import { NotifyService } from '../../core/notify.service';
+import { containsChatKey, isEncryptedText } from './encrypted-text';
 import { ChatData, Gamble, GambleBet, GambleQuestion } from './chat.data';
 
 export type GambleSetup = GambleQuestion & { correct: 1 | 2 };
@@ -24,6 +25,9 @@ export interface GambleSetupData {
   template: `
     <h2 mat-dialog-title>🎲 Gamble surprise</h2>
     <mat-dialog-content>
+      <p class="lead">
+        GangGang reads the question and answers to score bets. Keep private details out of them.
+      </p>
       @if (data.mode === 'answer') {
         <p class="lead">This photo is a gamble surprise. Pick the right answer to the question:</p>
         <p class="question">{{ question() }}</p>
@@ -63,6 +67,9 @@ export interface GambleSetupData {
           </mat-form-field>
         </div>
         <p class="lead">Which one is right?</p>
+        @if (containsSecret()) {
+          <p role="alert">Keep recovery codes and keys out of the game.</p>
+        }
       }
       <div class="pick" role="radiogroup" aria-label="The right answer">
         <button
@@ -126,8 +133,14 @@ export class GambleSetupDialog {
   protected readonly optionB = signal(this.data.preset?.option_b ?? '');
   protected readonly correct = signal<1 | 2 | null>(null);
 
+  protected readonly containsSecret = computed(() =>
+    [this.question(), this.optionA(), this.optionB()].some(
+      (value) => containsChatKey(value) || isEncryptedText(value),
+    ),
+  );
   protected readonly valid = computed(
     () =>
+      !this.containsSecret() &&
       !!this.correct() &&
       !!this.question().trim() &&
       !!this.optionA().trim() &&
@@ -147,6 +160,8 @@ export class GambleSetupDialog {
 
 export interface GambleBetData {
   gamble: Gamble;
+  user: string;
+  active: () => boolean;
   /** My points (bets can't be more than this, or 20). */
   points: number;
 }
@@ -270,10 +285,12 @@ export class GambleBetDialog {
 
   protected async bet(): Promise<void> {
     const choice = this.choice();
-    if (!choice || this.busy()) return;
+    if (!choice || this.busy() || !this.data.active()) return;
     this.busy.set(true);
     try {
-      this.result.set(await this.chat.placeBet(this.data.gamble.message_id, choice, this.stake()));
+      this.result.set(
+        await this.chat.placeBet(this.data.gamble.message_id, choice, this.stake(), this.data.user),
+      );
     } catch (e) {
       this.notify.error(e, 'Could not place the bet.');
     } finally {

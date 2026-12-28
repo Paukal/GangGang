@@ -1,10 +1,13 @@
 -- pgTAP: chat photos (storage rules, send_message with photos, previews) and the
 -- typing-topic permission.
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(16);
+select plan(17);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000013a1', 'a@photo.test', '{"given_name":"Ann"}'),
@@ -49,8 +52,8 @@ select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id)
   '42501', null, 'not into someone else''s folder');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000013a1');
-select is((select count(*)::int from storage.objects where bucket_id = 'chat-photos'), 2,
-  'club members can see the club''s photos');
+select is((select count(*)::int from storage.objects where bucket_id = 'chat-photos'), 0,
+  'members cannot read unattached uploads');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000013e1');
 select is((select count(*)::int from storage.objects where bucket_id = 'chat-photos'), 0,
@@ -85,6 +88,10 @@ select is((select photos -> 1 ->> 'h' from public.chat_messages where jsonb_arra
   'photo sizes are stored for layout');
 select is(public.message_preview((select m from public.chat_messages m where jsonb_array_length(photos) = 2)),
   '📷 2 photos', 'push and preview text for photos');
+
+select pg_temp.login('00000000-0000-4000-8000-0000000013a1');
+select is((select count(*)::int from storage.objects where bucket_id = 'chat-photos'), 2,
+  'club members can see photos attached to visible messages');
 
 -- Caption can be cleared on a photo message but not on a text message.
 select pg_temp.login('00000000-0000-4000-8000-0000000013b1');

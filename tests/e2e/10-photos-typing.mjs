@@ -1,6 +1,7 @@
 // E2E: chat photos (upload, send, read via signed URL, cleanup) and the typing indicator.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed, attachment } from './sealed-fixtures.mjs';
+import pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
 const mk = () => createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -12,30 +13,38 @@ const aiste = await sign('aiste'), tomas = await sign('tomas');
 const aisteId = (await aiste.auth.getUser()).data.user.id;
 const general = (await aiste.from('chat_channels').select('id').eq('club_id', CLUB).eq('slug', 'general').single()).data;
 
-// A tiny valid PNG (1x1).
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const path = `${CLUB}/${general.id}/${aisteId}/${crypto.randomUUID()}.png`;
-const up = await aiste.storage.from('chat-photos').upload(path, new Blob([png], { type: 'image/png' }), { contentType: 'image/png' });
+// Opaque sealed attachment in the sender’s own message folder.
+const { path, bytes, args } = attachment(general.id, aisteId);
+const up = await aiste.storage.from('chat-sealed').upload(path, bytes, { contentType: 'application/octet-stream' });
 ok(!up.error, `member uploads a photo (${up.error?.message ?? 'ok'})`);
-const bad = await tomas.storage.from('chat-photos').upload(`${CLUB}/${general.id}/${aisteId}/x.png`, new Blob([png], { type: 'image/png' }), { contentType: 'image/png' });
+const bad = await tomas.storage.from('chat-sealed').upload(attachment(general.id, aisteId).path, bytes, { contentType: 'application/octet-stream' });
 ok(!!bad.error, 'cannot upload into someone else\'s folder');
 
-const sent = await aiste.rpc('send_message', { p_channel_id: general.id, p_body: '', p_client_id: crypto.randomUUID(), p_photos: [{ path, w: 1, h: 1 }] });
-ok(!sent.error && sent.data.photos.length === 1, `photo message sent (${sent.error?.message ?? 'ok'})`);
+ok(!!(await tomas.storage.from('chat-sealed').createSignedUrl(path, 60)).error, 'unattached photo is private');
+const sent = await sendSealed(aiste, general.id, args);
+ok(!sent.error && sent.data.photos.length === 0 && sent.data.payload.paths[0] === path, `photo message sent (${sent.error?.message ?? 'ok'})`);
 
-const signed = await tomas.storage.from('chat-photos').createSignedUrl(path, 60);
+const signed = await tomas.storage.from('chat-sealed').createSignedUrl(path, 60);
 ok(!signed.error && signed.data?.signedUrl, 'other members get a signed URL');
 const res = await fetch(signed.data.signedUrl);
-ok(res.ok && (await res.arrayBuffer()).byteLength === png.length, 'and can download the photo');
+ok(res.ok && (await res.arrayBuffer()).byteLength === bytes.length, 'and can download the photo');
 const outsider = mk();
-ok(!!(await outsider.storage.from('chat-photos').createSignedUrl(path, 60)).error, 'signed-out users cannot');
+ok(!!(await outsider.storage.from('chat-sealed').createSignedUrl(path, 60)).error, 'signed-out users cannot');
 
 const ov = (await tomas.rpc('chat_overview', { p_club_id: CLUB })).data.find((c) => c.slug === 'general');
-ok(ov.last_message.body === '', 'overview carries the empty caption (shown as 📷 Photo)');
+ok(ov.last_message.body === 'Encrypted message', 'overview hides the photo caption');
 
 ok(!(await aiste.rpc('delete_message', { p_message_id: sent.data.id })).error, 'message deleted');
-ok(!(await aiste.storage.from('chat-photos').remove([path])).error, 'sender removes the file');
-ok(!!(await tomas.storage.from('chat-photos').createSignedUrl(path, 60)).error, 'file is gone');
+ok(!!(await tomas.storage.from('chat-sealed').createSignedUrl(path, 60)).error, 'deletion immediately prevents new signed URLs');
+const db = new pg.Client({ connectionString: (process.env.SUPABASE_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres') });
+await db.connect();
+let left = 1;
+for (let i = 0; i < 30 && left; i++) {
+  await sleep(500);
+  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-sealed' and name = $1`, [path])).rows[0].n;
+}
+ok(left === 0, 'server cleanup removes the last attachment without a client delete');
+await db.end();
 
 // Typing: Tomas sees Aistė typing on the private topic; an outsider cannot join.
 const got = [];

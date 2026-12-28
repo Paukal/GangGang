@@ -204,8 +204,12 @@ export class VoiceNote implements OnDestroy {
     if (playing && playing !== audio) playing.pause();
     playing = audio;
     audio.playbackRate = this.rate();
-    if (this.unplayed()) this.played.emit();
-    await audio.play().catch(() => this.isPlaying.set(false));
+    try {
+      await audio.play();
+      if (this.audio === audio && this.unplayed()) this.played.emit();
+    } catch {
+      this.isPlaying.set(false);
+    }
   }
 
   protected nextRate(): void {

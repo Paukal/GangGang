@@ -1,6 +1,9 @@
 -- pgTAP: chat list previews know who wrote the last message ("You: …") and whether a
 -- private chat's last reaction is on the reactor's own message.
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

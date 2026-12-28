@@ -1,4 +1,4 @@
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthService } from './auth.service';
 import { SUPABASE } from './supabase';
 import type { Tables, TablesUpdate } from '../data/database.types';
@@ -16,8 +16,20 @@ export class ClubService {
   private readonly supabase = inject(SUPABASE);
   private readonly auth = inject(AuthService);
 
-  readonly profile = signal<Profile | null>(null);
-  readonly membership = signal<Membership | null>(null);
+  private readonly profileState = signal<{ generation: number; value: Profile | null } | null>(
+    null,
+  );
+  private readonly memberState = signal<{ generation: number; value: Membership | null } | null>(
+    null,
+  );
+  readonly profile = computed(() => {
+    const state = this.profileState();
+    return state?.generation === this.auth.generation() ? state.value : null;
+  });
+  readonly membership = computed(() => {
+    const state = this.memberState();
+    return state?.generation === this.auth.generation() ? state.value : null;
+  });
   readonly club = computed(() => this.membership()?.clubs ?? null);
   readonly clubId = computed(() => this.membership()?.club_id ?? null);
   readonly isAdmin = computed(
@@ -28,21 +40,7 @@ export class ClubService {
     return status === 'active' || status === 'paused';
   });
 
-  private loading: Promise<void> | null = null;
-  private loadedFor: string | null = null;
-
-  constructor() {
-    // Drop cached data when the user signs out or switches account.
-    effect(() => {
-      const uid = this.auth.user()?.id ?? null;
-      if (uid !== this.loadedFor) {
-        this.loadedFor = null;
-        this.loading = null;
-        this.profile.set(null);
-        this.membership.set(null);
-      }
-    });
-  }
+  private loading: { generation: number; request: Promise<void> } | null = null;
 
   /** Loads profile + membership once per signed-in user. */
   async ensureLoaded(): Promise<void> {
@@ -50,23 +48,26 @@ export class ClubService {
     await this.auth.ready;
     const uid = this.auth.user()?.id;
     if (!uid) return;
-    if (this.loadedFor === uid && this.loading) return this.loading;
-    this.loadedFor = uid;
-    this.loading = this.load(uid).catch((e) => {
-      this.loading = null;
-      this.loadedFor = null;
-      throw e;
+    const generation = this.auth.generation();
+    if (this.loading?.generation === generation) return this.loading.request;
+    const current = () =>
+      generation === this.auth.generation() && this.loading?.request === request;
+    const request = this.load(uid, generation, current).catch((error) => {
+      if (current()) {
+        this.loading = null;
+        throw error;
+      }
     });
-    return this.loading;
+    this.loading = { generation, request };
+    return request;
   }
 
   async reload(): Promise<void> {
     this.loading = null;
-    this.loadedFor = null;
     await this.ensureLoaded();
   }
 
-  private async load(uid: string): Promise<void> {
+  private async load(uid: string, generation: number, current: () => boolean): Promise<void> {
     const [profile, membership] = await Promise.all([
       this.supabase.from('profiles').select('*').eq('id', uid).single(),
       this.supabase
@@ -77,19 +78,22 @@ export class ClubService {
         .limit(1)
         .maybeSingle(),
     ]);
+    if (!current()) return;
     if (profile.error) throw profile.error;
     if (membership.error) throw membership.error;
-    this.profile.set(profile.data);
-    this.membership.set(membership.data as Membership | null);
+    this.profileState.set({ generation, value: profile.data });
+    this.memberState.set({ generation, value: membership.data as Membership | null });
   }
 
   /** Re-reads the signed-in user's profile (e.g. after someone changed their nickname). */
   async reloadProfile(): Promise<void> {
+    const generation = this.auth.generation();
     const uid = this.auth.user()?.id;
     if (!uid) return;
     const { data, error } = await this.supabase.from('profiles').select('*').eq('id', uid).single();
+    if (generation !== this.auth.generation()) return;
     if (error) throw error;
-    this.profile.set(data);
+    this.profileState.set({ generation, value: data });
   }
 
   async updateProfile(
@@ -98,6 +102,7 @@ export class ClubService {
       'first_name' | 'last_name' | 'birthday' | 'avatar_path' | 'theme'
     >,
   ): Promise<void> {
+    const generation = this.auth.generation();
     const uid = this.auth.user()?.id;
     if (!uid) throw new Error('Not signed in');
     const { data, error } = await this.supabase
@@ -106,8 +111,9 @@ export class ClubService {
       .eq('id', uid)
       .select('*')
       .single();
+    if (generation !== this.auth.generation()) return;
     if (error) throw error;
-    this.profile.set(data);
+    this.profileState.set({ generation, value: data });
   }
 }
 

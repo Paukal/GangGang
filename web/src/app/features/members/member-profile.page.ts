@@ -1,3 +1,4 @@
+import { containsChatKey, isEncryptedText } from '../chat/encrypted-text';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -181,6 +182,13 @@ import { TopEmojis } from './top-emojis';
               </mat-checkbox>
               @if (gambleOn()) {
                 <div class="gamble-rule">
+                  <p>
+                    GangGang reads the question and answers to score bets. Keep private details out
+                    of them.
+                  </p>
+                  @if (gambleContainsKey()) {
+                    <p role="alert">Keep recovery codes and keys out of the game.</p>
+                  }
                   <label class="every">
                     Every
                     <select [ngModel]="gambleEvery()" (ngModelChange)="gambleEvery.set(+$event)">
@@ -450,8 +458,17 @@ export class MemberProfilePage {
   protected readonly gambleA = signal('');
   protected readonly gambleB = signal('');
   protected readonly savingGamble = signal(false);
+  protected readonly gambleContainsKey = computed(() =>
+    [this.gambleQuestion(), this.gambleA(), this.gambleB()].some(
+      (value) => containsChatKey(value) || isEncryptedText(value),
+    ),
+  );
   protected readonly gambleValid = computed(
-    () => !!this.gambleQuestion().trim() && !!this.gambleA().trim() && !!this.gambleB().trim(),
+    () =>
+      !this.gambleContainsKey() &&
+      !!this.gambleQuestion().trim() &&
+      !!this.gambleA().trim() &&
+      !!this.gambleB().trim(),
   );
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);

@@ -94,10 +94,10 @@ insert into t (k, id) values ('w0', (public.ensure_week('00000000-0000-4000-8000
 insert into public.organizer_assignments (club_id, week_id, user_id, source) values
   ('00000000-0000-4000-8000-0000000038f1', (select id from t where k = 'w1'), '00000000-0000-4000-8000-0000000038b1', 'override'),
   ('00000000-0000-4000-8000-0000000038f1', (select id from t where k = 'w0'), '00000000-0000-4000-8000-0000000038a1', 'override');
--- Tuesday noon of this week: last week ended 2 days ago (not "now", which fails late in the week).
+-- Evaluate immediately before this turn's actual deadline, independent of today's weekday.
 select public.run_score_jobs('00000000-0000-4000-8000-0000000038f1',
-  ((public.club_week_start('00000000-0000-4000-8000-0000000038f1', now()) + 1)::timestamp + interval '12 hours')
-    at time zone 'Europe/Vilnius');
+  (select public.turn_end_at(club_id, ends_on) + interval '3 days' - interval '1 second'
+     from public.organizer_assignments where week_id = (select id from t where k = 'w0')));
 select is((select count(*)::int from public.points_ledger where week_id = (select id from t where k = 'w0')),
   0, 'a week isn''t scored until 3 days after it ends');
 select public.run_score_jobs('00000000-0000-4000-8000-0000000038f1', now() + interval '11 days');

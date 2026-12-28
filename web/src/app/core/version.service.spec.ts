@@ -3,6 +3,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 import { VersionService } from './version.service';
+import { AuthService } from './auth.service';
 
 const seenKey = 'gg-seen-version';
 const notes = (version: string) => ({ version, date: null, items: ['Release ' + version] });
@@ -15,7 +16,12 @@ function setup(previous?: string) {
     setItem: (key: string, value: string) => values.set(key, value),
   });
   const open = vi.fn().mockReturnValue({ afterClosed: () => of(undefined) });
-  const injector = Injector.create({ providers: [{ provide: MatDialog, useValue: { open } }] });
+  const injector = Injector.create({
+    providers: [
+      { provide: MatDialog, useValue: { open } },
+      { provide: AuthService, useValue: { generation: () => 1 } },
+    ],
+  });
   const versions = runInInjectionContext(injector, () => new VersionService());
   const current = versions.version;
   const manifest = {
@@ -75,6 +81,31 @@ describe('What’s new after an update', () => {
     expect(seen()).toBe(current);
     await versions.showRecent();
     expect(open.mock.calls[0][1].data).toEqual([quiet, notes('1.1.0')]);
+  });
+
+  it('does not mark a quiet build seen after the active account changes', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.1.0');
+    const quiet = { ...notes(current), quiet: true };
+    let active = true;
+    fetchInfo.mockImplementation(async () => {
+      active = false;
+      return { ...manifest, changelog: [quiet] };
+    });
+    await versions.whatsNewOnOpen(() => active);
+    expect(open).not.toHaveBeenCalled();
+    expect(seen()).toBe('1.1.0');
+  });
+
+  it('does not overwrite a newer seen marker after a quiet build fetch', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.1.0');
+    const quiet = { ...notes(current), quiet: true };
+    fetchInfo.mockImplementation(async () => {
+      localStorage.setItem(seenKey, '999.0.0');
+      return { ...manifest, changelog: [quiet] };
+    });
+    await versions.whatsNewOnOpen();
+    expect(open).not.toHaveBeenCalled();
+    expect(seen()).toBe('999.0.0');
   });
 
   it('never pops up for patch releases', async () => {

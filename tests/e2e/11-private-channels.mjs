@@ -1,6 +1,6 @@
 // E2E: private and temporary channels, through the same calls the app makes.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed, attachment } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 import pg from 'pg';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
@@ -33,15 +33,16 @@ ok(members.length === 2, 'members can see who is in it');
 // Live: Tomas receives Aistė's message through realtime.
 const live = [];
 const sub = tomas.channel(`e2e-private-${ch.id}`)
-  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `club_id=eq.${CLUB}` }, (p) => live.push(p.new.body));
+  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `club_id=eq.${CLUB}` }, (p) => live.push(p.new.id));
 await new Promise((res, rej) => sub.subscribe((s, e) => s === 'SUBSCRIBED' ? res() : (s === 'CHANNEL_ERROR' ? rej(e) : null)));
 // Change listeners need a moment after SUBSCRIBED (suite 05 waits the same).
 await sleep(3000);
-ok(!(await aiste.rpc('send_message', { p_channel_id: ch.id, p_body: 'Party on Friday', p_client_id: crypto.randomUUID() })).error, 'message sent');
+const first = await sendSealed(aiste, ch.id);
+ok(!first.error, 'message sent');
 const general = (await aiste.from('chat_channels').select('id').eq('club_id', CLUB).eq('slug', 'general').single()).data;
-await aiste.rpc('send_message', { p_channel_id: general.id, p_body: 'Control message', p_client_id: crypto.randomUUID() });
+await sendSealed(aiste, general.id);
 for (let i = 0; i < 50 && live.length < 2; i++) await sleep(200);
-ok(live.includes('Party on Friday'), `picked members get it live (${JSON.stringify(live)})`);
+ok(live.includes(first.data.id), `picked members get it live (${JSON.stringify(live)})`);
 await tomas.removeChannel(sub);
 
 // The creator takes Tomas out: he loses the channel and its history.
@@ -49,7 +50,7 @@ ok(!(await aiste.rpc('set_channel_access', { p_channel_id: ch.id, p_member_ids: 
 ok(!(await overview(tomas)).some((c) => c.id === ch.id), 'removed members no longer see it');
 const hidden = await tomas.from('chat_messages').select('id').eq('channel_id', ch.id);
 ok(!hidden.error && hidden.data.length === 0, 'nor its messages');
-const post = await tomas.rpc('send_message', { p_channel_id: ch.id, p_body: 'hi', p_client_id: crypto.randomUUID() });
+const post = await sendSealed(tomas, ch.id);
 ok(!!post.error, 'nor can they post');
 const typing = tomas.channel(`typing:${ch.id}`, { config: { private: true } });
 const typingState = await new Promise((res) => { typing.subscribe((s) => { if (s !== 'SUBSCRIBED' && s !== 'CLOSED') return; res(s); }); setTimeout(() => res('timeout'), 4000); });
@@ -72,10 +73,9 @@ ok(!!(await admin.rpc('set_channel_access', { p_channel_id: trips.id, p_member_i
 // Expiry: a temporary channel with a photo is deleted, and dispatch-push removes the file.
 const tmp = (await aiste.rpc('create_channel', { p_club_id: CLUB, p_name: 'One day', p_description: '', p_member_ids: null, p_expires_days: 1 })).data;
 const aisteId = await id(aiste);
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const path = `${CLUB}/${tmp.id}/${aisteId}/${crypto.randomUUID()}.png`;
-ok(!(await aiste.storage.from('chat-photos').upload(path, new Blob([png], { type: 'image/png' }), { contentType: 'image/png' })).error, 'photo uploaded into the temporary channel');
-ok(!(await aiste.rpc('send_message', { p_channel_id: tmp.id, p_body: 'pic', p_client_id: crypto.randomUUID(), p_photos: [{ path, w: 1, h: 1 }] })).error, 'photo message sent');
+const { path, bytes, args } = attachment(tmp.id, aisteId);
+ok(!(await aiste.storage.from('chat-sealed').upload(path, bytes, { contentType: 'application/octet-stream' })).error, 'photo uploaded into the temporary channel');
+ok(!(await sendSealed(aiste, tmp.id, args)).error, 'photo message sent');
 
 const db = new pg.Client({ connectionString: (process.env.SUPABASE_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres') });
 await db.connect();
@@ -85,7 +85,7 @@ ok(!(await overview(aiste)).some((c) => c.id === tmp.id), 'it is gone from the l
 let left = 1;
 for (let i = 0; i < 30 && left; i++) {
   await sleep(500);
-  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-photos' and name = $1`, [path])).rows[0].n;
+  left = (await db.query(`select count(*)::int as n from storage.objects where bucket_id = 'chat-sealed' and name = $1`, [path])).rows[0].n;
 }
 ok(left === 0, 'its photo file was removed from storage');
 const queue = (await db.query(`select count(*)::int as n from storage_cleanup`)).rows[0].n;

@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import { Subscription, debounceTime } from 'rxjs';
+import { Subject, Subscription, debounceTime } from 'rxjs';
+import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { ChatData, type ChannelOverview } from './chat.data';
 
@@ -11,11 +12,22 @@ import { ChatData, type ChannelOverview } from './chat.data';
 export class ChatService {
   private readonly data = inject(ChatData);
   private readonly club = inject(ClubService);
+  private readonly auth = inject(AuthService);
 
-  readonly channels = signal<ChannelOverview[] | null>(null);
-  readonly error = signal(false);
+  private readonly overview = signal<{
+    generation: number;
+    channels: ChannelOverview[] | null;
+    error: boolean;
+  } | null>(null);
+  private readonly currentOverview = computed(() => {
+    const state = this.overview();
+    return state?.generation === this.auth.generation() && this.club.hasAccess() ? state : null;
+  });
+  readonly channels = computed(() => this.currentOverview()?.channels ?? null);
+  readonly error = computed(() => this.currentOverview()?.error ?? false);
   /** Channel the user is looking at: its new messages don't count as unread. */
   readonly openChannelId = signal<string | null>(null);
+  readonly settingsChanges = new Subject<string>();
   readonly unreadTotal = computed(() =>
     (this.channels() ?? [])
       .filter(
@@ -34,15 +46,28 @@ export class ChatService {
   constructor() {
     effect((onCleanup) => {
       const clubId = this.club.hasAccess() ? this.club.clubId() : null;
+      const generation = this.auth.generation();
       this.sub?.unsubscribe();
-      this.channels.set(null);
+      this.openChannelId.set(null);
       if (!clubId) return;
       this.sub = this.data
-        .clubChanges(clubId)
+        .clubChanges(clubId, (id) => {
+          if (
+            generation === this.auth.generation() &&
+            clubId === this.club.clubId() &&
+            this.club.hasAccess()
+          )
+            this.settingsChanges.next(id);
+        })
         .pipe(debounceTime(500))
-        .subscribe(() => void this.refresh());
+        .subscribe(() => {
+          if (generation === this.auth.generation()) void this.refresh();
+        });
       // Coming back to the tab: catch up (the socket may have slept).
-      const onVisible = () => document.visibilityState === 'visible' && void this.refresh();
+      const onVisible = () =>
+        generation === this.auth.generation() &&
+        document.visibilityState === 'visible' &&
+        void this.refresh();
       document.addEventListener('visibilitychange', onVisible);
       onCleanup(() => {
         this.sub?.unsubscribe();
@@ -51,28 +76,44 @@ export class ChatService {
     });
   }
 
+  private refreshVersion = 0;
   async refresh(): Promise<void> {
+    const request = ++this.refreshVersion;
     const clubId = this.club.clubId();
-    if (!clubId) return;
+    const generation = this.auth.generation();
+    const active = () =>
+      request === this.refreshVersion &&
+      generation === this.auth.generation() &&
+      this.club.hasAccess() &&
+      clubId === this.club.clubId();
+    if (!clubId || !active()) return;
     try {
-      this.channels.set(await this.data.overview(clubId));
-      this.error.set(false);
+      const channels = await this.data.overview(clubId);
+      if (active()) this.overview.set({ generation, channels, error: false });
     } catch (e) {
-      console.error(e);
-      if (!this.channels()) this.error.set(true);
+      if (active()) {
+        console.error(e);
+        if (!this.channels()) this.overview.set({ generation, channels: null, error: true });
+      }
     }
   }
 
   /** Optimistically clears a channel's badge (the server is told separately). */
   clearUnread(channelId: string): void {
-    this.channels.update((list) =>
-      list ? list.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)) : list,
-    );
+    const state = this.currentOverview();
+    if (state?.channels)
+      this.overview.set({
+        ...state,
+        channels: state.channels.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)),
+      });
   }
 
   setMutedLocally(channelId: string, muted: boolean): void {
-    this.channels.update((list) =>
-      list ? list.map((c) => (c.id === channelId ? { ...c, muted } : c)) : list,
-    );
+    const state = this.currentOverview();
+    if (state?.channels)
+      this.overview.set({
+        ...state,
+        channels: state.channels.map((c) => (c.id === channelId ? { ...c, muted } : c)),
+      });
   }
 }

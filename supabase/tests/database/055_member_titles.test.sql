@@ -1,5 +1,8 @@
 -- pgTAP: titles (badges that move between members), worked out from the last 30 days.
 begin;
+-- Recreate 8.7 history only inside this rolled-back fixture. See 066 for sealed posts.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

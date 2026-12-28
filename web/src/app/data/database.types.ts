@@ -5,6 +5,7 @@ export type Database = {
     Tables: {
       call_participants: {
         Row: {
+          admission_id: string | null;
           call_id: string;
           club_id: string;
           created_at: string;
@@ -17,6 +18,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          admission_id?: string | null;
           call_id: string;
           club_id: string;
           created_at?: string;
@@ -28,6 +30,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          admission_id?: string | null;
           call_id?: string;
           club_id?: string;
           created_at?: string;
@@ -180,6 +183,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -201,6 +205,7 @@ export type Database = {
           name: string;
           photo_path?: string | null;
           position?: number;
+          sealed_only?: boolean;
           slug: string;
           updated_at?: string;
           visibility?: string;
@@ -221,6 +226,7 @@ export type Database = {
           name?: string;
           photo_path?: string | null;
           position?: number;
+          sealed_only?: boolean;
           slug?: string;
           updated_at?: string;
           visibility?: string;
@@ -465,6 +471,7 @@ export type Database = {
           editor_id: string | null;
           id: string;
           message_id: string;
+          sealed_envelope: string | null;
           updated_at: string;
         };
         ComputedFields: never;
@@ -477,6 +484,7 @@ export type Database = {
           editor_id?: string | null;
           id?: string;
           message_id: string;
+          sealed_envelope?: string | null;
           updated_at?: string;
         };
         Update: {
@@ -488,6 +496,7 @@ export type Database = {
           editor_id?: string | null;
           id?: string;
           message_id?: string;
+          sealed_envelope?: string | null;
           updated_at?: string;
         };
         Relationships: [
@@ -545,6 +554,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -574,6 +584,7 @@ export type Database = {
           pinned_at?: string | null;
           pinned_by?: string | null;
           reply_to?: string | null;
+          sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
           view_once?: boolean;
@@ -601,6 +612,7 @@ export type Database = {
           pinned_at?: string | null;
           pinned_by?: string | null;
           reply_to?: string | null;
+          sealed_live_until?: string | null;
           sender_id?: string | null;
           updated_at?: string;
           view_once?: boolean;
@@ -749,6 +761,9 @@ export type Database = {
           id: string;
           mentions: string[];
           message_id: string | null;
+          sealed_client_id: string | null;
+          sealed_envelope: string | null;
+          sealed_roster_hash: string | null;
           send_at: string;
           status: string;
           updated_at: string;
@@ -764,6 +779,9 @@ export type Database = {
           id?: string;
           mentions?: string[];
           message_id?: string | null;
+          sealed_client_id?: string | null;
+          sealed_envelope?: string | null;
+          sealed_roster_hash?: string | null;
           send_at: string;
           status?: string;
           updated_at?: string;
@@ -778,6 +796,9 @@ export type Database = {
           id?: string;
           mentions?: string[];
           message_id?: string | null;
+          sealed_client_id?: string | null;
+          sealed_envelope?: string | null;
+          sealed_roster_hash?: string | null;
           send_at?: string;
           status?: string;
           updated_at?: string;
@@ -3253,6 +3274,7 @@ export type Database = {
           p_note: string;
           p_period: string;
           p_receipt_path: string;
+          p_request_id?: string;
           p_user_id: string;
         };
         Returns: string;
@@ -3356,6 +3378,7 @@ export type Database = {
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
       call_heartbeat: { Args: { p_call_id: string }; Returns: boolean };
       can_access_chat_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
+      can_access_chat_sealed: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_event_photo: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_fund_receipt: { Args: { p_name: string; p_write: boolean }; Returns: boolean };
       can_access_week: { Args: { p_week_id: string }; Returns: boolean };
@@ -3438,6 +3461,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -3450,7 +3474,53 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      chat_claim_keys: {
+        Args: {
+          p_channel_id: string;
+          p_client_id: string;
+          p_request_id: string;
+          p_roster: Json;
+          p_users: string[];
+        };
+        Returns: Json;
+      };
+      chat_delivery_status: { Args: { p_channel_id: string }; Returns: Json };
+      chat_device_keys: {
+        Args: { p_device: string; p_keys: Json; p_packages: Json };
+        Returns: Json;
+      };
+      chat_history_enable: {
+        Args: {
+          p_consent: string;
+          p_credential: string;
+          p_keys: Json;
+          p_recovery: string;
+          p_rotation_secret: string;
+          p_wrapped: string;
+        };
+        Returns: undefined;
+      };
+      chat_history_get: { Args: { p_digest: string; p_message_id: string }; Returns: string };
+      chat_history_missing: { Args: { p_before?: string; p_limit?: number }; Returns: Json };
+      chat_history_put: {
+        Args: { p_items: Json; p_keys: Json; p_proof: string };
+        Returns: string[];
+      };
+      chat_history_status: { Args: Record<PropertyKey, never>; Returns: Json };
+      chat_key_backup: { Args: Record<PropertyKey, never>; Returns: Json };
+      chat_key_roster: { Args: { p_channel_id: string }; Returns: Json };
+      chat_key_set: {
+        Args: {
+          p_backup: string;
+          p_expected?: Json;
+          p_keys: Json;
+          p_rotation_hash: string;
+          p_rotation_secret?: string;
+        };
+        Returns: undefined;
+      };
       chat_overview: { Args: { p_club_id: string }; Returns: Json };
+      chat_remove_device: { Args: { p_device: string }; Returns: Json };
       chat_server_time: { Args: Record<PropertyKey, never>; Returns: string };
       chat_unread_for: { Args: { p_channel_id: string; p_user_id: string }; Returns: number };
       chat_unread_lines: {
@@ -3468,6 +3538,7 @@ export type Database = {
         };
         Returns: undefined;
       };
+      claim_chat_preview: { Args: { p_token: string }; Returns: Json };
       claim_job: {
         Args: { p_club_id: string; p_job_key: string; p_period_key: string };
         Returns: boolean;
@@ -3541,6 +3612,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -3743,6 +3815,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -3888,6 +3961,7 @@ export type Database = {
         Returns: string;
       };
       fund_money: { Args: { p_cents: number }; Returns: string };
+      fund_snapshot: { Args: { p_club_id: string; p_period: string }; Returns: Json };
       gamble_answer: { Args: { p_message_id: string }; Returns: number };
       gamble_validate: {
         Args: { p_a: string; p_b: string; p_correct: number; p_question: string };
@@ -3903,7 +3977,7 @@ export type Database = {
       is_reaction_emoji: { Args: { p_emoji: string }; Returns: boolean };
       is_viewing_chat: { Args: { p_channel_id: string; p_user_id: string }; Returns: boolean };
       join_call: {
-        Args: { p_call_id: string };
+        Args: { p_admission_id?: string; p_call_id: string };
         Returns: {
           answered_at: string | null;
           channel_id: string;
@@ -3923,7 +3997,15 @@ export type Database = {
         };
       };
       kick_push_dispatch: { Args: Record<PropertyKey, never>; Returns: undefined };
-      leave_call: { Args: { p_call_id: string; p_decline?: boolean }; Returns: undefined };
+      leave_call: {
+        Args: {
+          p_admission_id?: string;
+          p_call_id: string;
+          p_decline?: boolean;
+          p_notify_peers?: boolean;
+        };
+        Returns: undefined;
+      };
       location_value: { Args: { p_acc: number; p_lat: number; p_lng: number }; Returns: Json };
       mark_channel_read: { Args: { p_at?: string; p_channel_id: string }; Returns: undefined };
       mark_channel_unread: { Args: { p_channel_id: string }; Returns: undefined };
@@ -3986,6 +4068,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -4094,7 +4177,7 @@ export type Database = {
         };
         Returns: Json;
       };
-      push_delay_status: { Args: Record<PropertyKey, never>; Returns: Json };
+      push_delay_status: { Args: { p_endpoint?: string }; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
       refresh_all_member_titles: { Args: { p_announce?: boolean }; Returns: number };
@@ -4103,7 +4186,13 @@ export type Database = {
       reopen_out: { Args: { p_status_id: string }; Returns: undefined };
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
       report_fund_payment: {
-        Args: { p_amount_cents: number; p_club_id: string; p_note: string; p_period: string };
+        Args: {
+          p_amount_cents: number;
+          p_club_id: string;
+          p_note: string;
+          p_period: string;
+          p_request_id?: string;
+        };
         Returns: string;
       };
       request_organizer_replacement: {
@@ -4197,6 +4286,49 @@ export type Database = {
         Returns: undefined;
       };
       review_fund_entry: { Args: { p_confirm: boolean; p_entry_id: string }; Returns: undefined };
+      revise_sealed_message: {
+        Args: {
+          p_envelope: string;
+          p_live?: boolean;
+          p_message_id: string;
+          p_roster: Json;
+          p_version: number;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          gift: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          opened_by: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sealed_live_until: string | null;
+          sender_id: string | null;
+          updated_at: string;
+          view_once: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       revoke_invitation: { Args: { p_invitation_id: string }; Returns: undefined };
       rotation_pointer: { Args: { p_before: string; p_club_id: string }; Returns: number };
       run_channel_expiry: { Args: { p_now?: string }; Returns: number };
@@ -4228,6 +4360,9 @@ export type Database = {
           id: string;
           mentions: string[];
           message_id: string | null;
+          sealed_client_id: string | null;
+          sealed_envelope: string | null;
+          sealed_roster_hash: string | null;
           send_at: string;
           status: string;
           updated_at: string;
@@ -4241,6 +4376,18 @@ export type Database = {
         };
       };
       schedule_minute: { Args: { p: Json }; Returns: number };
+      schedule_sealed_message: {
+        Args: {
+          p_channel_id: string;
+          p_client_id: string;
+          p_envelope: string;
+          p_mentions?: string[];
+          p_replace_id?: string;
+          p_roster: Json;
+          p_send_at: string;
+        };
+        Returns: string;
+      };
       schedule_ts: { Args: { p_slot: Json; p_tz: string; p_week_start: string }; Returns: string };
       search_messages: {
         Args: { p_channel_id?: string; p_club_id: string; p_query: string };
@@ -4277,6 +4424,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4288,6 +4436,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
       send_gamble: {
         Args: {
           p_channel_id: string;
@@ -4322,6 +4471,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4366,6 +4516,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4377,7 +4528,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
-      send_lock_test: { Args: Record<PropertyKey, never>; Returns: string };
+      send_lock_test: { Args: { p_endpoint?: string }; Returns: string };
       send_message: {
         Args: {
           p_body: string;
@@ -4414,6 +4565,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4462,6 +4614,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4474,6 +4627,59 @@ export type Database = {
         };
       };
       send_scheduled_messages: { Args: { p_now?: string }; Returns: number };
+      send_sealed_message: {
+        Args: {
+          p_channel_id: string;
+          p_client_id: string;
+          p_deadline: string;
+          p_envelope: string;
+          p_expires_in?: number;
+          p_gamble?: Json;
+          p_gift?: boolean;
+          p_live_minutes?: number;
+          p_mentions?: string[];
+          p_paths?: string[];
+          p_photo?: boolean;
+          p_reply_to?: string;
+          p_roster: Json;
+          p_view_once?: boolean;
+          p_visual?: boolean;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          gift: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          opened_by: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sealed_live_until: string | null;
+          sender_id: string | null;
+          updated_at: string;
+          view_once: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       send_test_push: { Args: Record<PropertyKey, never>; Returns: undefined };
       set_channel_access: {
         Args: { p_channel_id: string; p_member_ids: string[] };
@@ -4492,6 +4698,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -4521,6 +4728,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -4581,7 +4789,13 @@ export type Database = {
         };
       };
       set_fund_settings: {
-        Args: { p_club_id: string; p_iban: string; p_monthly_cents: number; p_recipient: string };
+        Args: {
+          p_club_id: string;
+          p_expected_updated_at?: string;
+          p_iban: string;
+          p_monthly_cents: number;
+          p_recipient: string;
+        };
         Returns: undefined;
       };
       set_member_gamble_every: {
@@ -4691,7 +4905,7 @@ export type Database = {
       shared_club_id: { Args: { p_user_id: string }; Returns: string };
       shares_club_with: { Args: { p_user_id: string }; Returns: boolean };
       start_call: {
-        Args: { p_channel_id: string; p_video?: boolean };
+        Args: { p_admission_id?: string; p_channel_id: string; p_video?: boolean };
         Returns: {
           answered_at: string | null;
           channel_id: string;
@@ -4715,6 +4929,7 @@ export type Database = {
           p_club_id: string;
           p_hype?: number;
           p_minutes: number;
+          p_mirror?: boolean;
           p_mode: string;
           p_note: string;
           p_photo?: Json;
@@ -4771,6 +4986,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;
@@ -4865,6 +5081,7 @@ export type Database = {
           name: string;
           photo_path: string | null;
           position: number;
+          sealed_only: boolean;
           slug: string;
           updated_at: string;
           visibility: string;
@@ -4945,6 +5162,7 @@ export type Database = {
           pinned_at: string | null;
           pinned_by: string | null;
           reply_to: string | null;
+          sealed_live_until: string | null;
           sender_id: string | null;
           updated_at: string;
           view_once: boolean;

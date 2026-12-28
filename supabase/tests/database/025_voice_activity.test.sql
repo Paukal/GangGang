@@ -1,6 +1,9 @@
 -- pgTAP: voice messages (alone, up to 2 minutes, waveform digits) and the "Latest activity"
 -- feed (photo changes, photo comments, shared moods only; members of the club only).
 begin;
+-- Recreate pre-upgrade history only in this rolled-back legacy fixture.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

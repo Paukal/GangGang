@@ -22,6 +22,17 @@ Deno.serve(async (req) => {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return reply(405, { error: { code: 'method_not_allowed', message: 'Use GET' } });
   }
+  if (req.method === 'POST' && new URL(req.url).searchParams.has('preview')) {
+    // POST body only. Do not put even this short-lived capability in URL logs.
+    try {
+      const token = await req.text();
+      if (!/^[0-9a-f]{48}[.][0-9a-f-]{36}$/.test(token)) return reply(400, null);
+      const { data, error } = await adminClient().rpc('claim_chat_preview', { p_token: token });
+      return data && !error ? reply(200, data) : reply(404, null);
+    } catch {
+      return reply(500, null);
+    }
+  }
   const token = new URL(req.url).searchParams.get('t') ?? '';
   if (!/^[0-9a-f]{48}$/.test(token)) {
     return reply(400, { error: { code: 'bad_token', message: 'Missing or malformed token' } });

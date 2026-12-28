@@ -1,7 +1,7 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { AuthService } from '../../core/auth.service';
-import { displayName, shortName } from '../../core/club.service';
+import { ClubService, displayName, shortName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { ChatService } from '../chat/chat.service';
 import { MembersData, type MemberRow } from '../members/members.data';
@@ -77,6 +77,7 @@ export class CallService {
   private readonly data = inject(CallData);
   private readonly auth = inject(AuthService);
   private readonly chat = inject(ChatService);
+  private readonly club = inject(ClubService);
   private readonly membersData = inject(MembersData);
   private readonly notify = inject(NotifyService);
   private readonly ringer = new Ringer();
@@ -104,9 +105,22 @@ export class CallService {
 
   private clubId: string | null = null;
   private members = new Map<string, MemberRow>();
+  private watchOwner: string | null = null;
   private stopWatch: (() => void) | null = null;
   private topic: RealtimeChannel | null = null;
+  private generation = 0;
+  private callOwner: string | null = null;
+  private admissionId: string | null = null;
+  private readonly pendingAdmissions = new Map<string, Promise<CallRow>>();
+  private connecting = false;
+  private signalingReady = false;
+  private connectionTimeout: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatRunning = false;
   private readonly conns = new Map<string, Peer>();
+  private cameraChanging = false;
+  private pendingCamera: MediaStream | null = null;
+  private readonly earlyMedia = new Map<string, Pick<Peer, 'mic' | 'cam'>>();
+  private mediaUpdate: { queued: boolean } | null = null;
   private ice: RTCIceServer[] = [];
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private ringTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -116,22 +130,72 @@ export class CallService {
     return this.auth.user()?.id ?? null;
   }
 
+  constructor() {
+    const pageHide = () => this.stopForSignOut();
+    addEventListener('pagehide', pageHide);
+    inject(DestroyRef).onDestroy(() => {
+      removeEventListener('pagehide', pageHide);
+      this.cleanup();
+      this.stopWatching();
+    });
+    effect(() => {
+      const current = this.me;
+      const membership = this.club.membership();
+      untracked(() => {
+        if (this.watchOwner && this.watchOwner !== current) this.stopWatching();
+        if (
+          this.callOwner &&
+          (current !== this.callOwner ||
+            membership?.user_id !== current ||
+            membership.status !== 'active')
+        )
+          this.cleanup('Call ended');
+        if (membership?.status !== 'active') this.dismissIncoming();
+      });
+    });
+  }
+
+  private permitted(user: string | null): user is string {
+    const membership = this.club.membership();
+    return (
+      !!user && user === this.me && membership?.user_id === user && membership.status === 'active'
+    );
+  }
+
+  private current(generation: number): boolean {
+    return generation === this.generation && this.permitted(this.callOwner);
+  }
+
+  private stopWatching(): void {
+    this.stopWatch?.();
+    this.stopWatch = null;
+    this.clubId = null;
+    this.watchOwner = null;
+    this.active.set(new Map());
+    this.members.clear();
+    this.dismissIncoming();
+  }
+
   // -- Club-wide watching ----------------------------------------------------------------------
 
   /** Starts listening for calls in the club (shell, once signed in). */
   async watch(clubId: string): Promise<void> {
-    if (this.clubId === clubId) return;
-    this.stopWatch?.();
+    const user = this.me;
+    if (!user || (this.clubId === clubId && this.watchOwner === user)) return;
+    this.stopWatching();
     this.clubId = clubId;
+    this.watchOwner = user;
     void this.loadMembers();
-    this.stopWatch = this.data.watch(clubId, (c) => this.onCallChange(c));
+    const current = () => this.me === user && this.clubId === clubId;
+    this.stopWatch = this.data.watch(clubId, (c) => {
+      if (current()) this.onCallChange(c);
+    });
     try {
       const list = await this.data.active(clubId);
-      this.active.set(new Map(list.map((c) => [c.channel_id, c])));
+      if (current()) this.active.set(new Map(list.map((c) => [c.channel_id, c])));
     } catch (e) {
       console.warn(e);
     }
-    addEventListener('pagehide', () => this.leaveQuietly());
   }
 
   person(userId: string | null): CallPerson {
@@ -147,9 +211,12 @@ export class CallService {
   }
 
   private async loadMembers(): Promise<void> {
-    if (!this.clubId) return;
+    const clubId = this.clubId,
+      user = this.me;
+    if (!clubId || !user) return;
     try {
-      const list = await this.membersData.list(this.clubId, ['active', 'paused']);
+      const list = await this.membersData.list(clubId, ['active', 'paused']);
+      if (this.clubId !== clubId || this.me !== user) return;
       this.members = new Map(list.map((m) => [m.user_id, m]));
       // Names arrive after the first view was built.
       this.peers.update((v) => v.map((p) => ({ ...p, ...this.person(p.userId) })));
@@ -186,7 +253,7 @@ export class CallService {
 
   /** Shows the incoming call (with ringtone for private calls). */
   private async ring(c: CallRow): Promise<void> {
-    if (this.call() || this.incoming()) return;
+    if (!this.permitted(this.me) || this.call() || this.incoming()) return;
     const channel = this.chat.channels()?.find((ch) => ch.id === c.channel_id);
     if (channel?.muted && channel.kind !== 'direct') return;
     const direct = (channel?.kind ?? 'direct') === 'direct';
@@ -204,9 +271,12 @@ export class CallService {
 
   /** Opened from a notification link (`?call=`). */
   async openFromLink(callId: string): Promise<void> {
-    if (this.call()?.id === callId) return;
+    const user = this.me;
+    if (!this.permitted(user) || this.call()?.id === callId) return;
+    const generation = this.generation;
     try {
       const c = await this.data.get(callId);
+      if (generation !== this.generation || !this.permitted(user)) return;
       if (!c || c.ended_at) {
         this.notify.success('That call has ended.');
         return;
@@ -231,50 +301,87 @@ export class CallService {
 
   /** Calls a chat: a private chat rings the other person, a channel starts a group call. */
   async start(channelId: string, video: boolean, name: string): Promise<void> {
-    if (this.call()) {
-      this.notify.success("You're already in a call.");
-      return;
-    }
-    if (!(await this.openMedia(video))) return;
-    try {
-      const c = await this.data.start(channelId, video);
-      this.chatName.set(name);
-      if (c.started_by !== this.me) {
-        // Someone started one a moment earlier: join theirs.
-        await this.enter(await this.data.join(c.id));
-        return;
-      }
-      await this.enter(c);
-      if (this.chatKind(channelId) === 'direct') {
-        this.phase.set('outgoing');
-        this.ringer.outgoing();
-        this.ringTimeout = setTimeout(() => {
-          if (this.phase() === 'outgoing') void this.hangUp('No answer');
-        }, RING_TIMEOUT_MS);
-      }
-    } catch (e) {
-      this.stopMedia();
-      this.notify.error(e, 'Could not start the call.');
-    }
+    await this.connect(
+      video,
+      (admissionId) => this.data.start(channelId, video, admissionId),
+      () => name,
+      'Could not start the call.',
+      true,
+    );
   }
 
   async accept(c: CallRow): Promise<void> {
     this.dismissIncoming();
-    if (this.call()) {
+    await this.connect(
+      c.video && !this.videoBlocked(),
+      (admissionId) => this.data.join(c.id, admissionId),
+      () => {
+        const channel = this.chat.channels()?.find((ch) => ch.id === c.channel_id);
+        return channel?.kind === 'direct'
+          ? this.person(c.started_by).name
+          : (channel?.name ?? 'Call');
+      },
+      'Could not join the call.',
+    );
+  }
+
+  private async connect(
+    video: boolean,
+    admit: (admissionId: string) => Promise<CallRow>,
+    display: () => string,
+    error: string,
+    outgoing = false,
+  ): Promise<void> {
+    const user = this.me;
+    if (!this.permitted(user)) return;
+    if (this.call() || this.connecting) {
       this.notify.success("You're already in a call.");
       return;
     }
-    if (!(await this.openMedia(c.video && !this.videoBlocked()))) return;
+    const generation = ++this.generation;
+    this.connecting = true;
+    this.callOwner = user;
     try {
-      const joined = await this.data.join(c.id);
-      const channel = this.chat.channels()?.find((ch) => ch.id === c.channel_id);
-      this.chatName.set(
-        channel?.kind === 'direct' ? this.person(c.started_by).name : (channel?.name ?? 'Call'),
+      if (!(await this.openMedia(video, generation)) || !this.current(generation)) return;
+      // Bound the entire period of capture before signaling, including admission and ICE.
+      this.connectionTimeout = setTimeout(() => {
+        if (this.current(generation) && !this.signalingReady)
+          void this.hangUp('Could not connect to the call');
+      }, 15000);
+      // Timing out media setup does not cancel a join already sent to the
+      // server. Wait for it before issuing another admission for this account.
+      const previous = this.pendingAdmissions.get(user);
+      if (previous) await previous.catch(() => {});
+      if (!this.current(generation)) return;
+      const admissionId = crypto.randomUUID();
+      const admission = admit(admissionId);
+      this.pendingAdmissions.set(user, admission);
+      let joined: CallRow;
+      try {
+        joined = await admission;
+      } finally {
+        if (this.pendingAdmissions.get(user) === admission) this.pendingAdmissions.delete(user);
+      }
+      if (!this.current(generation)) {
+        if (this.me === user) void this.data.leave(joined.id, { admissionId }).catch(() => {});
+        return;
+      }
+      this.admissionId = admissionId;
+      this.chatName.set(display());
+      await this.enter(
+        joined,
+        generation,
+        outgoing && joined.started_by === user && !joined.answered_at,
       );
-      await this.enter(joined);
     } catch (e) {
-      this.stopMedia();
-      this.notify.error(e, 'Could not join the call.');
+      if (!this.current(generation)) return;
+      this.cleanup();
+      this.notify.error(e, error);
+    } finally {
+      if (this.current(generation)) {
+        this.connecting = false;
+        if (!this.call()) this.cleanup();
+      }
     }
   }
 
@@ -283,7 +390,7 @@ export class CallService {
     this.dismissIncoming();
     if (!inc || inc.channelName) return; // group call: just don't join
     try {
-      await this.data.leave(inc.call.id, true);
+      await this.data.leave(inc.call.id, { decline: true });
     } catch (e) {
       console.warn(e);
     }
@@ -291,15 +398,18 @@ export class CallService {
 
   async hangUp(reason?: string): Promise<void> {
     const c = this.call();
-    if (!c) return;
-    const me = this.me;
-    if (this.topic && me) this.data.send(this.topic, { type: 'bye', from: me });
+    const user = this.callOwner;
+    const admissionId = this.admissionId;
+    const notifyPeers = this.signalingReady;
     this.cleanup(reason);
-    try {
-      await this.data.leave(c.id);
-    } catch (e) {
-      console.warn(e);
-    }
+    if (!c || !user || this.me !== user || !admissionId) return;
+    await this.data.leave(c.id, { admissionId, notifyPeers }).catch(() => {});
+  }
+
+  /** Close all browser media synchronously before sign-out continues. */
+  stopForSignOut(): void {
+    this.dismissIncoming();
+    void this.hangUp();
   }
 
   // -- Emoji reactions --------------------------------------------------------------------------
@@ -312,7 +422,7 @@ export class CallService {
     this.lastReactions = this.lastReactions.filter((t) => now - t < 1000);
     if (this.lastReactions.length >= 6) return;
     this.lastReactions.push(now);
-    this.data.send(this.topic, { type: 'react', from: me, emoji });
+    this.send({ type: 'react', emoji });
     this.float(emoji, me);
   }
 
@@ -339,7 +449,10 @@ export class CallService {
     const stream = this.local();
     if (!stream) return;
     if (this.camOn()) {
+      // A replacement may already be sending to some peers while replaceTrack
+      // is pending for others. Mute both cameras before returning to the UI.
       stream.getVideoTracks().forEach((t) => (t.enabled = false));
+      this.pendingCamera?.getVideoTracks().forEach((t) => (t.enabled = false));
       this.camOn.set(false);
       this.announceMedia();
       return;
@@ -348,12 +461,20 @@ export class CallService {
       this.notify.success(`Video works with up to ${MAX_VIDEO_PEOPLE} people in a call.`);
       return;
     }
+    const generation = this.generation;
     const existing = stream.getVideoTracks()[0];
     if (existing && existing.readyState === 'live') {
       existing.enabled = true;
+      this.pendingCamera?.getVideoTracks().forEach((t) => (t.enabled = true));
     } else {
+      if (this.cameraChanging) return;
+      this.cameraChanging = true;
       try {
         const cam = await navigator.mediaDevices.getUserMedia({ video: this.videoConstraints() });
+        if (this.local() !== stream || !this.current(generation)) {
+          cam.getTracks().forEach((track) => track.stop());
+          return;
+        }
         const track = cam.getVideoTracks()[0];
         stream.addTrack(track);
         this.local.set(new MediaStream(stream.getTracks()));
@@ -363,8 +484,10 @@ export class CallService {
           void this.offer(userId, peer);
         }
       } catch (e) {
-        this.notify.error(e, 'Could not turn the camera on.');
+        if (this.current(generation)) this.notify.error(e, 'Could not turn the camera on.');
         return;
+      } finally {
+        if (this.generation === generation) this.cameraChanging = false;
       }
     }
     this.camOn.set(true);
@@ -375,26 +498,43 @@ export class CallService {
   async flipCam(): Promise<void> {
     const stream = this.local();
     const old = stream?.getVideoTracks()[0];
-    if (!stream || !old) return;
+    if (!stream || !old || this.cameraChanging) return;
+    this.cameraChanging = true;
     const facing = this.facing() === 'user' ? 'environment' : 'user';
+    const generation = this.generation;
+    let cam: MediaStream | undefined;
     try {
-      const cam = await navigator.mediaDevices.getUserMedia({
+      cam = await navigator.mediaDevices.getUserMedia({
         video: { ...this.videoConstraints(), facingMode: facing },
       });
+      if (this.local() !== stream || !this.current(generation)) {
+        cam.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      this.pendingCamera = cam;
       const track = cam.getVideoTracks()[0];
       track.enabled = this.camOn();
       for (const peer of this.conns.values()) {
         const sender = peer.pc.getSenders().find((s) => s.track?.kind === 'video');
         await sender?.replaceTrack(track);
+        if (!this.current(generation)) return;
         void this.applyQuality();
       }
+      track.enabled = this.camOn();
       stream.removeTrack(old);
       old.stop();
       stream.addTrack(track);
       this.local.set(new MediaStream(stream.getTracks()));
       this.facing.set(facing);
+      this.pendingCamera = null;
     } catch (e) {
-      this.notify.error(e, 'Could not switch the camera.');
+      if (this.current(generation)) this.notify.error(e, 'Could not switch the camera.');
+    } finally {
+      if (this.generation === generation) this.cameraChanging = false;
+      if (cam && this.pendingCamera === cam) {
+        this.pendingCamera = null;
+        cam.getTracks().forEach((track) => track.stop());
+      }
     }
   }
 
@@ -407,17 +547,22 @@ export class CallService {
     };
   }
 
-  private async openMedia(video: boolean): Promise<boolean> {
+  private async openMedia(video: boolean, generation: number): Promise<boolean> {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: video ? this.videoConstraints() : false,
       });
+      if (!this.current(generation)) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       this.local.set(stream);
       this.micOn.set(true);
       this.camOn.set(video);
       return true;
     } catch (e) {
+      if (!this.current(generation)) return false;
       const name = (e as { name?: string })?.name;
       this.notify.error(
         e,
@@ -436,52 +581,110 @@ export class CallService {
     this.local.set(null);
   }
 
-  private announceMedia(): void {
-    const me = this.me;
-    if (this.topic && me)
-      this.data.send(this.topic, { type: 'media', from: me, mic: this.micOn(), cam: this.camOn() });
+  private send(signal: Parameters<CallData['send']>[1], generation = this.generation): void {
+    const call = this.call();
+    if (call && this.signalingReady && this.current(generation))
+      void this.data.send(call.id, signal).catch(() => {});
+  }
+
+  private announceMedia(generation = this.generation): void {
+    const call = this.call();
+    if (!call || !this.signalingReady || !this.current(generation)) return;
+    // The relay uses separate HTTP requests. Send one at a time so an old
+    // mute state cannot arrive after a newer one. Coalesce rapid toggles.
+    if (this.mediaUpdate) {
+      this.mediaUpdate.queued = true;
+      return;
+    }
+    const update = { queued: false };
+    this.mediaUpdate = update;
+    void this.data
+      .send(call.id, { type: 'media', mic: this.micOn(), cam: this.camOn() })
+      .catch(() => {})
+      .finally(() => {
+        if (this.mediaUpdate !== update) return;
+        this.mediaUpdate = null;
+        if (update.queued) this.announceMedia(generation);
+      });
   }
 
   // -- Connecting --------------------------------------------------------------------------------
 
-  /** Joins the call's topic and announces me; people already there send me offers. */
-  private async enter(c: CallRow): Promise<void> {
+  private async enter(c: CallRow, generation: number, outgoing: boolean): Promise<void> {
     this.call.set(c);
-    this.phase.set('connecting');
-    this.ice = await this.data.iceServers();
-    const me = this.me!;
+    this.phase.set(
+      outgoing && this.chatKind(c.channel_id) === 'direct' ? 'outgoing' : 'connecting',
+    );
+    const ice = await this.data.iceServers();
+    if (!this.current(generation)) return;
+    this.ice = ice;
     this.topic = this.data.signals(
       c.id,
-      (s) => void this.onSignal(s),
-      () => {
-        this.data.send(this.topic!, { type: 'join', from: me });
+      this.callOwner!,
+      (s) => {
+        if (this.current(generation) && this.signalingReady)
+          void this.onSignal(s, generation).catch(() => {});
+      },
+      (ready) => {
+        if (!this.current(generation)) return;
+        this.signalingReady = ready;
+        if (!ready) return;
+        if (this.connectionTimeout) clearTimeout(this.connectionTimeout);
+        this.connectionTimeout = null;
+        this.send({ type: 'join' }, generation);
         this.announceMedia();
       },
     );
-    this.heartbeat = setInterval(() => {
-      void this.data.heartbeat(c.id).then(
-        (alive) => {
-          if (!alive && this.call()?.id === c.id) this.cleanup('Call ended');
-        },
-        () => undefined,
-      );
-    }, HEARTBEAT_MS);
-    void this.keepScreenOn();
-    // Alone in a group call: show it as running while waiting for others.
-    if (this.chatKind(c.channel_id) !== 'direct') this.phase.set('in-call');
+    this.heartbeat = setInterval(() => void this.checkAdmission(c.id, generation), HEARTBEAT_MS);
+    void this.keepScreenOn(generation);
+    if (this.phase() === 'outgoing') {
+      this.ringer.outgoing();
+      this.ringTimeout = setTimeout(() => {
+        if (this.phase() === 'outgoing') void this.hangUp('No answer');
+      }, RING_TIMEOUT_MS);
+    } else if (this.chatKind(c.channel_id) !== 'direct') this.phase.set('in-call');
   }
 
-  private async onSignal(s: Signal): Promise<void> {
+  private async checkAdmission(callId: string, generation: number): Promise<void> {
+    if (!this.current(generation) || this.heartbeatRunning) return;
+    this.heartbeatRunning = true;
+    try {
+      const alive = await this.data.heartbeat(callId);
+      if (!this.current(generation)) return;
+      if (!alive) {
+        this.cleanup('Call ended');
+        return;
+      }
+      const existing = [...this.conns.entries()];
+      const participants = new Set((await this.data.participants(callId)).map((p) => p.user_id));
+      if (!this.current(generation)) return;
+      for (const [user, peer] of existing) {
+        if (!participants.has(user) && this.conns.get(user) === peer) this.dropPeer(user);
+      }
+    } catch (error) {
+      if (
+        this.current(generation) &&
+        ['401', '403', '42501', 'PGRST301', 'PGRST303'].includes(
+          String((error as { code?: unknown })?.code),
+        )
+      )
+        this.cleanup('Call ended');
+    } finally {
+      if (this.current(generation)) this.heartbeatRunning = false;
+    }
+  }
+
+  private async onSignal(s: Signal, generation: number): Promise<void> {
     const me = this.me;
-    if (!me || s.from === me) return;
+    if (!me || !this.current(generation) || s.from === me) return;
     if ('to' in s && s.to !== me) return;
     switch (s.type) {
       case 'join': {
         // Rejoin after a reload: start over with that person.
-        this.dropPeer(s.from);
+        this.dropPeer(s.from, false);
         const peer = this.createPeer(s.from);
         await this.offer(s.from, peer);
-        this.announceMedia();
+        this.announceMedia(generation);
         break;
       }
       case 'offer': {
@@ -492,12 +695,8 @@ export class CallService {
         await peer.pc.setRemoteDescription({ type: 'offer', sdp: s.sdp });
         await this.flushIce(peer);
         await peer.pc.setLocalDescription(await peer.pc.createAnswer());
-        this.data.send(this.topic!, {
-          type: 'answer',
-          from: me,
-          to: s.from,
-          sdp: peer.pc.localDescription!.sdp,
-        });
+        if (this.conns.get(s.from) === peer)
+          this.send({ type: 'answer', to: s.from, sdp: peer.pc.localDescription!.sdp }, generation);
         break;
       }
       case 'answer': {
@@ -517,13 +716,18 @@ export class CallService {
       }
       case 'media': {
         const peer = this.conns.get(s.from);
-        if (!peer) return;
+        if (!peer) {
+          // A media update can beat the join/offer. It must not open a peer.
+          this.earlyMedia.set(s.from, { mic: s.mic, cam: s.cam });
+          return;
+        }
         peer.mic = s.mic;
         peer.cam = s.cam;
         this.refresh();
         break;
       }
       case 'bye': {
+        this.earlyMedia.delete(s.from);
         this.dropPeer(s.from);
         break;
       }
@@ -536,11 +740,13 @@ export class CallService {
 
   private createPeer(userId: string): Peer {
     const pc = new RTCPeerConnection({ iceServers: this.ice });
+    const media = this.earlyMedia.get(userId);
+    this.earlyMedia.delete(userId);
     const peer: Peer = {
       pc,
       stream: null,
-      mic: true,
-      cam: false,
+      mic: media?.mic ?? true,
+      cam: media?.cam ?? false,
       state: 'connecting',
       pendingIce: [],
       makingOffer: false,
@@ -550,25 +756,24 @@ export class CallService {
     local?.getTracks().forEach((t) => pc.addTrack(t, local));
     // A voice call can still receive video if the other side turns the camera on.
     if (!local?.getVideoTracks().length) pc.addTransceiver('video', { direction: 'recvonly' });
+    const generation = this.generation;
     pc.onicecandidate = (e) => {
-      if (e.candidate && this.topic && this.me)
-        this.data.send(this.topic, {
-          type: 'ice',
-          from: this.me,
-          to: userId,
-          candidate: e.candidate.toJSON(),
-        });
+      if (e.candidate && this.conns.get(userId) === peer)
+        this.send({ type: 'ice', to: userId, candidate: e.candidate.toJSON() }, generation);
     };
     pc.ontrack = (e) => {
+      if (!this.current(generation) || this.conns.get(userId) !== peer) return;
       peer.stream = e.streams[0] ?? new MediaStream([e.track]);
       e.track.onunmute = () => this.refresh();
       this.refresh();
     };
     pc.onconnectionstatechange = () => {
+      if (!this.current(generation) || this.conns.get(userId) !== peer) return;
       const st = pc.connectionState;
       if (st === 'connected') {
         peer.state = 'connected';
         this.onConnected();
+        this.announceMedia(generation);
       } else if (st === 'disconnected') {
         peer.state = 'reconnecting';
       } else if (st === 'failed') {
@@ -583,17 +788,13 @@ export class CallService {
   }
 
   private async offer(userId: string, peer: Peer, iceRestart = false): Promise<void> {
-    const me = this.me;
-    if (!me || !this.topic) return;
+    const generation = this.generation;
+    if (!this.current(generation) || !this.signalingReady) return;
     try {
       peer.makingOffer = true;
       await peer.pc.setLocalDescription(await peer.pc.createOffer({ iceRestart }));
-      this.data.send(this.topic, {
-        type: 'offer',
-        from: me,
-        to: userId,
-        sdp: peer.pc.localDescription!.sdp,
-      });
+      if (this.conns.get(userId) === peer)
+        this.send({ type: 'offer', to: userId, sdp: peer.pc.localDescription!.sdp }, generation);
     } catch (e) {
       console.warn('Offer failed', e);
     } finally {
@@ -637,7 +838,7 @@ export class CallService {
     }
   }
 
-  private dropPeer(userId: string): void {
+  private dropPeer(userId: string, endDirect = true): void {
     const peer = this.conns.get(userId);
     if (!peer) return;
     peer.pc.close();
@@ -648,6 +849,7 @@ export class CallService {
     // A private call ends when the other person leaves.
     const c = this.call();
     if (
+      endDirect &&
       c &&
       !this.conns.size &&
       this.chatKind(c.channel_id) === 'direct' &&
@@ -668,27 +870,30 @@ export class CallService {
     );
   }
 
-  private async keepScreenOn(): Promise<void> {
+  private async keepScreenOn(generation: number): Promise<void> {
     try {
       const wl = (
         navigator as Navigator & {
           wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> };
         }
       ).wakeLock;
-      this.wakeLock = (await wl?.request('screen')) ?? null;
+      const lock = await wl?.request('screen');
+      if (this.current(generation)) this.wakeLock = lock ?? null;
+      else await lock?.release();
     } catch {
-      this.wakeLock = null;
+      // Calls work without a screen wake lock.
     }
   }
 
-  private leaveQuietly(): void {
-    const c = this.call();
-    if (!c) return;
-    if (this.topic && this.me) this.data.send(this.topic, { type: 'bye', from: this.me });
-    void this.data.leave(c.id).catch(() => undefined);
-  }
-
   private cleanup(reason?: string): void {
+    ++this.generation;
+    this.callOwner = null;
+    this.admissionId = null;
+    this.connecting = false;
+    this.signalingReady = false;
+    this.heartbeatRunning = false;
+    if (this.connectionTimeout) clearTimeout(this.connectionTimeout);
+    this.connectionTimeout = null;
     for (const peer of this.conns.values()) peer.pc.close();
     this.conns.clear();
     if (this.topic) this.data.close(this.topic);
@@ -700,6 +905,11 @@ export class CallService {
     this.ringer.stop();
     void this.wakeLock?.release().catch(() => undefined);
     this.wakeLock = null;
+    this.mediaUpdate = null;
+    this.earlyMedia.clear();
+    this.cameraChanging = false;
+    this.pendingCamera?.getTracks().forEach((track) => track.stop());
+    this.pendingCamera = null;
     this.stopMedia();
     const was = this.call();
     this.call.set(null);

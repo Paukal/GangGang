@@ -12,16 +12,17 @@ import {
   Component,
   DestroyRef,
   computed,
-  inject,
-  signal,
   effect,
-  untracked,
+  inject,
+  linkedSignal,
+  signal,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../../core/auth.service';
 import { ClubService, displayName } from '../../core/club.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { MembersData, type MemberRow } from '../members/members.data';
@@ -31,6 +32,10 @@ import { PageState } from '../../shared/ui/page-state';
 import { ChannelSettingsDialog, type ChannelSettingsData } from './channel-settings.dialog';
 import { ChatData, expiryLabel, type Channel, type ChannelOverview } from './chat.data';
 import { ChatService } from './chat.service';
+import { outboxSubmittedDrafts } from './chat-storage';
+import { SealedChatService } from './sealed-chat.service';
+import { LocalChatReader, previewableChannel } from './local-chat-reader.service';
+import { chatNow, messageDeadline } from './chat-clock';
 import { OnlineNow } from './online-now';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 
@@ -491,6 +496,13 @@ export class ChatListPage {
   private readonly dialog = inject(MatDialog);
   private readonly sheet = inject(MatBottomSheet);
   private readonly data = inject(ChatData);
+  private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyed = inject(DestroyRef);
+  private readonly current = () =>
+    !this.destroyed.destroyed && this.generation === this.auth.generation();
+  private readonly secure = inject(SealedChatService);
+  private readonly reader = inject(LocalChatReader);
 
   /** Long-press a channel: mark read/unread, mute. */
   protected actions(c: ChannelOverview): void {
@@ -508,6 +520,7 @@ export class ChatListPage {
   }
 
   private async apply(c: ChannelOverview, action: ChannelAction): Promise<void> {
+    if (!this.current()) return;
     try {
       if (action === 'read') {
         this.chat.clearUnread(c.id);
@@ -516,11 +529,12 @@ export class ChatListPage {
         await this.data.markUnread(c.id);
       } else {
         await this.data.setMuted(c.id, action === 'mute');
+        if (!this.current()) return;
         this.chat.setMutedLocally(c.id, action === 'mute');
       }
-      await this.chat.refresh();
+      if (this.current()) await this.chat.refresh();
     } catch (e) {
-      this.notify.error(e, 'Could not update the channel.');
+      if (this.current()) this.notify.error(e, 'Could not update the channel.');
     }
   }
 
@@ -532,17 +546,22 @@ export class ChatListPage {
       id: c.id,
       slug: c.slug,
       name: c.kind === 'direct' ? this.peerName(c) : c.name,
+      visibility: c.visibility,
+      is_member: c.is_member,
+      kind: c.kind,
+      expires_at: c.expires_at,
     }));
     const names: Record<string, string> = {};
     for (const m of this.members()) names[m.user_id] = displayName(m.profile);
     const { openSearch } = await import('./search.dialog');
+    if (!this.current()) return;
     const pick = await openSearch(this.dialog, {
       clubId,
       chats,
       names,
       myId: this.club.membership()?.user_id ?? null,
     });
-    if (pick)
+    if (pick && this.current())
       void this.router.navigate(['/chat', pick.slug], { queryParams: { m: pick.messageId } });
   }
 
@@ -553,12 +572,22 @@ export class ChatListPage {
   );
   /** Private chats with messages (they empty out as messages disappear) or an unsent draft. */
   protected readonly direct = computed(() => {
+    this.messageRefresh();
+    const now = chatNow();
     const drafts = this.drafts();
     const at = (c: ChannelOverview) => this.latestAt(c) ?? '';
     return (
       this.chat
         .channels()
-        ?.filter((c) => c.kind === 'direct' && (c.last_message || drafts.has(c.id)))
+        ?.flatMap((c): ChannelOverview[] => {
+          if (c.kind !== 'direct') return [];
+          if (c.last_message && messageDeadline(c.last_message, c) > now) return [c];
+          // A draft outlives the last message, its read receipts and any reactions.
+          if (!drafts.has(c.id)) return [];
+          return c.last_message
+            ? [{ ...c, last_message: null, last_reaction: null, unread: 0 }]
+            : [c];
+        })
         // Chats with only a draft first, then newest activity.
         .sort(
           (a, b) => Number(!b.last_message) - Number(!a.last_message) || at(b).localeCompare(at(a)),
@@ -566,26 +595,71 @@ export class ChatListPage {
     );
   });
 
-  // ------------------------------------------------------------- drafts
-  /** What I started typing and didn't send, per chat (saved on this device by the chat). */
-  protected readonly drafts = signal<ReadonlyMap<string, string>>(new Map());
-  private readDrafts(): void {
-    const map = new Map<string, string>();
-    // Drafts are saved per account: "gg-draft:<my id>:<chat id>".
-    const me = this.club.membership()?.user_id;
-    const prefix = me ? `gg-draft:${me}:` : null;
-    try {
-      for (let i = 0; prefix && i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key?.startsWith(prefix)) continue;
-        const text = localStorage.getItem(key)?.trim();
-        if (text) map.set(key.slice(prefix.length), text.replace(/\s+/g, ' ').slice(0, 120));
-      }
-    } catch {
-      // Storage blocked: no drafts to show.
+  private readonly draftOwner = computed(() => {
+    const user = this.auth.user()?.id;
+    const membership = this.club.membership();
+    return user && membership?.user_id === user && this.club.hasAccess()
+      ? { user, club: membership.club_id, revision: this.secure.revision() }
+      : null;
+  });
+  private readonly messageOwner = computed(() => {
+    const owner = this.draftOwner();
+    return owner && { owner, verification: this.secure.verificationRevision() };
+  });
+  private readonly messagePreviews = linkedSignal({
+    source: this.messageOwner,
+    computation: (): ReadonlyMap<
+      string,
+      { created: string; sender?: string | null; text: string }
+    > => new Map(),
+  });
+  private readonly messageRefresh = signal(0);
+
+  private async readMessagePreviews(
+    user: string,
+    channels: ChannelOverview[],
+    active: () => boolean,
+  ) {
+    const matched = channels.filter(previewableChannel);
+    const previews = new Map<string, { created: string; sender?: string | null; text: string }>();
+    // Limit parallel roster lookups when first opening the chat list.
+    for (let index = 0; index < matched.length && active(); index += 6) {
+      await Promise.all(
+        matched.slice(index, index + 6).map(async (channel) => {
+          const last = channel.last_message!;
+          const text = await this.reader.preview(user, channel).catch(() => null);
+          if (text && active() && previewableChannel(channel))
+            previews.set(channel.id, { created: last.created_at, sender: last.sender_id, text });
+        }),
+      );
     }
-    this.drafts.set(map);
+    return previews;
   }
+
+  private readonly draftRefresh = signal(0);
+  // Reset decrypted previews as soon as the account, club or keys change.
+  private readonly drafts = linkedSignal({
+    source: this.draftOwner,
+    computation: (): ReadonlyMap<string, string> => new Map(),
+  });
+
+  private async readDrafts(user: string, channels: ChannelOverview[]) {
+    const previews = new Map<string, string>();
+    const submitted = await outboxSubmittedDrafts(user);
+    await Promise.all(
+      channels
+        .filter((c) => !c.is_archived && (c.visibility === 'everyone' || c.is_member))
+        .map(async (c) => {
+          const draft = await this.secure
+            .readDraft(user, c.id, submitted.get(c.id))
+            .catch(() => '');
+          const text = draft.trim().replace(/\s+/g, ' ').slice(0, 120);
+          if (text) previews.set(c.id, text);
+        }),
+    );
+    return previews;
+  }
+
   protected draftOf(channelId: string): string | null {
     return this.drafts().get(channelId) ?? null;
   }
@@ -620,9 +694,9 @@ export class ChatListPage {
     if (!clubId) return;
     try {
       const channel = await this.data.openDirect(clubId, m.user_id);
-      void this.router.navigate(['/chat', channel.slug]);
+      if (this.current()) void this.router.navigate(['/chat', channel.slug]);
     } catch (e) {
-      this.notify.error(e, 'Could not open the chat.');
+      if (this.current()) this.notify.error(e, 'Could not open the chat.');
     }
   }
   private readonly members = signal<MemberRow[]>([]);
@@ -653,22 +727,99 @@ export class ChatListPage {
 
   constructor() {
     void this.chat.refresh();
-    // Again once my account is known (drafts are saved per account).
-    effect(() => {
-      this.club.membership();
-      untracked(() => this.readDrafts());
+    effect((onCleanup) => {
+      const owner = this.draftOwner();
+      const channels = this.chat.channels();
+      const refresh = this.draftRefresh();
+      if (!owner || !channels) return;
+      let active = true;
+      onCleanup(() => (active = false));
+      void this.readDrafts(owner.user, channels).then((previews) => {
+        if (
+          active &&
+          this.draftOwner() === owner &&
+          this.chat.channels() === channels &&
+          this.draftRefresh() === refresh
+        )
+          this.drafts.set(previews);
+      });
+    });
+    effect((onCleanup) => {
+      const owner = this.messageOwner();
+      const channels = this.chat.channels();
+      const refresh = this.messageRefresh();
+      if (!owner || !channels) return;
+      let active = true;
+      const now = chatNow();
+      const until = Math.min(
+        ...channels
+          .filter((c) => c.last_message)
+          .map((c) => messageDeadline(c.last_message!, c))
+          .filter((until) => until > now),
+      );
+      const deadline = Number.isFinite(until)
+        ? setTimeout(
+            () => this.messageRefresh.update((v) => v + 1),
+            Math.max(1, Math.min(until - now, 2_147_483_647)),
+          )
+        : undefined;
+      // Drop expired plaintext now, even if a refresh hangs while offline.
+      this.messagePreviews.update((previous) => {
+        const kept = new Map(previous);
+        for (const [id, entry] of previous) {
+          const c = channels.find((channel) => channel.id === id);
+          if (
+            !c ||
+            !previewableChannel(c) ||
+            c.last_message?.sender_id !== entry.sender ||
+            c.last_message?.created_at !== entry.created
+          )
+            kept.delete(id);
+        }
+        return kept.size === previous.size ? previous : kept;
+      });
+      onCleanup(() => {
+        active = false;
+        clearTimeout(deadline);
+      });
+      const current = () =>
+        active &&
+        this.messageOwner() === owner &&
+        this.chat.channels() === channels &&
+        refresh === this.messageRefresh();
+      void this.readMessagePreviews(owner.owner.user, channels, current).then((previews) => {
+        if (current()) {
+          for (const channel of channels)
+            if (!previewableChannel(channel)) previews.delete(channel.id);
+          this.messagePreviews.set(previews);
+        }
+      });
     });
     const onVisible = () => {
-      if (document.visibilityState === 'visible') this.readDrafts();
+      if (document.visibilityState === 'visible') {
+        this.draftRefresh.update((value) => value + 1);
+        this.messageRefresh.update((value) => value + 1);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
-    inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
+    const refresh = setInterval(() => {
+      if (document.visibilityState === 'visible' && this.chat.channels()?.some(previewableChannel))
+        this.messageRefresh.update((value) => value + 1);
+    }, 20_000);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    });
     const clubId = this.club.clubId();
     if (clubId)
       inject(MembersData)
         .list(clubId, ['active', 'paused', 'former'])
-        .then((list) => this.members.set(list))
-        .catch((e) => console.warn('Could not load members', e));
+        .then((list) => {
+          if (this.current()) this.members.set(list);
+        })
+        .catch((e) => {
+          if (this.current()) console.warn('Could not load members', e);
+        });
   }
 
   protected icon(c: ChannelOverview): string {
@@ -686,19 +837,29 @@ export class ChatListPage {
   }
 
   protected preview(c: ChannelOverview): string {
+    this.messageRefresh();
     const m = c.last_message;
-    if (!m) return c.description || 'No messages yet';
+    if (!m || !(messageDeadline(m, c) > chatNow())) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
+    const local = !m.deleted && previewableChannel(c) && this.messagePreviews().get(c.id);
+    const decrypted =
+      local &&
+      local.created === m.created_at &&
+      local.sender === m.sender_id &&
+      m.body === 'Encrypted message'
+        ? local.text
+        : null;
     // Photo-only messages have no text.
     const text =
       m.media === 'gift'
         ? '🎁 Surprise'
-        : m.media === 'location'
-          ? '📍 Location'
-          : m.media === 'audio'
-            ? '🎤 Voice message'
-            : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo');
+        : (decrypted ??
+          (m.media === 'location'
+            ? '📍 Location'
+            : m.media === 'audio'
+              ? '🎤 Voice message'
+              : m.body || (m.media === 'video' ? '🎥 Video' : '📷 Photo')));
     if (m.kind === 'system') return text;
     const mine = !!m.sender_id && m.sender_id === this.club.membership()?.user_id;
     return `${mine ? 'You' : (m.sender_first_name ?? 'Someone')}: ${text}`;
@@ -744,12 +905,12 @@ export class ChatListPage {
       { data: { clubId }, autoFocus: 'first-tabbable' },
     );
     const channel = await firstValueFrom(ref.afterClosed());
-    if (!channel) return;
+    if (!channel || !this.current()) return;
     try {
       await this.chat.refresh();
-      await this.router.navigate(['/chat', channel.slug]);
+      if (this.current()) await this.router.navigate(['/chat', channel.slug]);
     } catch (e) {
-      this.notify.error(e);
+      if (this.current()) this.notify.error(e);
     }
   }
 }

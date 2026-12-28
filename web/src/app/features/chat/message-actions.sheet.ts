@@ -24,8 +24,6 @@ export interface MessageActionsData {
   canForward: boolean;
   canReply?: boolean;
   canEdit: boolean;
-  /** Editing someone else's message: once a day, costs 5 points. */
-  editCosts?: boolean;
   canDelete: boolean;
   /** Admin: turn this photo into a gamble surprise. */
   gamble?: boolean;
@@ -118,7 +116,8 @@ export type MessageAction =
         data.canEdit ||
         data.canDelete ||
         data.pin ||
-        data.gift
+        data.gift ||
+        data.gamble
       ) {
         <mat-action-list>
           @if (data.canReply) {
@@ -150,10 +149,7 @@ export type MessageAction =
           @if (data.canEdit) {
             <button mat-list-item type="button" (click)="done({ type: 'edit' })">
               <mat-icon matListItemIcon>edit</mat-icon>
-              <span matListItemTitle>{{ data.editCosts ? 'Edit their message' : 'Edit' }}</span>
-              @if (data.editCosts) {
-                <span matListItemLine>cost: 2pts · once a day</span>
-              }
+              <span matListItemTitle>Edit</span>
             </button>
           }
           @if (data.gamble) {

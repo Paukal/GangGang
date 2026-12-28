@@ -1,6 +1,6 @@
 // E2E: emoji reactions on chat messages, with the page's queries and realtime.
 // Runs against a freshly reset local stack (seed data); see tests/e2e/run.mjs.
-import crypto from 'node:crypto';
+import { sendSealed } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 const URL_ = (process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'), KEY = (process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH');
 const mk = () => createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -13,7 +13,7 @@ const aisteId = (await aiste.auth.getUser()).data.user.id;
 const tomasId = (await tomas.auth.getUser()).data.user.id;
 
 const general = (await aiste.from('chat_channels').select('id').eq('club_id', CLUB).eq('slug', 'general').single()).data;
-const sent = await aiste.rpc('send_message', { p_channel_id: general.id, p_body: 'Who is up for bowling?', p_client_id: crypto.randomUUID() });
+const sent = await sendSealed(aiste, general.id);
 ok(!sent.error, `message sent (${sent.error?.message ?? 'ok'})`);
 const msgId = sent.data.id;
 

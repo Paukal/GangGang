@@ -231,6 +231,45 @@ h3 {
   align-self: center;
 }
 
+// Keep the full week and greeting beside the logo on narrow phones.
+@media (max-width: 364px) {
+  header.home-head.page-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+    .backup {
+      grid-column: 2 / -1;
+      grid-row: 2;
+      justify-self: start;
+    }
+    .bell {
+      grid-column: 3;
+      grid-row: 1;
+    }
+  }
+}
+
+// Reserve space for the title and backup control alongside the call buttons.
+@media (max-width: 540px) {
+  app-channel-page .head app-people-row {
+    display: none;
+  }
+  app-channel-page .head .chat-peer-avatar {
+    margin-inline: 0 4px;
+  }
+}
+@media (max-width: 380px) {
+  app-channel-page .head > .mat-mdc-icon-button {
+    --mat-icon-button-state-layer-size: 34px;
+    padding: 5px;
+  }
+  app-channel-page .head .muted-badge {
+    font-size: 0;
+    gap: 0;
+    padding: 4px;
+  }
+}
+
 // Profile photos you can tap to open full screen.
 .photo-btn {
   flex: none;
@@ -352,6 +391,29 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.chat-message-body.failed {
+  .meta {
+    opacity: 1;
+    justify-content: flex-end;
+    inline-size: 100%;
+    gap: 0;
+  }
+  .failed-label {
+    flex-basis: 100%;
+    text-align: end;
+    color: var(--mat-sys-error);
+    margin-block-start: 4px;
+  }
+  .retry {
+    border: none;
+    background: none;
+    padding: 0 8px;
+    min-block-size: 40px;
+    font: var(--mat-sys-label-large);
+    color: var(--mat-sys-primary);
+    cursor: pointer;
+  }
 }
 .chat-menu-emoji {
   // lines up with the menu's other icons (24px + their 16px gap)

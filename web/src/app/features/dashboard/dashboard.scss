@@ -37,6 +37,13 @@
       margin: 0;
     }
   }
+  .backup {
+    flex: none;
+    padding-inline: 8px;
+  }
+  @media (max-width: 430px) {
+    gap: 4px;
+  }
   .bell {
     position: relative;
     flex: none;

@@ -18,6 +18,7 @@ import { adminClient } from '../_shared/supabase.ts';
 interface Subscription {
   endpoint: string;
   p256dh: string;
+  preview?: { user: string; message: string; token: string } | null;
   auth: string;
 }
 interface Action {
@@ -30,10 +31,14 @@ interface Action {
 }
 interface Delivery {
   id: string;
+  attempt: number;
+  user_id: string;
   title: string;
   body: string;
   url: string | null;
   collapse_key: string | null;
+  /** Earliest chat or message deadline. Absent on older database versions. */
+  chat_expires_at?: string | null;
   /** Unread count for the app-icon badge. */
   badge: number | null;
   /** Chat pushes: the chat's name and unread count (the phone merges 3+ chats into one). */
@@ -48,6 +53,8 @@ interface Delivery {
 }
 interface Result {
   id: string;
+  attempt: number;
+  failed: string[];
   sent: string[];
   gone: string[];
   error: string | null;
@@ -89,9 +96,10 @@ function isCheckin(d: Delivery): boolean {
 }
 
 /** Payload understood by Angular's service worker (ngsw): shows the notification, opens `url` on click. */
-function payload(d: Delivery): string {
+function payload(d: Delivery, preview?: Subscription['preview']): string {
   if (isCheckin(d)) {
     return JSON.stringify({
+      owner: d.user_id,
       checkin: { reach: d.reach ? `${functionsBase}/push-action?t=${d.reach}` : null },
     });
   }
@@ -106,7 +114,11 @@ function payload(d: Delivery): string {
       ? { operation: 'sendRequest', url: `${functionsBase}/push-action?t=${a.token}` }
       : { operation: 'navigateLastFocusedOrOpen', url: a.url ?? url };
   }
-  return JSON.stringify({
+  const body = JSON.stringify({
+    // Keep the capability outside notification.data so it is never attached
+    // to the displayed notification or reused in a grouped summary.
+    owner: d.user_id,
+    preview: preview ?? undefined,
     notification: {
       title: plainEmoji(d.title),
       body: plainEmoji(d.body),
@@ -141,32 +153,45 @@ function payload(d: Delivery): string {
       },
     },
   });
+  // Web Push payloads are size-limited. Never lose a notification to a preview.
+  return preview && new TextEncoder().encode(body).length > 3800 ? payload(d) : body;
 }
 
 async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result> {
-  const result: Result = { id: d.id, sent: [], gone: [], error: null };
+  const result: Result = { id: d.id, attempt: d.attempt, sent: [], gone: [], failed: [], error: null };
+  // A queued alert cannot outlive its chat, direct-message window or timer.
+  const normalTtl = isCheckin(d) ? 20 * 60 : isRinging(d) ? 60 : 3 * 24 * 3600;
+  const ttl = d.chat_expires_at == null ? normalTtl
+    : Math.min(normalTtl, Math.floor((Date.parse(d.chat_expires_at) - Date.now()) / 1000));
+  if (!(ttl > 0)) {
+    // No time left to hand off. Leave the endpoints untouched. The next
+    // claim rechecks expiration and retires this delivery without sending.
+    result.error = 'Chat expired before dispatch';
+    return result;
+  }
   const errors: string[] = [];
   await Promise.all(
     d.subscriptions.map(async (s) => {
       try {
         await as
           .subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
-          .pushTextMessage(payload(d), {
+          .pushTextMessage(payload(d, s.preview), {
             // Check-ins: low priority (a sleeping phone takes it when it wakes anyway) and dropped
             // after 20 minutes, before the next one.
             urgency: isCheckin(d) ? webpush.Urgency.Low : webpush.Urgency.High,
-            // Kept 3 days for phones that are off or offline; the topic keeps only the latest per chat.
-            // A ringing call is useless a minute later.
-            ttl: isCheckin(d) ? 20 * 60 : isRinging(d) ? 60 : 3 * 24 * 3600,
+            ttl,
             topic: topic(d.collapse_key),
           });
         result.sent.push(s.endpoint);
       } catch (e) {
         if (e instanceof webpush.PushMessageError) {
           const status = e.response.status;
-          // 404/410: the browser dropped this subscription. 400/403: unusable keys.
+          // Retire gone endpoints only. Retry network failures, timeouts, throttling and 5xx.
           if (status === 404 || status === 410) result.gone.push(s.endpoint);
-          errors.push(`${status} ${await e.response.text().catch(() => '')}`.slice(0, 200));
+          else if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
+            result.failed.push(s.endpoint);
+          }
+          errors.push(`HTTP ${status}`);
         } else {
           errors.push(String(e).slice(0, 200));
         }

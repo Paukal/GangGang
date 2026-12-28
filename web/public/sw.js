@@ -1,5 +1,5 @@
-// GangGang's service worker: Angular's worker (offline cache, updates, showing pushes,
-// notification taps and buttons) plus:
+// GangGang's service worker adds notification handling and sharing to Angular's
+// offline cache and update handling.
 // - the number on the app icon, which Angular's worker doesn't set. Each push carries the
 //   person's unread count in notification.data.badge.
 // - "Share → GangGang" from other apps (manifest share_target): the shared photos, videos and
@@ -41,111 +41,149 @@ async function saveShare(request) {
   return Response.redirect('/share', 303);
 }
 
-importScripts('./ngsw-worker.js');
-
-self.addEventListener('push', (event) => {
-  let count = null;
-  try {
-    count = event.data ? event.data.json()?.notification?.data?.badge : null;
-  } catch {
-    return;
-  }
-  if (typeof count !== 'number' || !self.navigator.setAppBadge) return;
-  const done = count > 0 ? self.navigator.setAppBadge(count) : self.navigator.clearAppBadge();
-  event.waitUntil(done.catch(() => {}));
-});
-
-// A push reached this phone: quietly tell the server ("phone connected"), at most every 2 minutes.
-// Nothing extra is shown; this rides on notifications the person gets anyway.
-let lastReach = 0;
-self.addEventListener('push', (event) => {
-  let url = null;
-  let force = false;
-  try {
-    const data = event.data ? event.data.json()?.notification?.data : null;
-    url = data?.reach ?? null;
-    force = data?.forceReach === true;
-  } catch {
-    return;
-  }
-  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return;
-  // Lock-screen tests always report, to measure how long they took.
-  if (!force && Date.now() - lastReach < 2 * 60_000) return;
-  lastReach = Date.now();
-  event.waitUntil(fetch(url, { method: 'POST' }).catch(() => {}));
-});
-
-// Silent check-in (every 30 min, Android only): browsers require a notification for every push,
-// so show a silent one, report "phone connected", and close it once the push is handled. Nothing
-// sounds or buzzes, and it isn't in the app's Notifications. Any leftover one is closed by the
-// next push.
-const CHECKIN_TAG = 'gg-checkin';
-async function closeCheckins() {
-  const list = await self.registration.getNotifications({ tag: CHECKIN_TAG });
-  for (const n of list) n.close();
+// Handle both ordinary and encrypted alerts before Angular can display them.
+try {
+  importScripts('./push-preview.js');
+} catch {
+  // A missing bundle cannot establish who owns this browser's notifications.
 }
+
+const CHECKIN_TAG = 'gg-checkin';
+const showing = new Map();
+const closing = new Set();
+let lastReach = { session: null, at: 0 };
+
+function pushSession(owner) {
+  return self.GangGangPreview?.activePushSession?.(owner) ?? Promise.resolve(null);
+}
+
+async function stillOwned(owner, session) {
+  return !!session && (await pushSession(owner)) === session;
+}
+
+function closeNotification(note) {
+  if (note.data?.pushDisplay) {
+    closing.add(note.data.pushDisplay);
+    setTimeout(() => closing.delete(note.data.pushDisplay), 2000);
+  }
+  note.close();
+}
+
+async function showOwned(owner, session, title, options) {
+  if (!(await stillOwned(owner, session))) return;
+  await self.registration.showNotification(title, {
+    ...options,
+    data: { ...options.data, pushOwner: owner, pushSession: session, pushDisplay: crypto.randomUUID() },
+  });
+  // An account change while showNotification was pending can leave a late alert.
+  if (!(await stillOwned(owner, session))) {
+    for (const note of await self.registration.getNotifications({ tag: options.tag })) {
+      if (note.data?.pushOwner === owner && note.data?.pushSession === session)
+        closeNotification(note);
+    }
+  }
+}
+
+async function postAction(url, owner, session) {
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return;
+  if (await stillOwned(owner, session)) await fetch(url, { method: 'POST' }).catch(() => {});
+}
+
+async function closeCheckins() {
+  for (const note of await self.registration.getNotifications({ tag: CHECKIN_TAG }))
+    closeNotification(note);
+}
+
 self.addEventListener('push', (event) => {
-  let checkin = null;
-  try {
-    checkin = event.data ? event.data.json()?.checkin : null;
-  } catch {
-    return;
-  }
-  if (!checkin) {
-    event.waitUntil(closeCheckins().catch(() => {}));
-    return;
-  }
-  const url = typeof checkin.reach === 'string' && /^https?:\/\//.test(checkin.reach) ? checkin.reach : null;
-  event.waitUntil(
-    (async () => {
-      await self.registration.showNotification('GangGang', {
-        tag: CHECKIN_TAG,
-        silent: true,
-        renotify: false,
-        icon: '/icons/icon-192x192.png',
-        badge: '/icons/badge-96.png',
-        data: { onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: '/' } } },
-      });
-      if (url) await fetch(url, { method: 'POST' }).catch(() => {});
-    })(),
-  );
-  // Closed just after the push is handled (the browser checks a notification was shown).
-  setTimeout(() => void closeCheckins().catch(() => {}), 800);
+  event.stopImmediatePropagation();
+  event.waitUntil(handlePush(event).catch(() => {}));
 });
 
-// Chats: each has one notification (tag "chat:<id>"). With 3 or more chats waiting, they're
-// merged into one "N new messages in K chats" notification. The app removes a chat from it
-// when you read the chat (shared/push/chat-notifications.ts, which uses the same wording).
-self.addEventListener('push', (event) => {
-  let chat = null;
-  try {
-    chat = event.data ? event.data.json()?.notification?.data?.chat : null;
-  } catch {
+async function handlePush(event) {
+  const payload = event.data?.json();
+  const owner = payload?.owner;
+  if (typeof owner !== 'string' || !owner) return;
+  const session = await pushSession(owner);
+  if (!session) return;
+  if (payload.checkin) {
+    await showOwned(owner, session, 'GangGang', {
+      tag: CHECKIN_TAG,
+      silent: true,
+      renotify: false,
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/badge-96.png',
+      data: { onActionClick: { default: { operation: 'navigateLastFocusedOrOpen', url: '/' } } },
+    });
+    await postAction(payload.checkin.reach, owner, session);
+    // Keep the worker alive until the browser has seen the required notification.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await closeCheckins();
     return;
   }
-  if (!chat) return;
-  // Angular's worker shows the notification itself; give it a moment.
-  event.waitUntil(
-    new Promise((resolve) => setTimeout(resolve, 500)).then(mergeChats).catch(() => {}),
-  );
-});
 
-async function mergeChats() {
+  const note = payload.notification;
+  if (!note?.tag || typeof note.title !== 'string') return;
+  const tag = session + ':' + note.tag;
+  const ticket = {};
+  showing.set(tag, ticket);
+  try {
+    const { title, ...options } = note;
+    if (payload.preview?.user === owner && self.GangGangPreview?.readPreview) {
+      const snippet = await Promise.race([
+        self.GangGangPreview.readPreview(payload.preview),
+        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+      ]);
+      const body = snippet && self.GangGangPreview.previewBody?.(options.body, snippet);
+      if (body && (await self.GangGangPreview.previewStillAllowed(owner))) {
+        options.body = body;
+        options.data = { ...options.data, previewOwner: owner };
+      }
+    }
+    if (showing.get(tag) !== ticket || !(await stillOwned(owner, session))) return;
+    await showOwned(owner, session, title, options);
+    if (options.data?.previewOwner && !(await self.GangGangPreview.previewStillAllowed(owner))) {
+      for (const n of await self.registration.getNotifications({ tag: note.tag })) {
+        if (showing.get(tag) === ticket && n.data?.pushSession === session) closeNotification(n);
+      }
+    }
+    const { badge, reach, forceReach, chat } = options.data ?? {};
+    if (!(await stillOwned(owner, session))) return;
+    if (typeof badge === 'number' && self.navigator.setAppBadge) {
+      const done = badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge();
+      await done.catch(() => {});
+      if (!(await stillOwned(owner, session))) await self.navigator.clearAppBadge().catch(() => {});
+    }
+    // Lock-screen tests measure each arrival, including consecutive tests.
+    if (forceReach === true || lastReach.session !== session || Date.now() - lastReach.at >= 120_000) {
+      lastReach = { session, at: Date.now() };
+      await postAction(reach, owner, session);
+    }
+    await closeCheckins().catch(() => {});
+    if (chat) await mergeChats(owner, session).catch(() => {});
+  } finally {
+    if (showing.get(tag) === ticket) showing.delete(tag);
+  }
+}
+
+// Combine chat alerts only when they were all issued for the current sign-in.
+async function mergeChats(owner, session) {
+  const belongs = (n) => n.data?.pushOwner === owner && n.data?.pushSession === session;
   const all = await self.registration.getNotifications();
-  const summary = all.find((n) => n.tag === 'chat-summary');
+  const summary = all.find((n) => n.tag === 'chat-summary' && belongs(n));
   const chats = { ...(summary?.data?.chats ?? {}) };
-  const singles = all.filter((n) => n.tag?.startsWith('chat:') && n.data?.chat);
+  const singles = all.filter((n) => n.tag?.startsWith('chat:') && n.data?.chat && belongs(n));
   // Keep each chat's "swiped away" link so dismissing the summary marks them all read.
   for (const n of singles) chats[n.tag] = { ...n.data.chat, dismiss: n.data.dismiss ?? null };
   const list = Object.values(chats);
-  if (list.length < 3) return;
+  if (list.length < 3 || !(await stillOwned(owner, session))) return;
   for (const n of singles) {
-    closing.add(n.tag);
-    n.close();
+    closeNotification(n);
   }
   const total = list.reduce((s, c) => s + (c.count || 1), 0);
   const count = total >= 100 ? '99+' : String(total);
-  await self.registration.showNotification(
+  await showOwned(
+    owner,
+    session,
     `${count} new ${total === 1 ? 'message' : 'messages'} in ${list.length} chats`,
     {
       tag: 'chat-summary',
@@ -168,17 +206,44 @@ async function mergeChats() {
   );
 }
 
-// Swiped away (or "Clear all"): mark it read in the app. Each push carries a one-time link for
-// that (data.dismiss); the chat summary carries one per chat. Notifications we close ourselves
-// (merging into the summary) are skipped.
-const closing = new Set();
 self.addEventListener('notificationclose', (event) => {
-  const n = event.notification;
-  if (closing.delete(n.tag)) return;
-  const links = [
-    n.data?.dismiss,
-    ...Object.values(n.data?.chats ?? {}).map((c) => c?.dismiss),
-  ].filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
-  if (!links.length) return;
-  event.waitUntil(Promise.all(links.map((u) => fetch(u, { method: 'POST' }).catch(() => {}))));
+  event.stopImmediatePropagation();
+  const note = event.notification;
+  if (closing.delete(note.data?.pushDisplay)) return;
+  const { pushOwner: owner, pushSession: session, dismiss, chats } = note.data ?? {};
+  const links = [dismiss, ...Object.values(chats ?? {}).map((c) => c?.dismiss)];
+  event.waitUntil(Promise.all(links.map((url) => postAction(url, owner, session))));
 });
+
+self.addEventListener('notificationclick', (event) => {
+  event.stopImmediatePropagation();
+  const note = event.notification;
+  closeNotification(note);
+  event.waitUntil(handleClick(note, event.action).catch(() => {}));
+});
+
+async function handleClick(note, action) {
+  const { pushOwner: owner, pushSession: session, onActionClick } = note.data ?? {};
+  if (!(await stillOwned(owner, session))) return;
+  const target = onActionClick?.[action || 'default'];
+  if (!target?.url) return;
+  if (target.operation === 'sendRequest') {
+    // Background button actions use the same GET method as Angular's worker.
+    await fetch(target.url, { method: 'GET' });
+    return;
+  }
+  if (target.operation !== 'navigateLastFocusedOrOpen') return;
+  const url = new URL(target.url, self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const active = windows.find((client) => new URL(client.url).origin === url.origin);
+  if (!(await stillOwned(owner, session))) return;
+  if (active) {
+    const client = await active.navigate(url.href);
+    await client?.focus();
+  } else {
+    await self.clients.openWindow(url.href);
+  }
+}
+
+importScripts('./ngsw-worker.js');

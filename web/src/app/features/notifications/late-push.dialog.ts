@@ -10,6 +10,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { isIos } from '../../core/install.service';
 import { NotificationsData, type PushDelayStatus } from './notifications.data';
@@ -62,9 +63,9 @@ export async function phoneKind(): Promise<PhoneKind | null> {
     <mat-dialog-content>
       @if (data.auto) {
         <p>
-          Your recent notifications reached this phone
+          Some recent notifications on your account arrived
           {{ data.lateMinutes ? 'about ' + data.lateMinutes + ' min' : 'minutes' }}
-          late. GangGang sends them straight away; the phone holds them back while it's locked.
+          late. If this phone is affected, try the steps below and run its own delivery test.
         </p>
       } @else {
         <p>
@@ -204,7 +205,7 @@ export async function phoneKind(): Promise<PhoneKind | null> {
             <p class="row good">
               <mat-icon>check_circle</mat-icon>
               <span>
-                Arrived {{ lagText() }} after sending. Notifications reach this phone on time.
+                Arrived {{ lagText() }} after sending. This test reached this phone on time.
               </span>
             </p>
           }
@@ -277,16 +278,26 @@ export class LatePushDialog {
   private readonly ref = inject(MatDialogRef<LatePushDialog>);
   private readonly api = inject(NotificationsData);
   private readonly notify = inject(NotifyService);
+  private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyRef = inject(DestroyRef);
+  private current(): boolean {
+    return !this.destroyRef.destroyed && this.generation === this.auth.generation();
+  }
 
   protected readonly kind = signal<PhoneKind>(isIos() ? 'iphone' : 'android');
   protected readonly status = signal<PushDelayStatus | null>(null);
   protected readonly testing = signal(false);
   private readonly now = signal(Date.now());
+  private statusRevision = 0;
+  private statusReadSequence = 0;
+  private lastAppliedSequence = 0;
+  private expectedTestId: string | null = null;
 
   /** The latest lock-screen test from the last 15 minutes, if any. */
   private readonly lastTest = computed(() => {
     const t = this.status()?.test;
-    if (!t || Date.now() - Date.parse(t.created_at) > 15 * 60_000) return null;
+    if (!t || this.now() - Date.parse(t.created_at) > 15 * 60_000) return null;
     return t;
   });
   protected readonly testState = computed<'idle' | 'waiting' | 'sent' | 'good' | 'late'>(() => {
@@ -310,7 +321,9 @@ export class LatePushDialog {
   });
 
   constructor() {
-    void phoneKind().then((k) => k && this.kind.set(k));
+    void phoneKind().then((k) => {
+      if (k && this.current()) this.kind.set(k);
+    });
     void this.refresh();
     // While a test is under way, check for its result (and right when the app comes back).
     const poll = setInterval(() => {
@@ -319,21 +332,46 @@ export class LatePushDialog {
     }, 4000);
     const onVisible = () => document.visibilityState === 'visible' && void this.refresh();
     document.addEventListener('visibilitychange', onVisible);
-    inject(DestroyRef).onDestroy(() => {
+    this.destroyRef.onDestroy(() => {
       clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
     });
   }
 
   protected async test(): Promise<void> {
+    if (!this.current() || this.testing()) return;
     this.testing.set(true);
+    // An opening read or a failed refresh must never restore a previous green
+    // result while a new test is in progress.
+    ++this.statusRevision;
+    this.expectedTestId = null;
+    this.status.set(null);
     try {
-      await this.api.sendLockTest();
+      const id = await this.api.sendLockTest();
+      if (!this.current()) return;
+      this.expectedTestId = id;
+      ++this.statusRevision;
+      const now = new Date().toISOString();
+      this.status.set({
+        measured: 0,
+        late: 0,
+        last_late_at: null,
+        typical_late_minutes: null,
+        last_good_test_at: null,
+        test: {
+          id,
+          created_at: now,
+          due_at: null,
+          sent_at: null,
+          reached_at: null,
+          status: 'pending',
+        },
+      });
       await this.refresh();
     } catch (e) {
-      this.notify.error(e, 'Could not start the test.');
+      if (this.current()) this.notify.error(e, 'Could not start the test.');
     } finally {
-      this.testing.set(false);
+      if (this.current()) this.testing.set(false);
     }
   }
 
@@ -343,8 +381,23 @@ export class LatePushDialog {
   }
 
   private async refresh(): Promise<void> {
+    if (!this.current()) return;
+    const revision = this.statusRevision;
+    const sequence = ++this.statusReadSequence;
     try {
-      this.status.set(await this.api.pushDelayStatus());
+      const status = await this.api.pushDelayStatus();
+      if (
+        !this.current() ||
+        revision !== this.statusRevision ||
+        sequence < this.lastAppliedSequence ||
+        (this.testing() && !this.expectedTestId)
+      )
+        return;
+      // Another tab may start a later test. Only this test's acknowledgement
+      // can complete the test the user started in this dialog.
+      if (this.expectedTestId && status.test?.id !== this.expectedTestId) return;
+      this.lastAppliedSequence = sequence;
+      this.status.set(status);
     } catch {
       // Keep what's shown.
     }

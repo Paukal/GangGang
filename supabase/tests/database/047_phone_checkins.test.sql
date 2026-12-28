@@ -28,8 +28,12 @@ insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values
   ('00000000-0000-4000-8000-0000000047f1', 'https://fcm.googleapis.com/fcm/send/f', 'k', 'a');
 update public.profiles set last_seen_at = now() - interval '1 minute' where id = '00000000-0000-4000-8000-0000000047d1';
 update public.profiles set reachable_at = now() - interval '10 minutes' where id = '00000000-0000-4000-8000-0000000047e1';
-insert into public.push_settings (user_id, quiet_enabled, quiet_start, quiet_end) values
-  ('00000000-0000-4000-8000-0000000047f1', true, '00:00', '23:59');
+-- End is exclusive. A fixed 00:00–23:59 interval fails during its final minute.
+insert into public.push_settings (user_id, quiet_enabled, quiet_start, quiet_end)
+  select '00000000-0000-4000-8000-0000000047f1', true,
+         ((now() at time zone timezone) - interval '1 hour')::time,
+         ((now() at time zone timezone) + interval '1 hour')::time
+    from public.clubs where id = '00000000-0000-4000-8000-00000000470c';
 
 create function pg_temp.login(p_user uuid) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'role', 'authenticated')::text, true);

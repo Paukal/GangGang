@@ -36,7 +36,7 @@ select is((select iban || '|' || recipient || '|' || monthly_cents from public.f
 
 -- Bob reports a payment: pending, admin told.
 select pg_temp.login('00000000-0000-4000-8000-0000000052b1');
-create temp table e as select public.report_fund_payment('00000000-0000-4000-8000-0000000052f1', 1000, '2026-12-17', null) as id;
+create temp table e as select public.report_fund_payment('00000000-0000-4000-8000-0000000052f1', 1000, '2026-12-17', null, gen_random_uuid()) as id;
 grant select on e to authenticated;
 select is((select status || '|' || period from public.fund_entries where id = (select id from e)),
   'pending|2026-12-01', 'a reported payment waits for confirmation, for its month');
@@ -58,17 +58,19 @@ select is((select title from public.notifications where dedupe_key = 'fund-revie
   '✅ Your €10 payment is confirmed', 'the member hears it''s confirmed');
 
 -- Expenses need a note; receipts must be in the club's folder.
+insert into storage.objects (bucket_id, name, owner_id)
+values ('fund-receipts', '00000000-0000-4000-8000-0000000052f1/r.jpg', '00000000-0000-4000-8000-0000000052a1');
 select pg_temp.login('00000000-0000-4000-8000-0000000052a1');
-select throws_ok($$ select public.add_fund_entry('00000000-0000-4000-8000-0000000052f1', 'expense', null, 450, null, '', null) $$,
+select throws_ok($$ select public.add_fund_entry('00000000-0000-4000-8000-0000000052f1', 'expense', null, 450, null, '', null, gen_random_uuid()) $$,
   'P0001', null, 'an expense says what it was for');
 select throws_ok($$ select public.add_fund_entry('00000000-0000-4000-8000-0000000052f1', 'expense', null, 450, null, 'Beer',
-  '00000000-0000-4000-8000-0000000052f2/x.jpg') $$, 'P0001', null, 'receipts stay in the club''s folder');
+  '00000000-0000-4000-8000-0000000052f2/x.jpg', gen_random_uuid()) $$, 'P0001', null, 'receipts stay in the club''s folder');
 select lives_ok($$ select public.add_fund_entry('00000000-0000-4000-8000-0000000052f1', 'expense', null, 450, null, 'Beer',
-  '00000000-0000-4000-8000-0000000052f1/r.jpg') $$, 'admin records an expense');
+  '00000000-0000-4000-8000-0000000052f1/r.jpg', gen_random_uuid()) $$, 'admin records an expense');
 
 -- Bob takes back a pending report, but not a confirmed one.
 select pg_temp.login('00000000-0000-4000-8000-0000000052b1');
-create temp table e2 as select public.report_fund_payment('00000000-0000-4000-8000-0000000052f1', 500, current_date, 'cash?') as id;
+create temp table e2 as select public.report_fund_payment('00000000-0000-4000-8000-0000000052f1', 500, current_date, 'cash?', gen_random_uuid()) as id;
 select throws_ok(format('select public.delete_fund_entry(%L)', (select id from e)), '42501', null,
   'confirmed entries stay');
 select public.delete_fund_entry((select id from e2));

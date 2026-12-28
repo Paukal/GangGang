@@ -12,5 +12,5 @@ export function isEncryptedText(body: string): boolean {
 /** Keep pasted transfer codes out of ordinary chat, drafts and remote search. */
 export function containsChatKey(text: string): boolean {
   // Protect the secret portion even if the checksum was omitted.
-  return /ggkey1\.[\w-]{43}/.test(text);
+  return text.includes('ggrestore1.') || /ggkey1\.[\w-]{43}/.test(text);
 }

@@ -128,12 +128,17 @@ export class HiddenPhotoDialog {
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => {
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(() => {
       if (this.timer) clearInterval(this.timer);
       for (const u of this.urls()) URL.revokeObjectURL(u);
     });
     void this.data.load().then(
       (urls) => {
+        if (destroy.destroyed) {
+          for (const url of urls) URL.revokeObjectURL(url);
+          return;
+        }
         if (!urls.length) {
           this.failed.set(true);
           return;
@@ -153,8 +158,8 @@ export class HiddenPhotoDialog {
   }
 }
 
-export function openHiddenPhoto(dialog: MatDialog, load: () => Promise<string[]>): void {
-  dialog.open(HiddenPhotoDialog, {
+export function openHiddenPhoto(dialog: MatDialog, load: () => Promise<string[]>) {
+  return dialog.open(HiddenPhotoDialog, {
     data: { load } satisfies HiddenPhotoData,
     maxWidth: '100vw',
     maxHeight: '100dvh',

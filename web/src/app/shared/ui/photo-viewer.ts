@@ -83,9 +83,9 @@ export class PhotoViewer {
 }
 
 /** Opens photos full screen (black background, close button). */
-export function openPhotoViewer(dialog: MatDialog, urls: ViewerItem[], index = 0): void {
+export function openPhotoViewer(dialog: MatDialog, urls: ViewerItem[], index = 0) {
   if (!urls.length) return;
-  dialog.open(PhotoViewer, {
+  return dialog.open(PhotoViewer, {
     data: { urls, index: Math.min(index, urls.length - 1) },
     maxWidth: '100vw',
     maxHeight: '100dvh',

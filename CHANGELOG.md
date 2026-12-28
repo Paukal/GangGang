@@ -7,6 +7,17 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+- Update GangGang on every device. New messages, photos, videos, voice notes and locations are now encrypted automatically. Only the sender can edit a message.
+- Open GangGang once to receive new messages. Group chats warn you if someone will miss a post. Both people need to open the app before a direct chat is ready.
+- On Home, choose Chat backup to protect eligible messages with a passkey. Save your recovery code privately. Let backup finish before signing out or changing phones.
+- Review and reschedule earlier scheduled texts. Restart live location sharing after updating and keep that tab open. Club statuses remain visible to the club.
+- Lock-screen previews are on by default. To hide them, turn off “Show encrypted chat text on this device” in Notification settings. If alerts stay paused after reloading, tap “Try again”.
+- Expired direct messages disappear from search, previews and delayed alerts. Private chat photos close when you lose access.
+- Gamble photos stay encrypted. GangGang reads questions and answers to score bets. Emoji and writing stats use earlier group messages and reactions.
+- Retrying a Fund payment won’t record it twice. Totals, history and receipts stay in sync. Bank details refresh before you copy or scan them.
+- Signing out stops your camera and microphone and clears notifications. You can rejoin a group call right after hanging up.
+- Leaving or pausing cancels invitations and organizer requests. Rejoining restores member access only. Events stay current until they end.
+
 ## 8.7.1 · 2026-12-28
 
 - Your own Profile tab now shows your 3 most used emojis too.

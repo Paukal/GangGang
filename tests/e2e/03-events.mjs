@@ -16,11 +16,18 @@ const aisteId = (await aiste.auth.getUser()).data.user.id;
 ok(asg.user_id === aisteId, 'Aistė organizes this week');
 
 // list queries as the pages run them
-const up = await tomas.from('events').select(EVENT_SELECT).eq('club_id', CLUB).gte('starts_at', new Date(Date.now() - 4 * 3600e3).toISOString()).order('starts_at');
+const now = Date.now();
+const ends = (op) => `ends_at.${op}.${new Date(now).toISOString()},and(ends_at.is.null,starts_at.${op}.${new Date(now - 4 * 3600e3).toISOString()})`;
+const up = await tomas.from('events').select(EVENT_SELECT).eq('club_id', CLUB).or(ends('gt')).order('starts_at').order('id');
 ok(!up.error && up.data.length === 2 && up.data[1].organizer?.first_name, `upcoming list with organizer join (${up.error?.message ?? up.data.length})`);
-const past = await tomas.from('events').select(EVENT_SELECT).eq('club_id', CLUB).lt('starts_at', new Date().toISOString()).order('starts_at', { ascending: false });
+const past = await tomas.from('events').select(EVENT_SELECT).eq('club_id', CLUB).or(ends('lte')).order('starts_at', { ascending: false }).order('id', { ascending: false });
 ok(!past.error && past.data.length === 1, 'past list');
 
+const last = past.data[0];
+const more = await tomas.from('events').select('id').eq('club_id', CLUB)
+  .or(`and(or(${ends('lte')}),or(starts_at.lt.${last.starts_at},and(starts_at.eq.${last.starts_at},id.lt.${last.id})))`)
+  .order('starts_at', {ascending:false}).order('id', {ascending:false});
+ok(!more.error && more.data.length === 0, 'past event cursor excludes the last row');
 // Live updates: Tomas watches attendance of a new event
 const sunday = new Date(Date.parse(week.closes_at) - 3 * 3600e3);
 const startsAt = new Date(Math.max(Date.now() + 3600e3, Math.min(sunday.getTime(), Date.now() + 2 * 86400e3))).toISOString();
@@ -55,7 +62,7 @@ ok(upd.length === 1, 'admin notified about the change');
 
 // Pinned events (admin only), read with the Home screen's query
 const homePinned = () => tomas.from('events').select(EVENT_SELECT).eq('club_id', CLUB).eq('pinned', true).eq('status', 'scheduled')
-  .gte('starts_at', new Date(Date.now() - 4 * 3600e3).toISOString()).order('starts_at');
+  .or(ends('gt')).order('starts_at').order('id');
 const trip = up.data.find((e) => e.category === 'trip');
 ok((await homePinned()).data.length === 0, 'nothing is pinned at first');
 ok(!!(await aiste.rpc('set_event_pinned', { p_event_id: evId, p_pinned: true })).error, 'the organizer cannot pin');

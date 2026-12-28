@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import type { AppSupabaseClient } from '../../core/supabase';
 import { chatNow, syncChatClock } from './chat-clock';
+import { ChatKeyStore } from './sealed-chat.service';
 
 function server(time: number, delay = 0) {
   return {
@@ -40,6 +41,24 @@ describe('chat clock', () => {
       expect(chatNow()).toBe(deadline);
     },
   );
+
+  it('retires old keys against message timestamps even when the device is two minutes slow', async () => {
+    const db = Date.now();
+    vi.setSystemTime(db - 120000);
+    await syncChatClock(server(db));
+    const store = new ChatKeyStore();
+    // Drive the IndexedDB callbacks without a browser. Use the actual version update.
+    const read = { result: [{ value: 'old key', print: 'first' }], onsuccess: () => {} };
+    const put = vi.fn();
+    const tx = { objectStore: () => ({ get: () => read, put }), oncomplete: () => {} };
+    store['db'] = Promise.resolve({ transaction: () => tx } as unknown as IDBDatabase);
+    const saved = store.remember(['peer', 'alice', 'bob'], 'new key', 'next');
+    await Promise.resolve();
+    read.onsuccess();
+    tx.oncomplete();
+    await saved;
+    expect(put.mock.calls[0][0][1].retired).toBe(db);
+  });
 
   it('expires timers after an offline sleep that pauses the monotonic clock', async () => {
     const deadline = chatNow() + 60000;

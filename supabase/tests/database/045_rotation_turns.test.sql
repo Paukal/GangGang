@@ -5,7 +5,14 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(17);
+select plan(19);
+
+-- The relative turn below can stay in one calendar month or cross into the
+-- next. Exercise both documented formats regardless of the week CI runs.
+select is(public.turn_text(date '2026-12-04', date '2026-12-20'), '4–20 Dec',
+  'a same-month turn prints the month once');
+select is(public.turn_text(date '2026-12-28', date '2027-01-17'), '28 Dec – 17 Jan',
+  'a cross-month turn names both months');
 
 insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-0000000045a1', 'a@turn.test'),
@@ -101,7 +108,6 @@ select is((select count(*)::int from public.points_ledger
               and assignment_id is not null), 1, 'a 3-week turn without a meet fails once');
 select is((select title from public.notifications
             where user_id = '00000000-0000-4000-8000-0000000045c1' and category = 'points' and title like '−20%'),
-  -- Same month: "4–20 Dec"; across months: "28 Nov – 14 Dec".
   '−20: no meet in ' || public.turn_text(pg_temp.ws() - 24, pg_temp.ws() - 8),
   'the failure names the turn''s dates');
 

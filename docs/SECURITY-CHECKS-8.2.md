@@ -1,0 +1,27 @@
+# GangGang 8.2 security regression results
+
+Reviewed [PR #2](https://github.com/Paukal/GangGang/pull/2) at [9b6c4f7](https://github.com/Paukal/GangGang/commit/9b6c4f768580bc9cb030a5e8d10962b42f564a8b) on 22 December 2026. All checks listed below passed for the tested build and fixtures. This review verifies existing controls. It does not certify the deployed service or the cryptographic design.
+
+## What ran
+
+- **Local web build** — Node 22, lint and icons, 256 tests across 30 files, and a production build with placeholder Supabase configuration. The built version identified the expected commit. The packaged `_headers`, `sw.js` and `push-preview.js` matched the source assets. The header file includes same-origin scripts, framing restrictions and cache revalidation for the push worker and preview script. Live HTTP headers were outside this check.
+- **Local Chromium** — Five temporary smoke tests used the production build, synthetic accounts, browser storage and a mocked backend with service workers blocked. The tests covered the first encrypted send and history restore, Home and chat-list enrollment, a failed backup check after registration followed by recovery on reconnect, and two tabs starting together. The tabs shared one key. A fresh browser context restored the test message without registering a replacement. The recovery code stayed hidden until requested. Confirmation dismissed the reminder in both tabs and removed the pending recovery entry from IndexedDB.
+- **Existing [GitHub Actions run](https://github.com/Paukal/GangGang/actions/runs/51084248700)** — All three jobs passed. The [database job](https://github.com/Paukal/GangGang/actions/runs/51084248700/job/157737096448) reported 994 assertions in 57 files and 14 API, realtime and push suites. The Edge Functions job type-checked the functions. These are CI results for the reviewed revision, separate from the local rerun.
+
+## Evidence from the regression suites
+
+| Area | Behavior checked | Representative tests |
+|---|---|---|
+| Club access | Public tables have row-level security enabled. Anonymous table access and callable functions match the expected grants. Members see their own club and former members lose access. | [Privileges](../supabase/tests/database/000_privileges.test.sql), [membership](../supabase/tests/database/001_core_rls.test.sql) |
+| Private chats | In the direct chat fixture, an admin outside the conversation cannot read the message or obtain a signed photo URL. | [Direct chats](../tests/e2e/13-direct-chats.mjs), [private channels](../tests/e2e/11-private-channels.mjs) |
+| Registration and recovery | An account switch during backup lookup prevents publication. A lost registration response does not trigger a second write on recovery. A second device preserves the registered key. Replacing it requires proof from the current registration. | [Automatic setup](../web/src/app/features/chat/automatic-setup.spec.ts), [key API](../tests/e2e/14-chat-keys.mjs) |
+| Audience and content | Edits target remaining original recipients. Live coordinates stay out of plaintext RPC arguments. Forwarded photos get a fresh encrypted copy. When another member first registers a key, previously scheduled delivery to the old audience fails. | [Chat service](../web/src/app/features/chat/sealed-chat.service.spec.ts), [chat permissions](../supabase/tests/database/048_sealed_chat.test.sql), [schedules](../supabase/tests/database/051_encrypted_schedules.test.sql) |
+| Notification privacy | Preview settings are per account on this browser. Signed-out and opted-out clients skip the preview fetch. Preview tickets expire, work once and stop working after access changes. | [Preferences](../web/src/app/features/notifications/notification.service.spec.ts), [preview worker tests](../web/src/app/features/notifications/push-preview.spec.ts), [tickets](../supabase/tests/database/052_push_preview.test.sql) |
+| Local data | Draft reads and deletion respect account and chat boundaries. Expired timed sends drop from the queue. Search terms stay local in the tested flow. | [Drafts and queue](../web/src/app/features/chat/chat-storage.spec.ts), [local reader](../web/src/app/features/chat/local-chat-reader.service.spec.ts) |
+
+## Decisions before rollout
+
+1. **Check the deployment separately.** Resolve the failed Cloudflare preview and verify effective response headers on staging. Follow the [migration and function release order](ENCRYPTED-TEXT.md#release-checklist) on a copy of 8.1. CI used a disposable database.
+2. **Check actual phones.** Use two disposable accounts on [iOS and Android](DEVICE-TESTING.md). Test push with the app closed, previews disabled, after sign-out and after forgetting keys. Restore history on a second device before clearing the first. Keep recovery codes out of screenshots and logs.
+3. **Confirm privacy defaults.** Text previews are visible by default when push is enabled. Signing out leaves local keys and any unconfirmed recovery code on that browser. On shared devices use **Forget keys on this device** after saving the code. Older clients may still send plaintext where allowed. Agree when each group should require encryption.
+4. **Review the trust model.** [Documented limits](ENCRYPTED-TEXT.md#scope-and-design) include first-use trust until fingerprints are compared, one recoverable identity per account, no independent device revocation and no forward secrecy. Arrange independent cryptographic review before relying on broader guarantees.

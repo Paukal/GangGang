@@ -3,7 +3,7 @@ import { ClubService } from '../../core/club.service';
 import { EmojiText } from '../emoji/emoji-text';
 import { MembersData } from './members.data';
 
-/** "Most used 😂 12 🔥 8 👍 5": a member's top 3 emojis from messages and reactions. */
+/** "Most used 😂 12 🔥 8 👍 5": a member's top 3 emojis from earlier group messages and reactions. */
 @Component({
   selector: 'app-top-emojis',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,13 +48,20 @@ export class TopEmojis {
   protected readonly emojis = signal<{ emoji: string; uses: number }[]>([]);
 
   constructor() {
-    effect(() => {
+    effect((onCleanup) => {
       const clubId = this.club.clubId();
       const userId = this.userId();
       this.emojis.set([]);
       if (!clubId) return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
       void this.data.topEmojis(clubId, userId).then(
-        (e) => this.emojis.set(e),
+        (e) => {
+          if (active && this.club.clubId() === clubId && this.userId() === userId)
+            this.emojis.set(e);
+        },
         (e) => console.warn('Could not load top emojis', e),
       );
     });

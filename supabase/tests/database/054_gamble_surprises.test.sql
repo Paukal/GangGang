@@ -1,5 +1,9 @@
 -- pgTAP: gamble surprises (bets, payouts, the admin's "every N photos" rule) and top emojis.
 begin;
+-- Recreate 8.7 history only inside this rolled-back fixture. See 066 for sealed posts.
+alter table public.chat_channels drop constraint chat_channels_require_encryption,
+  alter column sealed_only set default false;
+grant execute on function public.send_gamble(uuid,jsonb,text,text,text,smallint,uuid,uuid) to authenticated;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 

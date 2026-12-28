@@ -573,9 +573,10 @@ export async function openProfilePhoto(
   path: string | null | undefined,
   url: string | null | undefined,
   comments = false,
+  active = () => true,
 ): Promise<void> {
   const [src, photoKey] = [await avatarPhotoSrc(urls, path, url), avatarPhotoKey(path, url)];
-  if (!src || !photoKey) return;
+  if (!src || !photoKey || !active()) return;
   const ref = dialog.open(ProfilePhotoDialog, {
     data: { ownerId, src, photoKey, comments } satisfies ProfilePhotoData,
     maxWidth: '100vw',

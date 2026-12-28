@@ -1,11 +1,21 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatSlideToggleModule, type MatSlideToggleChange } from '@angular/material/slide-toggle';
+import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
@@ -44,6 +54,19 @@ interface Pref {
         @switch (service.pushState()) {
           @case ('on') {
             <p>This device gets push notifications.</p>
+            @if (service.previews() !== null) {
+              <mat-slide-toggle
+                [checked]="service.previews() === true"
+                [disabled]="busy()"
+                (change)="changePreviews($event)"
+              >
+                Show encrypted chat text on this device
+              </mat-slide-toggle>
+              <p class="muted">
+                Anyone who can see your lock screen may read previews. This device opens messages
+                locally. Timed messages and messages it can’t open stay hidden.
+              </p>
+            }
             <div class="push-actions">
               <button mat-flat-button type="button" (click)="test()" [disabled]="busy()">
                 <mat-icon>send</mat-icon>
@@ -61,7 +84,10 @@ interface Pref {
             }
           }
           @case ('off') {
-            <p>Get reminders and messages on this device, even when the app is closed.</p>
+            <p>
+              Get reminders and messages even when the app is closed. Chat text may appear on your
+              lock screen by default. You can turn previews off here.
+            </p>
             <button mat-flat-button type="button" (click)="enable()" [disabled]="busy()">
               <mat-icon>notifications_active</mat-icon>
               Turn on
@@ -72,6 +98,21 @@ interface Pref {
               Notifications are blocked for this site. Allow them in your browser's site settings,
               then come back.
             </p>
+          }
+          @case ('degraded') {
+            <p>
+              Push notifications need attention. If GangGang just updated, close other GangGang tabs
+              and reload this one. If the problem continues, allow site storage in your browser and
+              try again.
+            </p>
+            <div class="push-actions">
+              <button mat-flat-button type="button" (click)="retryPush()" [disabled]="busy()">
+                Try again
+              </button>
+              <button mat-stroked-button type="button" (click)="disable()" [disabled]="busy()">
+                Turn off
+              </button>
+            </div>
           }
           @case ('not-configured') {
             <p class="muted">Push isn't set up on this server yet.</p>
@@ -338,11 +379,19 @@ export class SettingsPage {
   /** ?locktest=1: opened from the lock-screen test notification, so show its result. */
   readonly locktest = input<string | undefined>();
   private readonly dialog = inject(MatDialog);
+  private readonly auth = inject(AuthService);
+  private readonly generation = this.auth.generation();
+  private readonly destroyRef = inject(DestroyRef);
+  private current(): boolean {
+    return !this.destroyRef.destroyed && this.auth.generation() === this.generation;
+  }
 
   constructor() {
     void phoneKind().then((k) => {
-      this.phone.set(!!k);
-      if (k && this.locktest()) this.openLateHelp();
+      if (this.current()) this.phone.set(!!k);
+    });
+    effect(() => {
+      if (this.phone() && this.locktest() === '1') this.openLateHelp();
     });
     void this.load();
     void this.service.refreshPushState();
@@ -415,15 +464,37 @@ export class SettingsPage {
     }
   }
 
+  protected async changePreviews(event: MatSlideToggleChange) {
+    this.busy.set(true);
+    try {
+      await this.service.setPreviews(event.checked);
+    } catch (e) {
+      event.source.checked = this.service.previews() === true;
+      this.notify.error(e, 'Could not change previews on this device.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   async enable(): Promise<void> {
     this.busy.set(true);
     try {
       await this.service.enablePush();
-      this.notify.success('Push notifications are on for this device');
+      if (this.service.pushState() === 'on')
+        this.notify.success('Push notifications are on for this device');
     } catch (e) {
       await this.service.refreshPushState();
       if (this.service.pushState() !== 'denied')
         this.notify.error(e, 'Could not turn on push notifications.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async retryPush(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.service.syncDevice();
     } finally {
       this.busy.set(false);
     }
@@ -464,6 +535,9 @@ export class SettingsPage {
   }
 
   protected openLateHelp(): void {
+    if (!this.current()) return;
+    if (this.dialog.openDialogs.some((ref) => ref.componentInstance instanceof LatePushDialog))
+      return;
     this.dialog.open<LatePushDialog, LatePushData>(LatePushDialog, {
       data: { lateMinutes: null, auto: false },
       maxWidth: '460px',
