@@ -67,13 +67,20 @@ begin
   select * into v_msg from public.chat_messages where id = p_message_id for update;
   -- The sender can wrap or unwrap their own photos; admins anyone's.
   if v_msg.id is null or not coalesce(public.can_see_channel(v_msg.channel_id), false)
+     or (v_msg.payload ? 'sealed' and not exists (
+       select 1 from chat_private.recipients(v_msg.channel_id) where user_id = auth.uid()))
      or not coalesce(v_msg.sender_id = auth.uid() or public.is_club_admin(v_msg.club_id), false) then
     raise exception 'You can only wrap your own photos' using errcode = '42501';
   end if;
   if v_msg.deleted_at is not null or v_msg.view_once or v_msg.expires_at <= statement_timestamp()
+     or (v_msg.created_at <= statement_timestamp() - interval '24 hours'
+         and exists (select 1 from public.chat_channels where id = v_msg.channel_id and kind = 'direct'))
      or (v_msg.photos = '[]'::jsonb and not (v_msg.payload ? 'visual'))
      or v_msg.photos @> '[{"kind":"audio"}]' then
     raise exception 'Only photos and videos can be wrapped' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.chat_gambles g where g.message_id = v_msg.id) then
+    raise exception 'Gamble surprises stay wrapped' using errcode = 'P0001';
   end if;
   update public.chat_messages set gift = coalesce(p_gift, false) where id = v_msg.id;
 end;

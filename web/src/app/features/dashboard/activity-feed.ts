@@ -35,6 +35,8 @@ interface Line {
   organized: string | null;
   /** Points for it: 20, or 10 in a day turn. */
   plus: number;
+  /** A title changed hands: "took Night Owl 🦉 from Aistė". */
+  title: { emoji: string; name: string; fromId: string | null; fromName: string } | null;
   ago: string;
   kind: Activity['kind'];
   weekId: string | null;
@@ -100,6 +102,15 @@ import { StoryTap } from '../out/story-tap';
                 <a class="plus" routerLink="/leaderboard" (click)="$event.stopPropagation()">
                   +{{ l.plus }}
                 </a>
+              } @else if (l.title; as t) {
+                took the {{ t.name }} title
+                <span class="emoji">{{ t.emoji }}</span>
+                @if (t.fromId) {
+                  from
+                  <a [routerLink]="['/members', t.fromId]" (click)="$event.stopPropagation()">
+                    {{ t.fromName }}
+                  </a>
+                }
               } @else if (l.emoji) {
                 is in
                 <span class="emoji">{{ l.emoji }}</span>
@@ -215,6 +226,15 @@ export class ActivityFeed {
         emoji: a.kind === 'mood' ? moodEmoji(a.score) : null,
         organized: a.kind === 'organized' ? (a.detail ?? 'a meet') : null,
         plus: a.kind === 'organized' && a.score === 10 ? 10 : 20,
+        title:
+          a.kind === 'title'
+            ? {
+                emoji: a.emoji ?? '🏅',
+                name: a.detail ?? 'a title',
+                fromId: a.target_id,
+                fromName: target ? shortName(target) : 'someone',
+              }
+            : null,
         ago: shortAgo(Date.parse(a.created_at), now),
         kind: a.kind,
         weekId: a.week_id,
@@ -223,7 +243,9 @@ export class ActivityFeed {
             ? 'Open mood comments'
             : a.kind === 'organized'
               ? 'Open the event'
-              : 'Open the photo',
+              : a.kind === 'title'
+                ? 'Open their profile'
+                : 'Open the photo',
       };
     });
   });

@@ -387,7 +387,8 @@ create function public.send_sealed_message(
   p_channel_id uuid, p_client_id uuid, p_envelope text, p_roster jsonb, p_deadline timestamptz,
   p_reply_to uuid default null, p_expires_in integer default null, p_paths text[] default '{}',
   p_mentions uuid[] default '{}', p_live_minutes integer default null,
-  p_view_once boolean default false, p_gift boolean default false, p_visual boolean default false
+  p_view_once boolean default false, p_gift boolean default false, p_visual boolean default false,
+  p_photo boolean default false, p_gamble jsonb default null
 )
 returns public.chat_messages language plpgsql security definer set search_path = '' as $$
 declare
@@ -397,6 +398,9 @@ begin
      or p_paths is null or cardinality(p_paths) > 2
      or p_view_once is null or p_gift is null or p_visual is null
      or (p_visual and cardinality(p_paths) = 0)
+     or p_photo is null or (p_photo and not p_visual)
+     or (p_gamble is not null and (not p_gift or p_expires_in is not null
+          or jsonb_typeof(p_gamble) <> 'object' or octet_length(p_gamble::text) > 4096))
      or ((p_view_once or p_gift) and not p_visual)
      or (p_view_once and (p_gift or p_expires_in is not null))
      or cardinality(p_mentions) > 20
@@ -428,7 +432,8 @@ begin
   end if;
   perform set_config('gg.sealed_request', jsonb_build_object(
     'sealed', p_envelope, 'paths', p_paths, 'roster', p_roster, 'minutes', p_live_minutes,
-    'view_once', p_view_once, 'gift', p_gift, 'visual', p_visual)::text, true);
+    'view_once', p_view_once, 'gift', p_gift, 'visual', p_visual,
+    'photo', p_photo, 'gamble', p_gamble)::text, true);
   v_msg := public.send_message_before(p_deadline, p_channel_id, 'Encrypted message', p_client_id,
     '[]', p_mentions, false, p_reply_to, p_expires_in);
   perform set_config('gg.sealed_request', '', true);
@@ -447,6 +452,16 @@ begin
      or coalesce(v_msg.payload->>'initial_hash',
                  encode(extensions.digest(v_msg.payload->>'sealed','sha256'),'hex'))
         is distinct from encode(extensions.digest(p_envelope,'sha256'),'hex') then
+    raise exception 'Duplicate request' using errcode = '42501';
+  end if;
+  -- A retry must not attach a new question to a previous photo. The INSERT
+  -- trigger owns the game and updates the administrator's counter exactly once.
+  if p_gamble is not null and not exists (
+    select 1 from public.chat_gambles g where g.message_id = v_msg.id
+      and g.created_by = v_msg.sender_id and g.question = btrim(p_gamble->>'question')
+      and g.option_a = btrim(p_gamble->>'option_a') and g.option_b = btrim(p_gamble->>'option_b')
+      and g.correct = (p_gamble->>'correct')::smallint
+  ) then
     raise exception 'Duplicate request' using errcode = '42501';
   end if;
   -- A membership/key lock or notification write may have waited past the deadline.
@@ -631,14 +646,14 @@ revoke all on all functions in schema chat_private from public, anon, authentica
 revoke all on function public.run_cleanup() from public, anon, authenticated;
 revoke all on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean, boolean, jsonb),
   public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)
 from public, anon;
 grant execute on function
   public.chat_key_set(jsonb, text, text, jsonb, text), public.chat_key_backup(), public.chat_key_roster(uuid),
-  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean),
+  public.send_sealed_message(uuid, uuid, text, jsonb, timestamptz, uuid, integer, text[], uuid[], integer, boolean, boolean, boolean, boolean, jsonb),
   public.revise_sealed_message(uuid, integer, text, jsonb, boolean),
   public.can_access_chat_sealed(text, boolean), public.can_access_chat_photo(text, boolean),
   public.search_messages(uuid, text, uuid)

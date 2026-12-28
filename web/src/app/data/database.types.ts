@@ -249,6 +249,131 @@ export type Database = {
           },
         ];
       };
+      chat_gamble_bets: {
+        Row: {
+          choice: number;
+          club_id: string;
+          created_at: string;
+          message_id: string;
+          stake: number;
+          updated_at: string;
+          user_id: string;
+          won: boolean;
+        };
+        ComputedFields: never;
+        Insert: {
+          choice: number;
+          club_id: string;
+          created_at?: string;
+          message_id: string;
+          stake: number;
+          updated_at?: string;
+          user_id: string;
+          won: boolean;
+        };
+        Update: {
+          choice?: number;
+          club_id?: string;
+          created_at?: string;
+          message_id?: string;
+          stake?: number;
+          updated_at?: string;
+          user_id?: string;
+          won?: boolean;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_gamble_bets_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gamble_bets_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_gambles';
+            referencedColumns: ['message_id'];
+          },
+          {
+            foreignKeyName: 'chat_gamble_bets_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      chat_gambles: {
+        Row: {
+          channel_id: string;
+          club_id: string;
+          correct: number;
+          created_at: string;
+          created_by: string | null;
+          message_id: string;
+          option_a: string;
+          option_b: string;
+          question: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          channel_id: string;
+          club_id: string;
+          correct: number;
+          created_at?: string;
+          created_by?: string | null;
+          message_id: string;
+          option_a: string;
+          option_b: string;
+          question: string;
+          updated_at?: string;
+        };
+        Update: {
+          channel_id?: string;
+          club_id?: string;
+          correct?: number;
+          created_at?: string;
+          created_by?: string | null;
+          message_id?: string;
+          option_a?: string;
+          option_b?: string;
+          question?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_gambles_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gambles_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gambles_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gambles_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: true;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_hidden_views: {
         Row: {
           created_at: string;
@@ -1386,6 +1511,11 @@ export type Database = {
           club_id: string;
           created_at: string;
           created_by: string | null;
+          gamble_count: number;
+          gamble_every: number | null;
+          gamble_option_a: string | null;
+          gamble_option_b: string | null;
+          gamble_question: string | null;
           updated_at: string;
           user_id: string;
         };
@@ -1394,6 +1524,11 @@ export type Database = {
           club_id: string;
           created_at?: string;
           created_by?: string | null;
+          gamble_count?: number;
+          gamble_every?: number | null;
+          gamble_option_a?: string | null;
+          gamble_option_b?: string | null;
+          gamble_question?: string | null;
           updated_at?: string;
           user_id: string;
         };
@@ -1401,6 +1536,11 @@ export type Database = {
           club_id?: string;
           created_at?: string;
           created_by?: string | null;
+          gamble_count?: number;
+          gamble_every?: number | null;
+          gamble_option_a?: string | null;
+          gamble_option_b?: string | null;
+          gamble_question?: string | null;
           updated_at?: string;
           user_id?: string;
         };
@@ -1490,6 +1630,61 @@ export type Database = {
           {
             foreignKeyName: 'invitations_invited_by_fkey';
             columns: ['invited_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      member_titles: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          detail: string;
+          emoji: string;
+          name: string;
+          since: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+          value: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          detail: string;
+          emoji: string;
+          name: string;
+          since?: string;
+          title: string;
+          updated_at?: string;
+          user_id: string;
+          value: number;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          detail?: string;
+          emoji?: string;
+          name?: string;
+          since?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+          value?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'member_titles_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'member_titles_user_id_fkey';
+            columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'profiles';
             referencedColumns: ['id'];
@@ -3720,6 +3915,11 @@ export type Database = {
       };
       fund_money: { Args: { p_cents: number }; Returns: string };
       fund_snapshot: { Args: { p_club_id: string; p_period: string }; Returns: Json };
+      gamble_answer: { Args: { p_message_id: string }; Returns: number };
+      gamble_validate: {
+        Args: { p_a: string; p_b: string; p_correct: number; p_question: string };
+        Returns: undefined;
+      };
       get_invitation: { Args: { p_token: string }; Returns: Json };
       home_week: { Args: { p_club_id: string }; Returns: Json };
       iban_valid: { Args: { p_iban: string }; Returns: boolean };
@@ -3768,6 +3968,13 @@ export type Database = {
       member_full_name: { Args: { p_user_id: string }; Returns: string };
       member_rank_text: { Args: { p_club_id: string; p_user_id: string }; Returns: string };
       member_short_name: { Args: { p_user_id: string }; Returns: string };
+      member_top_emojis: {
+        Args: { p_club_id: string; p_user_id: string };
+        Returns: {
+          emoji: string;
+          uses: number;
+        }[];
+      };
       message_preview: {
         Args: {
           p_msg: Omit<
@@ -3776,6 +3983,14 @@ export type Database = {
           >;
         };
         Returns: string;
+      };
+      my_gamble_turn: {
+        Args: { p_channel_id: string };
+        Returns: {
+          option_a: string;
+          option_b: string;
+          question: string;
+        }[];
       };
       new_push_action: {
         Args: { p_action: string; p_target: string; p_user_id: string };
@@ -3850,6 +4065,25 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      place_gamble_bet: {
+        Args: { p_choice: number; p_message_id: string; p_stake: number };
+        Returns: {
+          choice: number;
+          club_id: string;
+          created_at: string;
+          message_id: string;
+          stake: number;
+          updated_at: string;
+          user_id: string;
+          won: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_gamble_bets';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       poll_is_open: {
         Args: {
           p_poll: Omit<
@@ -3898,6 +4132,8 @@ export type Database = {
       push_delay_status: { Args: { p_endpoint?: string }; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
+      refresh_all_member_titles: { Args: { p_announce?: boolean }; Returns: number };
+      refresh_member_titles: { Args: { p_announce?: boolean; p_club_id: string }; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
       reopen_out: { Args: { p_status_id: string }; Returns: undefined };
       repeat_last_week: { Args: { p_week_id: string }; Returns: number };
@@ -4153,6 +4389,52 @@ export type Database = {
         };
       };
       send_call_signal: { Args: { p_call_id: string; p_signal: Json }; Returns: undefined };
+      send_gamble: {
+        Args: {
+          p_channel_id: string;
+          p_client_id?: string;
+          p_correct: number;
+          p_option_a: string;
+          p_option_b: string;
+          p_photos: Json;
+          p_question: string;
+          p_reply_to?: string;
+        };
+        Returns: {
+          body: string;
+          channel_id: string;
+          client_id: string | null;
+          club_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          edited_at: string | null;
+          emoji_size: number | null;
+          expires_at: string | null;
+          forwarded: boolean;
+          gift: boolean;
+          id: string;
+          kind: string;
+          live_until: string | null;
+          location: Json | null;
+          mentions: string[];
+          opened_by: string[];
+          payload: NonNullable<Json>;
+          photos: NonNullable<Json>;
+          pinned_at: string | null;
+          pinned_by: string | null;
+          reply_to: string | null;
+          sealed_live_until: string | null;
+          sender_id: string | null;
+          updated_at: string;
+          view_once: boolean;
+        };
+        SetofOptions: {
+          from: '*';
+          to: 'chat_messages';
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       send_location: {
         Args: {
           p_accuracy?: number;
@@ -4304,10 +4586,12 @@ export type Database = {
           p_deadline: string;
           p_envelope: string;
           p_expires_in?: number;
+          p_gamble?: Json;
           p_gift?: boolean;
           p_live_minutes?: number;
           p_mentions?: string[];
           p_paths?: string[];
+          p_photo?: boolean;
           p_reply_to?: string;
           p_roster: Json;
           p_view_once?: boolean;
@@ -4466,6 +4750,17 @@ export type Database = {
         };
         Returns: undefined;
       };
+      set_member_gamble_every: {
+        Args: {
+          p_club_id: string;
+          p_every: number;
+          p_option_a?: string;
+          p_option_b?: string;
+          p_question?: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
       set_member_gift_photos: {
         Args: { p_club_id: string; p_on: boolean; p_user_id: string };
         Returns: undefined;
@@ -4478,6 +4773,16 @@ export type Database = {
           p_organized: number;
           p_reason: string;
           p_user_id: string;
+        };
+        Returns: undefined;
+      };
+      set_message_gamble: {
+        Args: {
+          p_correct: number;
+          p_message_id: string;
+          p_option_a: string;
+          p_option_b: string;
+          p_question: string;
         };
         Returns: undefined;
       };
@@ -4684,6 +4989,24 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      title_candidates: {
+        Args: { p_club_id: string; p_since: string };
+        Returns: {
+          detail: string;
+          title: string;
+          user_id: string;
+          value: number;
+        }[];
+      };
+      title_catalog: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          emoji: string;
+          how: string;
+          name: string;
+          title: string;
+        }[];
       };
       touch_chat_view: { Args: { p_channel_id: string; p_viewing?: boolean }; Returns: undefined };
       touch_last_seen: { Args: Record<PropertyKey, never>; Returns: undefined };

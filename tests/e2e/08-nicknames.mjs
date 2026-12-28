@@ -10,6 +10,13 @@ const PROFILE_Q = 'id, user_id, role, status, member_since, profile:profiles!clu
 
 const aiste = await sign('aiste'), tomas = await sign('tomas');
 const tomasId = (await tomas.auth.getUser()).data.user.id;
+const aisteId = (await aiste.auth.getUser()).data.user.id;
+
+// Nicknames cost 2 points: give both some first (admin), take them away again at the end.
+const admin = await sign('admin');
+const grant = (id, n) => admin.rpc('set_member_score', { p_club_id: CLUB, p_user_id: id, p_attended: n, p_organized: 0, p_failed: 0, p_reason: 'e2e' });
+ok(!!(await aiste.rpc('set_nickname', { p_user_id: tomasId, p_nickname: 'Broke' })).error, 'no points, no nickname change');
+for (const id of [aisteId, tomasId]) ok(!(await grant(id, 1)).error, 'admin gives 10 points');
 
 const before = await aiste.from('club_members').select(PROFILE_Q).eq('club_id', CLUB).eq('user_id', tomasId).maybeSingle();
 ok(!before.error && before.data?.profile.first_name === 'Tomas' && before.data.member_since, `member profile query (${before.error?.message ?? 'ok'})`);
@@ -25,6 +32,10 @@ ok(!!(await outsider.rpc('set_nickname', { p_user_id: tomasId, p_nickname: 'Anon
 
 ok(!(await tomas.rpc('set_nickname', { p_user_id: tomasId, p_nickname: '' })).error, 'members clear their own nickname');
 ok((await aiste.from('profiles').select('nickname').eq('id', tomasId).single()).data.nickname === null, 'cleared nickname is null');
+
+const hist = (await aiste.from('points_ledger').select('kind, delta, points').eq('user_id', aisteId).eq('kind', 'nickname')).data ?? [];
+ok(hist.length === 1 && hist[0].points === 2, 'the change cost 2 points');
+for (const id of [aisteId, tomasId]) await grant(id, 0);
 
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 process.exit(fails ? 1 : 0);

@@ -7,27 +7,26 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
-- Fund saves can be retried after a connection problem without recording the same payment twice. Totals include the full ledger, and receipts follow the entries they belong to.
-- Fund history stays consistent when you refresh while loading older entries.
-- Fund uploads stop when you leave the form or change accounts. Bank details refresh before copying or showing a payment QR code.
-- The lock-screen notification test checks only the device that started it.
-- New chat messages, photos, videos, voice notes and locations are encrypted on your device.
-- Chat encryption starts automatically. Type and send as usual. The key icon opens backup and contact verification.
-- Choose Chat backup on Home to protect eligible messages with a passkey. Save a private recovery code as a fallback. Wait for earlier messages to finish backing up before signing out or changing phones.
-- Expired direct messages disappear from previews and search and no longer trigger late alerts. Private chat photos close when you lose access.
-- Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
-- You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
-- Reload GangGang on each device after updating so notifications can resume. If alerts stay paused, open Notification settings and tap “Try again”.
-- Chat previews are on by default and may show on your lock screen. To hide them, turn off “Show encrypted chat text on this device” in Notification settings.
-- For live location, keep the tab that started sharing open. Forwarding shares just one spot.
-- All chats require encryption. Update GangGang to send messages, then review and reschedule earlier scheduled texts. Only the sender can edit a new message.
-- Club statuses are visible to the club. You can also send an encrypted copy to chat.
-- Only people who joined a call can exchange call signals. Signing out stops your microphone and camera and clears this app’s notifications.
-- Invitations and organizer requests expire when a member leaves or pauses. Rejoining gives member access only.
-- Switching accounts clears the previous view. Start a new live location share after updating.
-- Offline messages saved in different tabs no longer overwrite each other. You can rejoin a group call right after hanging up.
-- Cancelling or editing a scheduled message sticks across tabs. Undo can only restore your latest status.
-- Events stay current until their end time. Photo points follow attendance and uploaded photos.
+- Update GangGang on every device. New messages, photos, videos, voice notes and locations are now encrypted automatically. Only the sender can edit a message.
+- Open GangGang once to receive new messages. Group chats warn you if someone will miss a post. Both people need to open the app before a direct chat is ready.
+- On Home, choose Chat backup to protect eligible messages with a passkey. Save your recovery code privately. Let backup finish before signing out or changing phones.
+- Review and reschedule earlier scheduled texts. Restart live location sharing after updating and keep that tab open. Club statuses remain visible to the club.
+- Lock-screen previews are on by default. To hide them, turn off “Show encrypted chat text on this device” in Notification settings. If alerts stay paused after reloading, tap “Try again”.
+- Expired direct messages disappear from search, previews and delayed alerts. Private chat photos close when you lose access.
+- Gamble photos stay encrypted. GangGang reads questions and answers to score bets. Emoji and writing stats use earlier group messages and reactions.
+- Retrying a Fund payment won’t record it twice. Totals, history and receipts stay in sync. Bank details refresh before you copy or scan them.
+- Signing out stops your camera and microphone and clears notifications. You can rejoin a group call right after hanging up.
+- Leaving or pausing cancels invitations and organizer requests. Rejoining restores member access only. Events stay current until they end.
+
+## 8.7.0 · 2026-12-28
+
+- New: gamble surprises 🎲. After picking a photo, tap "🎲 Gamble", write a question with a red and a black answer, and mark the right one. Others bet 1-20 points (never more than they have) before the photo opens: guess right and win your bet, guess wrong and lose it. You get +1 for every wrong guess and −1 for every right one. Tap "see bets" on your gamble to see who bet what.
+- Admins can make any photo a gamble, and on a member's profile (with "Photos as surprises" on) can make every 1-5th photo of theirs a gamble with a question the admin writes. The member picks the right answer when sending, so the admin doesn't know it either.
+- Profiles show each person's 3 most used emojis, from messages and reactions.
+- New: titles 🏅. 32 fun badges like 🦉 Night Owl, 😂 Laugh Track, 🎲 High Roller or 👻 Ghost go to whoever leads over the last 30 days, and someone can take yours away. They show under the name on profiles (tap one to see why), and the Leaderboard lists them all, including the ones nobody holds yet and how to get them. Latest activity shows when someone takes a title. Updated every night.
+- Editing someone else's message now costs 2 points instead of 5.
+- Changing a nickname (yours or someone else's) now costs 2 points.
+- The silent "phone connected" check-ins now run every 2 hours instead of every 30 minutes, so they flash up far less often.
 
 ## 8.6.0 · 2026-12-26
 

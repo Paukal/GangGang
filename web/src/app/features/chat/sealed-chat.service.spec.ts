@@ -526,6 +526,32 @@ it('starts the retry window after upload and recovers pending media using only l
   }
 });
 
+it('keeps the original readers inside a saved draft and matches the submitted text independently', async () => {
+  const { service, local } = await setup();
+  const readers = { bob: 'bob-fingerprint' };
+  service.saveDraft(alice, room, 'private caption', readers);
+  expect(await service.readComposerDraft(alice, room)).toEqual({
+    text: 'private caption',
+    readers,
+  });
+  expect(await service.readDraft(alice, room)).toBe('private caption');
+  const snapshot = await service.submittedDraft(alice, room, 'private caption');
+  expect(snapshot).toBe(local.get('draft/alice/room'));
+  expect(snapshot).not.toContain('private caption');
+  expect(snapshot).not.toContain('bob-fingerprint');
+  expect(await service.submittedDraft(alice, room, 'different text')).toBeUndefined();
+  local.set('draft/bob/room', snapshot);
+  await expect(service.readComposerDraft(bob, room)).rejects.toThrow();
+  service.saveDraft(alice, room, 'private caption', {});
+  await service.clearSubmittedDraft(alice, room, snapshot!);
+  expect(await service.readComposerDraft(alice, room)).toEqual({
+    text: 'private caption',
+    readers: {},
+  });
+  service.saveDraft(alice, room, 'earlier format');
+  expect(await service.readComposerDraft(alice, room)).toEqual({ text: 'earlier format' });
+});
+
 it('reads an encrypted draft after rotation while the earlier key is retained', async () => {
   const { service, local } = await setup();
   service.saveDraft(alice, room, 'unfinished text');
@@ -659,6 +685,58 @@ it('stops waiting for an upload without preparing a message or caching the file'
   }
 });
 
+it('encrypts the queued scoring answer for its sender and sends it only to the atomic scoring RPC', async () => {
+  const { service, a, b, verify, write } = await setup();
+  await verify(b.keys);
+  const photo = {
+    blob: new Blob(['private photo'], { type: 'image/jpeg' }),
+    width: 2,
+    height: 2,
+    ext: 'jpg' as const,
+  };
+  const gamble = {
+    question: 'Pick a team',
+    option_a: 'Wildcats',
+    option_b: 'Wolves',
+    correct: 1 as const,
+  };
+  const payload = await service.encrypt(
+    binding,
+    '',
+    [{ photo }],
+    null,
+    null,
+    await service.inspect(alice, room),
+    { gamble, queueOffline: true },
+  );
+  const row = { ...sentRow(payload), gift: true };
+  expect(payload.gamble).toEqual(expect.any(String));
+  expect(JSON.stringify(row)).not.toContain('Wildcats');
+  const opened = await openMessage(b, bob, a.keys, binding, payload.sealed);
+  expect(JSON.stringify(opened)).not.toContain('Wildcats');
+  await expect(service.queuedGamble(alice, row)).resolves.toEqual(gamble);
+  await expect(service.deliver({ ...row, client_id: 'different' })).rejects.toThrow();
+  expect(write).not.toHaveBeenCalled();
+  await service.deliver(row);
+  await service.deliver(row);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.calls[0]).toEqual(write.mock.calls[1]);
+  expect(write).toHaveBeenCalledWith(
+    'send_sealed_message',
+    expect.objectContaining({
+      p_gamble: gamble,
+      p_photo: true,
+      p_visual: true,
+      p_gift: true,
+      p_view_once: false,
+      p_envelope: payload.sealed,
+      p_paths: payload.paths,
+    }),
+  );
+  expect(JSON.stringify(write.mock.calls)).not.toContain('private photo');
+  expect(JSON.stringify(write.mock.calls)).not.toContain(payload.gamble);
+});
+
 it('keeps disappearing media sealed and verifies its opening policy before display', async () => {
   const { service, verify, b, write, download } = await setup();
   await verify(b.keys);
@@ -683,6 +761,7 @@ it('keeps disappearing media sealed and verifies its opening policy before displ
     'send_sealed_message',
     expect.objectContaining({
       p_visual: true,
+      p_photo: false,
       p_gift: false,
       p_view_once: true,
       p_envelope: payload.sealed,

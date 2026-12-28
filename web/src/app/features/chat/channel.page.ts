@@ -21,7 +21,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, debounceTime, firstValueFrom } from 'rxjs';
+import { type Observable, Subject, debounceTime, firstValueFrom } from 'rxjs';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { MatButtonModule } from '@angular/material/button';
@@ -57,7 +57,20 @@ import {
   type Reaction,
   type ReadState,
   type TypingLink,
+  type Gamble,
+  type GambleBet,
+  type GambleQuestion,
 } from './chat.data';
+import {
+  GambleBetDialog,
+  GambleBetsDialog,
+  GambleSetupDialog,
+  type GambleBetData,
+  type GambleBetsData,
+  type GambleSetup,
+  type GambleSetupData,
+} from './gamble.dialog';
+import { ScoresData } from '../scores/scores.data';
 import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { LongPress } from '../../shared/ui/long-press';
@@ -92,7 +105,9 @@ import {
   canReceive,
   isSealed,
   type KeyStatus,
+  type DraftReaders,
   type Opened,
+  type SealedPayload,
   type MediaInput,
 } from './sealed-chat.service';
 import type { ChatKeysData } from './chat-keys.dialog';
@@ -668,17 +683,20 @@ interface BodyPart {
                               <span>{{ hiddenLabel(m) }}</span>
                             </span>
                           </div>
-                        } @else if (m.view_once || (m.gift && !unwrapped().has(m.id))) {
+                        } @else if (
+                          m.view_once || (m.gift && !unwrapped().has(m.id) && !myBets().has(m.id))
+                        ) {
                           <!-- Disappearing photos look just like surprises until opened. -->
                           <button
                             type="button"
                             class="chat-gift"
+                            [disabled]="m.pending || m.failed || !!openingGift()"
                             (click)="m.view_once ? openHidden(m) : unwrap(m)"
                             (pointerdown)="$event.stopPropagation()"
                             aria-label="Open the surprise"
                           >
                             <span class="chat-gift-box" aria-hidden="true">🎁</span>
-                            <span>Tap to open</span>
+                            <span>{{ openingGift() === m.id ? 'Opening…' : 'Tap to open' }}</span>
                           </button>
                         } @else if (isSealed(m)) {
                           <ng-template #richMessage let-item>
@@ -690,6 +708,7 @@ interface BodyPart {
                             [openingChat]="!status() && !checkFailed()"
                             [needsRestore]="!!status() && !status()?.unlocked"
                             [class.chat-unwrapped]="m.gift"
+                            [takeGiftFiles]="takeGiftFiles"
                             (keys)="chatKeys()"
                             [rich]="richMessage"
                             [unplayed]="voiceUnplayed(m)"
@@ -754,6 +773,26 @@ interface BodyPart {
                           } @else if (m.body) {
                             <!-- prettier-ignore -->
                             <span class="text" [class.chat-cemoji-only]="onlyClubEmoji(m)">@for (part of bodyParts(m); track $index) {@if (part.mention) {<button type="button" class="chat-mention" [matMenuTriggerFor]="mentionMenu" [matMenuTriggerData]="{ id: part.userId }" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()">{{ part.text }}</button>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else {{{ part.text }}}}</span>
+                          }
+                        }
+                      }
+                      @if (
+                        m.gift && !m.deleted_at && (unwrapped().has(m.id) || myBets().has(m.id))
+                      ) {
+                        @if (gambles().get(m.id); as g) {
+                          @if (myBets().get(m.id); as b) {
+                            <span class="chat-gamble-result" [class.won]="b.won">
+                              🎲 {{ b.won ? 'You won +' + b.stake : 'You lost ' + b.stake }}
+                            </span>
+                          } @else if (g.created_by === myId()) {
+                            <button
+                              type="button"
+                              class="chat-gamble-result"
+                              (pointerdown)="$event.stopPropagation()"
+                              (click)="showBets(g)"
+                            >
+                              🎲 Gamble · see bets
+                            </button>
                           }
                         }
                       }
@@ -1110,9 +1149,23 @@ interface BodyPart {
                   >
                     🎁 Surprise
                   </button>
+                  <button
+                    type="button"
+                    class="wrap-chip"
+                    [class.on]="wrapMode() === 'gamble'"
+                    [attr.aria-pressed]="wrapMode() === 'gamble'"
+                    (click)="toggleWrap('gamble')"
+                  >
+                    🎲 Gamble
+                  </button>
                 </div>
               }
             </div>
+          }
+          @if (wrapMode() === 'gamble' && timer()) {
+            <p class="chat-preparing" role="status">
+              Turn off the self-destruct timer to send a gamble.
+            </p>
           }
           @if (wrapMode() === 'hidden' && timer()) {
             <p class="chat-preparing" role="status">
@@ -1343,7 +1396,9 @@ interface BodyPart {
     .title h1 > mat-icon {
       flex: 0 0 24px;
     }
-    .title h1 .name {
+    .title h1 .name,
+    .title p,
+    .polls-head .grow {
       min-inline-size: 0;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1362,6 +1417,7 @@ interface BodyPart {
       font: var(--mat-sys-label-medium);
       cursor: pointer;
     }
+    .unpick mat-icon,
     .muted-badge mat-icon {
       font-size: 16px;
       inline-size: 16px;
@@ -1376,9 +1432,6 @@ interface BodyPart {
     .title p {
       margin: 0;
       font: var(--mat-sys-body-small);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     .offline {
       color: var(--mat-sys-error);
@@ -1415,6 +1468,7 @@ interface BodyPart {
       color: var(--mat-sys-on-surface-variant);
     }
     .system {
+      -webkit-touch-callout: none;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -1479,10 +1533,6 @@ interface BodyPart {
       background: var(--mat-sys-surface-container-high);
       color: var(--mat-sys-on-surface);
     }
-    .mine .bubble {
-      background: var(--mat-sys-primary-container);
-      color: var(--mat-sys-on-primary-container);
-    }
     .bubble.failed {
       outline: 1px solid var(--mat-sys-error);
     }
@@ -1543,11 +1593,11 @@ interface BodyPart {
     }
     .chip.on {
       border-color: var(--mat-sys-primary);
+    }
+    .mine .bubble,
+    .chip.on {
       background: var(--mat-sys-primary-container);
       color: var(--mat-sys-on-primary-container);
-    }
-    .system {
-      -webkit-touch-callout: none;
     }
     .more {
       opacity: 0;
@@ -1613,11 +1663,6 @@ interface BodyPart {
       color: var(--mat-sys-inverse-on-surface);
       cursor: pointer;
     }
-    .unpick mat-icon {
-      font-size: 16px;
-      inline-size: 16px;
-      block-size: 16px;
-    }
     textarea {
       flex: 1;
       min-inline-size: 0;
@@ -1668,10 +1713,6 @@ interface BodyPart {
     }
     .polls-head .grow {
       flex: 1;
-      min-inline-size: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     .polls-body {
       display: grid;
@@ -1705,6 +1746,7 @@ interface BodyPart {
 })
 export class ChannelPage {
   private readonly data = inject(ChatData);
+  private readonly scores = inject(ScoresData);
   private readonly chat = inject(ChatService);
   private readonly membersData = inject(MembersData);
   private readonly auth = inject(AuthService);
@@ -1861,7 +1903,11 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   /** How picked photos go: as they are, hidden (seen once for 3 s) or wrapped as a present. */
-  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift'>('none');
+  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift' | 'gamble'>('none');
+  protected readonly gambles = signal<ReadonlyMap<string, Gamble>>(new Map());
+  protected readonly myBets = signal<ReadonlyMap<string, GambleBet>>(new Map());
+  protected readonly openingGift = signal<string | null>(null);
+  private readonly checkedGifts = new Set<string>();
   protected readonly hiddenSeconds = HIDDEN_SECONDS;
   protected readonly pickedAudio = computed(() => this.picked().some((p) => !!p.audio));
   protected readonly pickedVideo = computed(() => this.picked().some((p) => !!p.video));
@@ -2002,9 +2048,11 @@ export class ChannelPage {
     this.restoringLegacyDraft.set(true);
     let reread = false;
     try {
-      const text = await this.secure.restoreLegacyDraft(user, channel, active);
+      const readers = this.readersForDraft(this.status());
+      const text = await this.secure.restoreLegacyDraft(user, channel, active, readers);
       if (!active()) return;
       if (text) {
+        this.draftAudience = readers;
         this.form.controls.body.setValue(text);
         afterNextRender(() => this.autosize(), { injector: this.injector });
       } else {
@@ -2021,6 +2069,7 @@ export class ChannelPage {
   private async invalidateComposer(user: string, revision: number) {
     // Close the editor immediately, even when the roster RPC is offline.
     const session = this.chatSession();
+    this.rememberDraftAudience();
     this.status.set(null);
     this.acknowledged = null;
     this.checkFailed.set(false);
@@ -2083,14 +2132,14 @@ export class ChannelPage {
           this.canRestoreDraft() &&
           !this.restoringLegacyDraft()
         ) {
-          const text = await this.secure.readDraft(user, channel).catch(() => null);
+          const draft = await this.secure.readComposerDraft(user, channel).catch(() => null);
           if (
             request !== this.keyRequest ||
             session !== this.chatSession() ||
             this.destroyRef.destroyed
           )
             return;
-          if (text === null) {
+          if (draft === null) {
             this.notify.error(
               null,
               'Could not open your saved draft. Check your chat keys before typing a new one.',
@@ -2098,8 +2147,9 @@ export class ChannelPage {
           } else if (this.canRestoreDraft()) {
             const shared = this.pendingShare;
             this.pendingShare = null;
-            const combined = [text, shared?.text].filter(Boolean).join(' ');
+            const combined = [draft.text, shared?.text].filter(Boolean).join(' ');
             if (combined) {
+              this.draftAudience = draft.readers ?? this.readersForDraft(keys);
               this.form.controls.body.setValue(combined);
               if (shared?.text && !containsChatKey(combined)) this.saveDraft();
               afterNextRender(() => this.autosize(), { injector: this.injector });
@@ -2119,6 +2169,7 @@ export class ChannelPage {
         session === this.chatSession()
       ) {
         this.checkFailed.set(true);
+        this.rememberDraftAudience();
         this.acknowledged = null;
         this.status.set(null);
       }
@@ -2707,7 +2758,7 @@ export class ChannelPage {
     .pipe(takeUntilDestroyed())
     .subscribe((v) => {
       this.bodyValue.set(v ?? '');
-      if (!v?.trim() && !this.picked().length) this.draftAudience = null;
+      if (!v?.trim() && !this.picked().length) this.draftAudience = undefined;
     });
 
   private readonly readRequests = new Subject<void>();
@@ -2723,7 +2774,40 @@ export class ChannelPage {
   private lastTypingSent = 0;
   private stickToBottom = true;
 
+  private photoRule?: { picked: Picked[]; question: GambleQuestion };
+  private ruleRequest = 0;
+
+  // Prepare the question while picking a photo. A slow or offline lookup must
+  // not delay ordinary uploads. The RPC independently enforces the current rule.
+  private async checkPhotoRule() {
+    const request = ++this.ruleRequest;
+    this.photoRule = undefined;
+    const picked = this.picked();
+    const me = this.composerOwner();
+    const channel = this.channel();
+    if (
+      !me ||
+      !channel ||
+      channel.kind === 'direct' ||
+      !picked.length ||
+      !picked.every((p) => p.photo)
+    )
+      return;
+    const question = await this.data.myGambleTurn(channel.id, me).catch(() => null);
+    if (
+      question &&
+      request === this.ruleRequest &&
+      this.composerOwner() === me &&
+      this.picked() === picked
+    )
+      this.photoRule = { picked, question };
+  }
+
   constructor() {
+    effect(() => {
+      this.picked();
+      untracked(() => void this.checkPhotoRule());
+    });
     effect((onCleanup) => {
       this.slowCheck.set(false);
       if (!this.recipient() || this.status() || this.checkFailed()) return;
@@ -2852,6 +2936,7 @@ export class ChannelPage {
         removed = session;
         ++this.keyRequest;
         this.startingKeys.set(false);
+        untracked(() => this.rememberDraftAudience());
         this.status.set(null);
         this.acknowledged = null;
       } else if (removed === session) {
@@ -3038,7 +3123,7 @@ export class ChannelPage {
   private reset(): void {
     this.openedSession = null;
     this.acknowledged = null;
-    this.draftAudience = null;
+    this.draftAudience = undefined;
     this.checkFailed.set(false);
     this.startingKeys.set(false);
     this.pendingShare = null;
@@ -3058,6 +3143,10 @@ export class ChannelPage {
     this.channel.set(null);
     this.messages.set([]);
     this.unwrapped.set(new Set());
+    this.gambles.set(new Map());
+    this.myBets.set(new Map());
+    this.checkedGifts.clear();
+    this.openingGift.set(null);
     this.othersEdits.set(new Map());
     this.wrapMode.set('none');
     this.polls.set([]);
@@ -3134,6 +3223,7 @@ export class ChannelPage {
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
       void this.loadOthersEdits(page.map((m) => m.id));
+      void this.loadGambles(page.filter((m) => m.gift).map((m) => m.id));
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
@@ -3192,6 +3282,7 @@ export class ChannelPage {
       const ids = current.map((row) => row.id);
       void this.loadReactions(ids);
       void this.loadOthersEdits(ids);
+      void this.loadGambles(current.filter((m) => m.gift).map((m) => m.id));
       if (this.stickToBottom) this.scrollToBottom(false);
     } catch {
       // Retry on the visible heartbeat. Never replace a failed read with old ciphertext.
@@ -3236,6 +3327,7 @@ export class ChannelPage {
       this.hasOlder.set(result.length === PAGE_SIZE && page.length > 0);
       void this.loadReactions(page.map((m) => m.id));
       void this.loadOthersEdits(page.map((m) => m.id));
+      void this.loadGambles(page.filter((m) => m.gift).map((m) => m.id));
       // Keep the view where it was after prepending.
       afterNextRender(
         () => {
@@ -3430,6 +3522,10 @@ export class ChannelPage {
     // The text changed: someone else may have edited it (shown as "edited by", not to its author).
     const before = this.messages().find((x) => x.id === m.id);
     if (before && before.body !== m.body) void this.loadOthersEdits([m.id]);
+    if (m.gift && !m.deleted_at && !restoring && !this.gambles().has(m.id)) {
+      this.checkedGifts.delete(m.id);
+      void this.loadGambles([m.id]);
+    }
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -3687,7 +3783,14 @@ export class ChannelPage {
   // The acknowledgment belongs only to this open conversation and exact audience.
   // Never reuse it for another device state, action, or queued resend.
   private acknowledged: KeyStatus | null = null;
-  private draftAudience: KeyStatus | null = null;
+  private draftAudience: DraftReaders | undefined;
+
+  private readersForDraft(status: KeyStatus | null): DraftReaders | undefined {
+    if (!status?.unlocked || this.channel()?.kind === 'direct') return;
+    return Object.fromEntries(
+      status.peers.filter(canReceive).map((peer) => [peer.user, peer.fingerprint!]),
+    );
+  }
 
   private sameAudience(previous: KeyStatus | null, current: KeyStatus | null): boolean {
     return (
@@ -3712,18 +3815,34 @@ export class ChannelPage {
     );
   }
 
-  private applyStatus(next: KeyStatus) {
+  private rememberDraftAudience() {
     const previous = this.status();
-    if (!this.sameAudience(previous, next)) {
+    if (
+      previous?.unlocked &&
+      this.channel()?.kind !== 'direct' &&
+      (this.bodyValue().trim() || this.picked().length || this.voice.active() || this.preparing())
+    )
+      this.draftAudience ??= this.readersForDraft(previous);
+  }
+
+  private applyStatus(next: KeyStatus) {
+    if (!this.sameAudience(this.status(), next)) {
       this.acknowledged = null;
-      if (
-        previous?.unlocked &&
-        this.channel()?.kind !== 'direct' &&
-        (this.bodyValue().trim() || this.picked().length || this.voice.active() || this.preparing())
-      )
-        this.draftAudience ??= previous;
+      this.rememberDraftAudience();
     }
     this.status.set(next);
+  }
+
+  private additionalReaders(status: KeyStatus): string | null {
+    const previous = this.draftAudience;
+    const added = previous
+      ? status.peers.filter((peer) => canReceive(peer) && previous[peer.user] !== peer.fingerprint)
+      : [];
+    if (!added.length) return null;
+    const joined = added.map((p) => this.person(p.user)?.name);
+    return joined.length && joined.length <= 3 && joined.every(Boolean)
+      ? joined.join(', ')
+      : added.length + (added.length === 1 ? ' more person' : ' more people');
   }
 
   async submit(): Promise<void> {
@@ -3736,28 +3855,13 @@ export class ChannelPage {
     const missing = status.peers.filter((p) => !canReceive(p)).length;
     const onlyMe = missing > 0 && missing === status.peers.length;
     const warn = onlyMe || status.peers.some((p) => p.needsDevice);
-    const previous = this.draftAudience;
-    const added = previous
-      ? status.peers.filter(
-          (peer) =>
-            canReceive(peer) &&
-            !previous.peers.some(
-              (old) =>
-                old.user === peer.user && canReceive(old) && old.fingerprint === peer.fingerprint,
-            ),
-        )
-      : [];
+    const gained = this.additionalReaders(status);
     const ask = warn && (!simpleText || !this.sameAudience(this.acknowledged, status));
-    if (ask || added.length) {
-      const joined = added.map((p) => this.person(p.user)?.name);
-      const gained =
-        joined.length && joined.length <= 3 && joined.every(Boolean)
-          ? joined.join(', ')
-          : added.length + (added.length === 1 ? ' more person' : ' more people');
+    if (ask || gained) {
       const confirmed = await confirmAction(this.dialog, {
-        title: added.length ? 'More people can read this draft' : 'Post to the group?',
+        title: gained ? 'More people can read this draft' : 'Post to the group?',
         message: [
-          added.length ? gained + ' will also receive this message.' : '',
+          gained ? gained + ' will also receive this message.' : '',
           onlyMe
             ? 'Only you can read this message. Other members can see that you posted and may get an alert. They won’t be able to read it later.'
             : missing
@@ -3844,9 +3948,10 @@ export class ChannelPage {
       this.notify.error(null, 'Remove the video to send a disappearing photo.');
       return;
     }
-    const body = viewOnce
-      ? ''
-      : this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
+    let body =
+      viewOnce || wrap === 'gamble'
+        ? ''
+        : this.form.controls.body.value.trim().replace(SMILEY_END, `$1${LAUGH}`);
     const channel = this.channel();
     const me = this.composerOwner();
     if (!channel || !me || !this.canSubmit() || !this.canPost() || channel.is_archived) return;
@@ -3864,13 +3969,41 @@ export class ChannelPage {
       this.notify.error(null, 'The unsent message expired.');
       return;
     }
-    const snapshot =
-      reviewed || viewOnce
-        ? undefined
-        : this.secure.submittedDraft(me, channel.id, this.form.controls.body.value);
     this.sealing.set(true);
     const active = () => !this.destroyRef.destroyed && session === this.chatSession();
+    const unchanged = () =>
+      active() &&
+      this.composerOwner() === me &&
+      this.canPost() &&
+      this.secure.revision() === revision &&
+      this.sameAudience(status, this.status()) &&
+      this.picked() === picked &&
+      this.timer() === timer &&
+      this.reviewed() === reviewed;
     try {
+      const turn = !viewOnce && this.photoRule?.picked === picked ? this.photoRule.question : null;
+      let gamble: GambleSetup | null = null;
+      if (turn || wrap === 'gamble') {
+        if (timer) {
+          this.notify.error(null, 'Turn off the self-destruct timer to send this gamble surprise.');
+          return;
+        }
+        const previous =
+          !turn && reviewed?.gift && isSealed(reviewed)
+            ? await this.secure.queuedGamble(me, reviewed)
+            : undefined;
+        if (!unchanged()) return;
+        gamble = await this.askGamble(
+          turn ? { mode: 'answer', preset: turn } : { mode: 'create', preset: previous },
+          unchanged,
+        );
+        if (!gamble || !unchanged()) return;
+        body = '';
+      }
+      const snapshot =
+        reviewed || viewOnce || gamble
+          ? undefined
+          : this.secure.submittedDraft(me, channel.id, this.form.controls.body.value);
       const mentions = this.selectedMentions(body, status);
       const sealed = await this.secure.encrypt(
         { sender_id: me, channel_id: channel.id, client_id: clientId, reply_to: replyTo },
@@ -3879,7 +4012,12 @@ export class ChannelPage {
         this.takeEmojiSize(body),
         timer,
         status,
-        { mentions, queueOffline: true, ...(viewOnce ? { viewOnce: true } : {}) },
+        {
+          mentions,
+          queueOffline: true,
+          ...(viewOnce ? { viewOnce: true } : {}),
+          ...(gamble ? { gamble } : {}),
+        },
       );
       const draftCiphertext = await snapshot;
       if (
@@ -3908,7 +4046,7 @@ export class ChannelPage {
         live_until: null,
         sealed_live_until: null,
         view_once: viewOnce,
-        gift: wrap === 'gift',
+        gift: !!gamble || wrap === 'gift',
         opened_by: [],
         emoji_size: null,
         pinned_at: null,
@@ -3989,11 +4127,11 @@ export class ChannelPage {
         this.sameAudience(status, this.status())
       )
         this.acknowledged = status;
-      this.draftAudience = null;
+      if ((!viewOnce && !gamble) || !this.bodyValue().trim()) this.draftAudience = undefined;
       if (reviewed) this.timer.set(this.previousTimer);
       this.reviewed.set(null);
-      // A disappearing photo carries no caption. Preserve any text for the next send.
-      if (!viewOnce) {
+      // Disappearing photos and gambles carry no caption. Preserve any text for the next send.
+      if (!viewOnce && !gamble) {
         this.form.reset();
         this.mentionIds.clear();
         this.mentionQuery.set(null);
@@ -4147,19 +4285,24 @@ export class ChannelPage {
         if (!(await stillQueued()) && !unreadable) return 'rejected';
       }
       if (active()) {
+        if (code === 'P7601') void this.checkPhotoRule();
         if (recipientsChanged) {
           this.acknowledged = null;
           void this.refreshKeys();
         }
         this.notify.error(
           null,
-          recipientsChanged
-            ? 'Who can read this message changed. Review it before sending again.'
-            : expired
-              ? firstAttempt
-                ? 'Message not sent. The send window expired.'
-                : 'The retry window expired. Check delivery before resending.'
-              : 'Message not sent. Check the chat and try again.',
+          code === 'P7601'
+            ? this.timer()
+              ? 'Turn off the self-destruct timer to send this gamble surprise.'
+              : 'The photo rule changed. Review the photo and tap Send to check the question.'
+            : recipientsChanged
+              ? 'Who can read this message changed. Review it before sending again.'
+              : expired
+                ? firstAttempt
+                  ? 'Message not sent. The send window expired.'
+                  : 'The retry window expired. Check delivery before resending.'
+                : 'Message not sent. Check the chat and try again.',
         );
       }
       // A refused first attempt leaves the original composer intact. Once
@@ -4333,7 +4476,15 @@ export class ChannelPage {
         return;
       if (row.expires_at && Date.parse(row.expires_at) <= chatNow()) throw new ChatRetryExpired();
       this.previousTimer = this.timer();
-      this.wrapMode.set(row.view_once ? 'hidden' : row.gift ? 'gift' : 'none');
+      this.wrapMode.set(
+        row.view_once
+          ? 'hidden'
+          : row.gift
+            ? (row.payload as unknown as SealedPayload)?.gamble
+              ? 'gamble'
+              : 'gift'
+            : 'none',
+      );
       this.picked.set(
         media.map((item) => ({
           ...item,
@@ -4542,7 +4693,7 @@ export class ChannelPage {
       user &&
       !locked &&
       !m.view_once &&
-      (!m.gift || this.unwrapped().has(m.id)) &&
+      (!m.gift || this.unwrapped().has(m.id) || this.myBets().has(m.id)) &&
       (!isSealed(m) || !!opened);
     const byUser = this.reactions().get(m.id);
     const data: MessageActionsData = {
@@ -4560,7 +4711,19 @@ export class ChannelPage {
         !m.view_once &&
         !!opened?.audience &&
         !opened.earlierKey,
+      gamble:
+        this.club.isAdmin() &&
+        user &&
+        !m.view_once &&
+        !m.expires_at &&
+        !this.gambles().has(m.id) &&
+        (!m.gift || this.checkedGifts.has(m.id)) &&
+        (isSealed(m)
+          ? !!opened?.files.some((f) => !f.mime.startsWith('audio/'))
+          : photosOf(m).some((p) => p.kind !== 'audio')),
       gift:
+        !this.gambles().has(m.id) &&
+        (!m.gift || this.checkedGifts.has(m.id)) &&
         // Your own photos, or anyone's for admins.
         (mine || this.club.isAdmin()) &&
         user &&
@@ -4604,6 +4767,7 @@ export class ChannelPage {
         else if (a.type === 'forward') void this.forward(m);
         else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
+        else if (a.type === 'gamble') void this.makeGamble(m);
         else if (a.type === 'gift') void this.setGift(m, !m.gift);
       });
   }
@@ -5246,7 +5410,7 @@ export class ChannelPage {
     this.typingIds.set([]);
   }
 
-  protected toggleWrap(mode: 'hidden' | 'gift'): void {
+  protected toggleWrap(mode: 'hidden' | 'gift' | 'gamble'): void {
     if (this.sealing()) return;
     this.wrapMode.update((w) => (w === mode ? 'none' : mode));
   }
@@ -5303,8 +5467,199 @@ export class ChannelPage {
     });
   }
 
-  protected unwrap(m: Row): void {
-    this.unwrapped.update((set) => new Set(set).add(m.id));
+  private async loadGambles(ids: string[]): Promise<boolean> {
+    const me = this.composerOwner();
+    if (!ids.length || !me) return false;
+    const session = this.chatSession(),
+      revision = this.historyRevision;
+    try {
+      const [found, bets] = await Promise.all([this.data.gambles(ids), this.data.myBets(ids, me)]);
+      if (
+        this.destroyRef.destroyed ||
+        session !== this.chatSession() ||
+        revision !== this.historyRevision ||
+        this.composerOwner() !== me
+      )
+        return false;
+      const games = new Map(this.gambles());
+      for (const id of ids) {
+        const row = this.messages().find((m) => m.id === id);
+        if (!row?.gift || row.deleted_at || !this.retained(row)) continue;
+        this.checkedGifts.add(id);
+        const game = found.get(id);
+        if (game) {
+          if (
+            !games.has(id) &&
+            this.unwrapped().has(id) &&
+            row.sender_id !== me &&
+            game.created_by !== me
+          ) {
+            this.unwrapped.update((prev) => {
+              const copy = new Set(prev);
+              copy.delete(id);
+              return copy;
+            });
+          }
+          games.set(id, game);
+        }
+      }
+      this.gambles.set(games);
+      if (bets.size) this.myBets.update((prev) => new Map([...prev, ...bets]));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Verify access before anyone stakes points. Hand the same verified files to
+  // the bubble once, so a second download cannot fail after a successful bet.
+  private readonly verifiedGifts = new WeakMap<Message, { active: () => boolean; blobs: Blob[] }>();
+  protected readonly takeGiftFiles = (row: Message) => {
+    const verified = this.verifiedGifts.get(row);
+    this.verifiedGifts.delete(row);
+    return verified?.active() ? verified.blobs : undefined;
+  };
+
+  protected async unwrap(m: Row): Promise<void> {
+    const me = this.composerOwner();
+    const clubId = this.channel()?.club_id;
+    const current = this.messageGuard(m);
+    const active = () =>
+      current() &&
+      this.messages().some((row) => row.gift && (row === m || this.sameEnvelope(row, m)));
+    if (
+      !me ||
+      !clubId ||
+      this.openingGift() ||
+      m.pending ||
+      m.failed ||
+      !m.gift ||
+      m.view_once ||
+      !active()
+    )
+      return;
+    this.openingGift.set(m.id);
+    try {
+      // An existing surprise may have been made a gamble by an admin.
+      if (!(await this.loadGambles([m.id]))) {
+        if (active()) this.notify.error(null, 'Could not check the surprise. Try again.');
+        return;
+      }
+      if (!active()) return;
+      const gamble = this.gambles().get(m.id);
+      if (gamble && m.sender_id !== me && gamble.created_by !== me && !this.myBets().has(m.id)) {
+        let blobs: Blob[] | undefined;
+        try {
+          if (isSealed(m)) {
+            const content = await this.secure.open(me, m);
+            if (!active()) return;
+            if (!content.files.length) throw new Error('Missing media');
+            blobs = await Promise.all(content.files.map((file) => this.secure.download(me, file)));
+          } else {
+            const urls = await Promise.all(
+              photosOf(m).map((photo) => this.data.photoUrl(photo.path)),
+            );
+            if (!urls.length || urls.some((url) => !url)) throw new Error('Missing media');
+          }
+        } catch {
+          if (active())
+            this.notify.error(null, 'This device can’t open the surprise. No points were spent.');
+          return;
+        }
+        if (!active()) return;
+        const points =
+          (await this.scores.forClub(clubId)).find((s) => s.user_id === me)?.points ?? 0;
+        if (!active() || this.gambles().get(m.id) !== gamble) return;
+        const valid = () => active() && this.gambles().get(m.id) === gamble;
+        const ref = this.dialog.open<GambleBetDialog, GambleBetData, GambleBet | 'free'>(
+          GambleBetDialog,
+          {
+            data: { gamble, points, user: me, active: valid },
+            width: '420px',
+            maxWidth: '94vw',
+          },
+        );
+        this.guardGame(ref, valid);
+        const result = await firstValueFrom(ref.afterClosed());
+        if (!result || !valid()) return;
+        if (blobs) this.verifiedGifts.set(m, { active, blobs });
+        if (result !== 'free') this.myBets.update((prev) => new Map(prev).set(m.id, result));
+      }
+      this.unwrapped.update((set) => new Set(set).add(m.id));
+    } catch {
+      if (active()) this.notify.error(null, 'Could not open this surprise. Try again.');
+    } finally {
+      if (this.openingGift() === m.id) this.openingGift.set(null);
+    }
+  }
+
+  private guardGame(
+    ref: { close: () => void; afterClosed: () => Observable<unknown> },
+    active: () => boolean,
+  ) {
+    const guard = effect(
+      () => {
+        if (!active()) ref.close();
+      },
+      { injector: this.injector },
+    );
+    const unregister = this.destroyRef.onDestroy(() => ref.close());
+    ref.afterClosed().subscribe(() => {
+      guard.destroy();
+      unregister();
+    });
+  }
+
+  private async askGamble(
+    data: GambleSetupData,
+    active: () => boolean,
+  ): Promise<GambleSetup | null> {
+    const ref = this.dialog.open<GambleSetupDialog, GambleSetupData, GambleSetup>(
+      GambleSetupDialog,
+      {
+        data,
+        width: '440px',
+        maxWidth: '94vw',
+      },
+    );
+    this.guardGame(ref, active);
+    return (await firstValueFrom(ref.afterClosed())) ?? null;
+  }
+
+  private async makeGamble(m: Row): Promise<void> {
+    const me = this.composerOwner();
+    const active = this.messageGuard(m);
+    if (!me || !active() || !this.club.isAdmin() || m.view_once || m.expires_at) return;
+    const game = await this.askGamble({ mode: 'convert' }, active);
+    if (!game || !active() || !this.club.isAdmin()) return;
+    try {
+      await this.data.setGamble(m.id, game, me);
+      if (!active()) return;
+      const latest = this.messages().find((row) => row.id === m.id);
+      if (!latest) return;
+      const { question, option_a, option_b } = game;
+      this.gambles.update((prev) =>
+        new Map(prev).set(m.id, { question, option_a, option_b, message_id: m.id, created_by: me }),
+      );
+      this.checkedGifts.add(m.id);
+      this.upsert({ ...latest, gift: true });
+      this.notify.success('Now a gamble surprise 🎲');
+    } catch (e) {
+      if (active()) this.notify.error(e, 'Could not change it.');
+    }
+  }
+
+  protected showBets(gamble: Gamble): void {
+    const row = this.messages().find((m) => m.id === gamble.message_id);
+    if (!row || gamble.created_by !== this.composerOwner()) return;
+    const active = this.messageGuard(row);
+    if (!active()) return;
+    const ref = this.dialog.open<GambleBetsDialog, GambleBetsData>(GambleBetsDialog, {
+      data: { gamble, nameOf: (id: string) => this.nameOf(id) },
+      width: '420px',
+      maxWidth: '94vw',
+    });
+    this.guardGame(ref, active);
   }
 
   private async setGift(m: Row, gift: boolean): Promise<void> {
@@ -5454,10 +5809,29 @@ export class ChannelPage {
     }
     const session = this.chatSession();
     const revision = this.secure.revision();
+    const gained = body && status && this.additionalReaders(status);
+    if (
+      gained &&
+      !(await confirmAction(this.dialog, {
+        title: 'More people can read this draft',
+        message: gained + ' will also receive this message.',
+        confirmLabel: 'Continue to schedule',
+      }))
+    )
+      return;
+    const stillCurrent = () =>
+      session === this.chatSession() &&
+      revision === this.secure.revision() &&
+      !this.destroyRef.destroyed &&
+      this.composerOwner() === senderId &&
+      (!body ||
+        (this.canPost() &&
+          this.sameAudience(status, this.status()) &&
+          original === this.form.controls.body.value));
+    if (!stillCurrent()) return;
     const snapshot = body ? this.secure.submittedDraft(senderId, channel.id, original) : undefined;
     const { openSchedule } = await import('./schedule.dialog');
-    if (!this.composerOwner() || session !== this.chatSession()) return;
-    if (revision !== this.secure.revision() || this.destroyRef.destroyed) return;
+    if (!stillCurrent()) return;
     const ref = openSchedule(this.dialog, {
       channelId: channel.id,
       senderId,
@@ -5467,7 +5841,7 @@ export class ChannelPage {
     });
     const guard = effect(
       () => {
-        if (session !== this.chatSession()) ref.close();
+        if (!stillCurrent()) ref.close();
       },
       { injector: this.injector },
     );
@@ -5731,7 +6105,10 @@ export class ChannelPage {
     }
     const me = this.composerOwner(),
       channel = this.channelId();
-    if (me && channel) this.secure.saveDraft(me, channel, this.form.controls.body.value);
+    if (me && channel) {
+      this.rememberDraftAudience();
+      this.secure.saveDraft(me, channel, this.form.controls.body.value, this.draftAudience);
+    }
   }
 
   /** Deletes after a few seconds, with Undo; "Message deleted" shows straight away. */

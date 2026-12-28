@@ -1,3 +1,4 @@
+import { ScoresData } from '../scores/scores.data';
 import { RotationData } from '../rotation/rotation.data';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -20,7 +21,7 @@ import { ChatData, ChatRetryExpired, type ChannelOverview, type Message } from '
 import { ChatService } from './chat.service';
 import { LiveLocationService } from './live-location.service';
 import { outboxAdd, outboxFor, outboxRemove } from './chat-storage';
-import { SealedChatService } from './sealed-chat.service';
+import { SealedChatService, type ComposerDraft } from './sealed-chat.service';
 
 async function setup(shared = false, overlay = false) {
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -49,6 +50,7 @@ async function setup(shared = false, overlay = false) {
   const clearDraft = vi.fn();
   const secure = {
     open: vi.fn().mockResolvedValue({ text: 'original', files: [] }),
+    download: vi.fn(),
     revision: signal(0),
     verificationRevision: signal(0),
     recoveryRevision: signal(0),
@@ -66,7 +68,9 @@ async function setup(shared = false, overlay = false) {
     encrypt,
     deliver: send,
     saveDraft,
-    readDraft: async (): Promise<string> => (shared ? 'previous draft' : ''),
+    readComposerDraft: async (): Promise<ComposerDraft> => ({
+      text: shared ? 'previous draft' : '',
+    }),
     hasLegacyDraft: vi.fn().mockReturnValue(false),
     restoreLegacyDraft: vi.fn().mockResolvedValue('earlier draft'),
   };
@@ -82,6 +86,9 @@ async function setup(shared = false, overlay = false) {
     myReadAt: async () => null,
     voicePlays: async () => new Map(),
     scheduled: empty,
+    myGambleTurn: vi.fn().mockResolvedValue(null),
+    gambles: vi.fn().mockResolvedValue(new Map()),
+    myBets: vi.fn().mockResolvedValue(new Map()),
     reactions: empty,
     othersEdits: async () => new Map(),
     readStates: empty,
@@ -104,6 +111,10 @@ async function setup(shared = false, overlay = false) {
         useValue: { take },
       },
       { provide: RotationData, useValue: {} },
+      {
+        provide: ScoresData,
+        useValue: { forClub: vi.fn().mockResolvedValue([{ user_id: 'alice', points: 10 }]) },
+      },
       { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
       { provide: LiveLocationService, useValue: {} },
       { provide: SealedChatService, useValue: secure },
@@ -266,9 +277,25 @@ describe('encrypted chat composer', () => {
     expect(encrypt).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(page['form'].controls.body.value).toBe('saved text');
+    inspect.mockResolvedValue({
+      registered: true,
+      unlocked: true,
+      peers: [{ user: 'bob', fingerprint: 'bob-key', changed: false, verified: false }],
+    } as unknown as Awaited<ReturnType<typeof secure.inspect>>);
     channels.set([listed]);
     fixture.detectChanges();
     await vi.waitFor(() => expect(page['canSubmit']()).toBe(true));
+    const ask = vi
+      .spyOn(page['dialog'], 'open')
+      .mockReturnValue({ afterClosed: () => of(false) } as never);
+    await page.submit();
+    expect(ask).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        data: expect.objectContaining({ title: 'More people can read this draft' }),
+      }),
+    );
+    expect(encrypt).not.toHaveBeenCalled();
     expect(chat.channelMemberIds).toHaveBeenCalledWith('room');
     expect(inspect).toHaveBeenCalledWith('alice', 'room');
     expect(page['form'].controls.body.value).toBe('saved text');
@@ -476,7 +503,12 @@ describe('encrypted chat composer', () => {
     body.setValue('');
     expect(page['showLegacyDraftRestore']()).toBe(true);
     await page['restoreLegacyDraft']();
-    expect(secure.restoreLegacyDraft).toHaveBeenCalledWith('alice', 'room', expect.any(Function));
+    expect(secure.restoreLegacyDraft).toHaveBeenCalledWith(
+      'alice',
+      'room',
+      expect.any(Function),
+      {},
+    );
     expect(body.value).toBe('earlier draft');
   });
 
@@ -620,7 +652,7 @@ describe('encrypted chat composer', () => {
     const { page, user, send, encrypt, saveDraft } = await setup();
     page['form'].controls.body.setValue('Alice draft');
     page['saveDraft']();
-    expect(saveDraft).toHaveBeenCalledWith('alice', 'room', 'Alice draft');
+    expect(saveDraft).toHaveBeenCalledWith('alice', 'room', 'Alice draft', {});
     user.set({ id: 'bob' });
     page['saveDraft']();
     await page.submit();
@@ -631,12 +663,15 @@ describe('encrypted chat composer', () => {
   });
 
   it('finishes an accepted encrypted upload when its sender leaves the page', async () => {
-    const { page, fixture, send, encrypt, clearDraft } = await setup();
+    const { page, fixture, send, encrypt, clearDraft, chat } = await setup();
+    chat.myGambleTurn.mockReturnValueOnce(new Promise(() => {}));
     const photo = {
       url: 'blob:preview',
       photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' as const },
     };
     page['picked'].set([photo]);
+    fixture.detectChanges();
+    expect(chat.myGambleTurn).toHaveBeenCalledWith('room', 'alice');
     const submitted = page.submit();
     expect(encrypt.mock.calls[0][2]).toEqual([photo]);
     fixture.destroy();
@@ -891,7 +926,7 @@ describe('encrypted chat composer', () => {
   it('waits for draft restoration before appending shared text', async () => {
     const { page, saveDraft } = await setup(true);
     expect(page['form'].controls.body.value).toBe('previous draft shared link');
-    expect(saveDraft).toHaveBeenCalledWith('alice', 'room', 'previous draft shared link');
+    expect(saveDraft).toHaveBeenCalledWith('alice', 'room', 'previous draft shared link', {});
   });
 
   it('saves the completed mention before submit', async () => {
@@ -1010,7 +1045,9 @@ describe('encrypted chat composer', () => {
     await vi.waitFor(() => expect(page['messages']()[0].failed).toBe(true));
     let resolveDraft!: (text: string) => void;
     const draft = new Promise<string>((resolve) => (resolveDraft = resolve));
-    const read = vi.spyOn(secure, 'readDraft').mockReturnValue(draft);
+    const read = vi
+      .spyOn(secure, 'readComposerDraft')
+      .mockReturnValue(draft.then((text) => ({ text })));
     const refresh = page['refreshKeys']();
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     secure.recover.mockResolvedValueOnce({
@@ -1310,6 +1347,94 @@ describe('encrypted chat composer', () => {
     expect(page['form'].controls.body.value).toBe('private');
   });
 
+  it.each(['send', 'schedule', 'media'] as const)(
+    'checks a wider audience after a failed key refresh before %s',
+    async (operation) => {
+      const { page, secure, encrypt } = await setup();
+      const before = page['status']()!;
+      const after = {
+        ...before,
+        peers: [{ user: 'bob', fingerprint: 'bob-key', changed: false, verified: false }],
+      };
+      if (operation === 'media')
+        page['picked'].set([
+          { url: 'blob:example', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+        ]);
+      else page['form'].controls.body.setValue('private');
+      vi.spyOn(secure, 'inspect')
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(after as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+      await page['refreshKeys']();
+      expect(page['status']()).toBeNull();
+      await page['refreshKeys']();
+      expect(page['status']()).toBe(after);
+      const ask = vi
+        .spyOn(page['dialog'], 'open')
+        .mockReturnValue({ afterClosed: () => of(false) } as never);
+      if (operation === 'schedule') await page['openScheduled'](false);
+      else await page.submit();
+      expect(ask).toHaveBeenCalledOnce();
+      expect(ask).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({ title: 'More people can read this draft' }),
+        }),
+      );
+      expect(encrypt).not.toHaveBeenCalled();
+      expect(
+        operation === 'media' ? page['picked']().length : page['form'].controls.body.value,
+      ).toBe(operation === 'media' ? 1 : 'private');
+    },
+  );
+
+  it.each(['send', 'schedule', 'unchanged'] as const)(
+    'restores a saved group audience after leaving the room before %s',
+    async (operation) => {
+      const { page, fixture, secure, saveDraft, encrypt } = await setup();
+      const bob = { user: 'bob', fingerprint: 'bob-key', changed: false, verified: false };
+      const carol = { user: 'carol', fingerprint: 'carol-key', changed: false, verified: false };
+      const before = { ...page['status']()!, peers: [bob, { ...carol, needsDevice: true }] };
+      page['applyStatus'](before);
+      page['form'].controls.body.setValue('saved for Bob');
+      page['saveDraft']();
+      expect(saveDraft).toHaveBeenCalledWith('alice', 'room', 'saved for Bob', { bob: 'bob-key' });
+      const [, , text, readers] = saveDraft.mock.calls[0];
+      fixture.destroy();
+      vi.spyOn(secure, 'readComposerDraft').mockResolvedValue({ text, readers });
+      vi.spyOn(secure, 'inspect').mockResolvedValue({
+        ...before,
+        peers: operation === 'unchanged' ? [bob] : [bob, carol],
+      } as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+      const second = TestBed.createComponent(ChannelPage);
+      second.componentRef.setInput('slug', 'general');
+      second.detectChanges();
+      await second.whenStable();
+      const opened = second.componentInstance;
+      await vi.waitFor(() => expect(opened['form'].controls.body.value).toBe(text));
+      const ask = vi
+        .spyOn(opened['dialog'], 'open')
+        .mockReturnValue({ afterClosed: () => of(false) } as never);
+      opened['form'].controls.body.setValue('saved for Bob!');
+      opened['saveDraft']();
+      expect(saveDraft.mock.calls.at(-1)?.[3]).toEqual({ bob: 'bob-key' });
+      if (operation === 'schedule') await opened['openScheduled'](false);
+      else await opened.submit();
+      if (operation === 'unchanged') {
+        expect(ask).not.toHaveBeenCalled();
+        expect(encrypt).toHaveBeenCalledOnce();
+      } else {
+        expect(ask).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            data: expect.objectContaining({ title: 'More people can read this draft' }),
+          }),
+        );
+        expect(encrypt).not.toHaveBeenCalled();
+        expect(opened['form'].controls.body.value).toBe('saved for Bob!');
+      }
+    },
+  );
+
   it('marks a compact unencrypted run and its endpoint without repeating encryption labels', async () => {
     const { page } = await setup();
     const base = {
@@ -1483,6 +1608,115 @@ describe('encrypted chat composer', () => {
       expect(page['wrapMode']()).toBe('none');
     },
   );
+
+  it.each([false, true])(
+    'keeps captions out of a gamble, including when a member rule applies (%s)',
+    async (required) => {
+      const { page, chat, send, encrypt, clearDraft } = await setup();
+      const question = { question: 'Choose one', option_a: 'A', option_b: 'B' };
+      const game = { ...question, correct: 1 as const };
+      const ask = vi
+        .spyOn(page['dialog'], 'open')
+        .mockReturnValue({ afterClosed: () => of(game) } as never);
+      page['form'].controls.body.setValue('next message');
+      page['picked'].set([
+        { url: 'blob:example', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+      ]);
+      if (required) {
+        chat.myGambleTurn.mockResolvedValue(question);
+        await page['checkPhotoRule']();
+        page['setTimer'](60);
+        await page.submit();
+        expect(ask).not.toHaveBeenCalled();
+        expect(encrypt).not.toHaveBeenCalled();
+        expect(page['timer']()).toBe(60);
+        expect(page['picked']()).toHaveLength(1);
+        expect(page['notify'].error).toHaveBeenCalledWith(
+          null,
+          expect.stringContaining('Turn off the self-destruct timer'),
+        );
+        page['setTimer'](null);
+      } else page['toggleWrap']('gamble');
+      await page.submit();
+      expect(ask).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({ mode: required ? 'answer' : 'create' }),
+        }),
+      );
+      expect(encrypt.mock.calls[0][1]).toBe('');
+      expect(encrypt.mock.calls[0][6]).toMatchObject({ gamble: game });
+      expect(send.mock.calls[0][0]).toMatchObject({
+        gift: true,
+        photos: [],
+        view_once: false,
+        body: 'Encrypted message',
+      });
+      expect(page['form'].controls.body.value).toBe('next message');
+      expect(clearDraft).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves a refused photo available for the latest question and honors cancellation', async () => {
+    const { page, chat, send } = await setup();
+    page['form'].controls.body.setValue('still here');
+    page['picked'].set([
+      { url: 'blob:example', photo: { blob: new Blob(), width: 2, height: 2, ext: 'jpg' } },
+    ]);
+    const question = { question: 'Choose one', option_a: 'A', option_b: 'B' };
+    send.mockRejectedValueOnce({ code: 'P7601' });
+    chat.myGambleTurn.mockResolvedValue(question);
+    await page.submit();
+    const ask = vi
+      .spyOn(page['dialog'], 'open')
+      .mockReturnValue({ afterClosed: () => of(null) } as never);
+    await page.submit();
+    expect(ask).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ data: { mode: 'answer', preset: question } }),
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(page['picked']()).toHaveLength(1);
+    expect(page['form'].controls.body.value).toBe('still here');
+  });
+
+  it('checks encrypted media before offering a stake and passes verified files to the bubble once', async () => {
+    const { page, chat, secure } = await setup();
+    const row = {
+      id: 'gift',
+      channel_id: 'room',
+      client_id: 'client',
+      kind: 'user',
+      sender_id: 'bob',
+      created_at: new Date().toISOString(),
+      gift: true,
+      payload: { sealed: 'sealed' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    chat.gambles.mockResolvedValue(
+      new Map([
+        [
+          row.id,
+          { message_id: row.id, created_by: 'bob', question: 'Pick', option_a: 'A', option_b: 'B' },
+        ],
+      ]),
+    );
+    const bet = vi
+      .spyOn(page['dialog'], 'open')
+      .mockReturnValue({ afterClosed: () => of('free') } as never);
+    secure.open.mockResolvedValue({ text: '', files: [{ path: 'secret' }] });
+    secure.download.mockRejectedValueOnce(new Error('unavailable'));
+    await page['unwrap'](row);
+    expect(bet).not.toHaveBeenCalled();
+    expect(page['unwrapped']().size).toBe(0);
+    const blob = new Blob(['verified']);
+    secure.download.mockResolvedValueOnce(blob);
+    await page['unwrap'](row);
+    expect(bet).toHaveBeenCalledOnce();
+    expect(page['unwrapped']().has(row.id)).toBe(true);
+    expect(page['takeGiftFiles'](row)).toEqual([blob]);
+    expect(page['takeGiftFiles'](row)).toBeUndefined();
+  });
 
   it('preserves the photo, caption and timer when a view-once send conflicts with the timer', async () => {
     const { page, encrypt, send } = await setup();
@@ -1701,9 +1935,9 @@ describe('draft isolation', () => {
   });
   it('ignores a draft read that finishes after recording has started', async () => {
     const { page, secure } = await setup();
-    vi.spyOn(secure, 'readDraft').mockImplementation(async () => {
+    vi.spyOn(secure, 'readComposerDraft').mockImplementation(async () => {
       page['voice'].active.set(true);
-      return 'draft from tab B';
+      return { text: 'draft from tab B' };
     });
     await page['refreshKeys']();
     expect(page['form'].controls.body.value).toBe('');
@@ -1718,7 +1952,9 @@ describe('draft isolation', () => {
       peaks: '333',
       ext: 'webm',
     });
-    vi.spyOn(secure, 'readDraft').mockResolvedValue('unfinished draft from tab B');
+    vi.spyOn(secure, 'readComposerDraft').mockResolvedValue({
+      text: 'unfinished draft from tab B',
+    });
     await page['refreshKeys']();
     await page['sendVoice']();
     expect(encrypt).toHaveBeenCalledOnce();
@@ -1731,7 +1967,7 @@ describe('draft isolation', () => {
     secure.clearSubmittedDraft.mockImplementation(() => {
       persisted = '';
     });
-    vi.spyOn(secure, 'readDraft').mockImplementation(async () => persisted);
+    vi.spyOn(secure, 'readComposerDraft').mockImplementation(async () => ({ text: persisted }));
     page['form'].controls.body.setValue(text);
     send.mockImplementationOnce(() => new Promise(() => {}));
     void page.submit();

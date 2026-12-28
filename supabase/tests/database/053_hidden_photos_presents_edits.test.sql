@@ -1,4 +1,4 @@
--- pgTAP: hidden (view-once) photos, presents, and editing someone else's message for 5 points.
+-- pgTAP: hidden (view-once) photos, presents, and editing someone else's message for 2 points (was 5 in 8.6).
 begin;
 -- Recreate pre-upgrade history only in this rolled-back legacy fixture.
 alter table public.chat_channels drop constraint chat_channels_require_encryption,
@@ -103,7 +103,7 @@ select pg_temp.login('00000000-0000-4000-8000-0000000053b1');
 insert into t select 'text', (public.send_message(pg_temp.general(), 'I love pineapple pizza')).id;
 select pg_temp.login('00000000-0000-4000-8000-0000000053a1');
 select throws_ok($$ select public.edit_message((select id from t where k = 'text'), 'I hate pineapple pizza') $$,
-  'P0001', 'Editing someone''s message costs 5 points. You have 0.', 'needs 5 points');
+  'P0001', 'Editing someone''s message costs 2 points. You have 0.', 'needs 2 points');
 
 reset role;
 insert into public.points_ledger (club_id, user_id, kind, delta, points, source, reason)
@@ -113,7 +113,7 @@ select is((public.edit_message((select id from t where k = 'text'), 'I hate pine
   'I hate pineapple pizza', 'edited');
 reset role;
 select is((select points from public.club_scores_internal('00000000-0000-4000-8000-0000000053f1')
-            where user_id = '00000000-0000-4000-8000-0000000053a1'), 5, 'it cost 5 points');
+            where user_id = '00000000-0000-4000-8000-0000000053a1'), 8, 'it cost 2 points');
 select pg_temp.login('00000000-0000-4000-8000-0000000053a1');
 select throws_ok($$ select public.edit_message((select id from t where k = 'text'), 'Pizza is fine') $$,
   'P0001', 'You''ve used today''s edit. You get a new one at midnight.', 'once a day');

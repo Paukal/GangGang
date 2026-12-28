@@ -138,6 +138,7 @@ export class SealedMessage {
   private readonly clubEmoji = inject(ClubEmojiService);
   protected readonly userId = computed(() => this.auth.user()?.id ?? null);
   readonly row = input.required<Message>();
+  readonly takeGiftFiles = input<(row: Message) => Blob[] | undefined>();
   readonly openingChat = input(false);
   readonly needsRestore = input(false);
   readonly keys = output<void>();
@@ -303,7 +304,9 @@ export class SealedMessage {
     const generation = this.generation;
     this.loading.set(true);
     try {
-      const blobs = await Promise.all(item.files.map((f) => this.service.download(user, f)));
+      const blobs =
+        this.takeGiftFiles()?.(this.row()) ??
+        (await Promise.all(item.files.map((f) => this.service.download(user, f))));
       if (generation !== this.generation || !this.content()) return;
       this.media.set(
         item.files.map((file, i) => ({

@@ -25,6 +25,8 @@ export interface MessageActionsData {
   canReply?: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  /** Admin: turn this photo into a gamble surprise. */
+  gamble?: boolean;
   /** Admin: wrap this photo message as a present, or unwrap it. */
   gift?: 'wrap' | 'unwrap' | null;
   /** Offer "Pin" or "Unpin" (null: neither). */
@@ -39,6 +41,7 @@ export type MessageAction =
   | { type: 'copy' }
   | { type: 'forward' }
   | { type: 'edit' }
+  | { type: 'gamble' }
   | { type: 'delete' }
   | { type: 'pin' }
   | { type: 'gift' };
@@ -113,7 +116,8 @@ export type MessageAction =
         data.canEdit ||
         data.canDelete ||
         data.pin ||
-        data.gift
+        data.gift ||
+        data.gamble
       ) {
         <mat-action-list>
           @if (data.canReply) {
@@ -146,6 +150,12 @@ export type MessageAction =
             <button mat-list-item type="button" (click)="done({ type: 'edit' })">
               <mat-icon matListItemIcon>edit</mat-icon>
               <span matListItemTitle>Edit</span>
+            </button>
+          }
+          @if (data.gamble) {
+            <button mat-list-item type="button" (click)="done({ type: 'gamble' })">
+              <mat-icon matListItemIcon>casino</mat-icon>
+              <span matListItemTitle>Make it a gamble</span>
             </button>
           }
           @if (data.gift) {

@@ -26,6 +26,13 @@ export type MemberDetail = MemberRow & {
 };
 
 /** Club roster queries (RLS limits results to the caller's club). */
+export interface GiftPhotoRule {
+  gamble_every: number | null;
+  gamble_question: string | null;
+  gamble_option_a: string | null;
+  gamble_option_b: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class MembersData {
   private readonly supabase = inject(SUPABASE);
@@ -103,15 +110,44 @@ export class MembersData {
   }
 
   /** Admins: whether this member's channel photos always arrive as presents. */
-  async giftPhotos(clubId: string, userId: string): Promise<boolean> {
+  /** Admin: "Photos as surprises" for a member (null = off), with the gamble rule. */
+  async giftPhotos(clubId: string, userId: string): Promise<GiftPhotoRule | null> {
     const { data, error } = await this.supabase
       .from('gift_photo_members')
-      .select('user_id')
+      .select('gamble_every, gamble_question, gamble_option_a, gamble_option_b')
       .eq('club_id', clubId)
       .eq('user_id', userId)
       .maybeSingle();
     if (error) throw error;
-    return !!data;
+    return data;
+  }
+
+  /** Admin: every Nth channel photo of theirs is a gamble with this question (null every = off). */
+  async setGambleRule(
+    clubId: string,
+    userId: string,
+    every: number | null,
+    question?: string,
+    optionA?: string,
+    optionB?: string,
+  ): Promise<void> {
+    const { error } = await this.supabase.rpc('set_member_gamble_every', {
+      p_club_id: clubId,
+      p_user_id: userId,
+      p_every: every as number,
+      ...(every ? { p_question: question, p_option_a: optionA, p_option_b: optionB } : {}),
+    });
+    if (error) throw error;
+  }
+
+  /** Their 3 most used emojis (messages in group chats and reactions). */
+  async topEmojis(clubId: string, userId: string): Promise<{ emoji: string; uses: number }[]> {
+    const { data, error } = await this.supabase.rpc('member_top_emojis', {
+      p_club_id: clubId,
+      p_user_id: userId,
+    });
+    if (error) throw error;
+    return data ?? [];
   }
 
   async setGiftPhotos(clubId: string, userId: string, on: boolean): Promise<void> {

@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { RouterLink } from '@angular/router';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCardModule } from '@angular/material/card';
-import { ClubService, displayName } from '../../core/club.service';
+import { ClubService, displayName, shortName } from '../../core/club.service';
 import { AuthService } from '../../core/auth.service';
 import { Avatar } from '../../shared/ui/avatar';
 import { PageState } from '../../shared/ui/page-state';
 import { MembersData, type MemberRow } from '../members/members.data';
 import { POINTS, ScoresData, streakBadges, type Period, type Standing } from './scores.data';
+import { TitlesData, type MemberTitle, type TitleInfo } from './titles.data';
 
 const MEDAL = ['🥇', '🥈', '🥉'];
 
@@ -80,6 +81,40 @@ interface Row {
         {{ points.failed }} per failed attempt (turns shorter than a week: 5 per event, 10 per meet,
         no penalty). Points are never reset; Month and Week show only what happened then.
       </p>
+
+      @if (titleRows().length) {
+        <h2 class="titles-head">Titles</h2>
+        <p class="rule left">
+          Each goes to whoever leads over the last 30 days and can be taken away. Updated every
+          night.
+        </p>
+        <mat-card appearance="outlined">
+          <ul class="titles">
+            @for (t of titleRows(); track t.info.title) {
+              <li [class.free]="!t.held">
+                <span class="t-emoji" aria-hidden="true">{{ t.info.emoji }}</span>
+                <span class="who">
+                  <span class="name">{{ t.info.name }}</span>
+                  <span class="muted">{{ t.held ? t.held.detail : t.info.how }}</span>
+                </span>
+                @if (t.held) {
+                  <a class="holder" [routerLink]="['/members', t.held.user_id]">
+                    <app-avatar
+                      [path]="t.member?.profile?.avatar_path ?? null"
+                      [url]="t.member?.profile?.avatar_url ?? null"
+                      [name]="t.holderName"
+                      [size]="28"
+                    />
+                    <span>{{ t.held.user_id === myId() ? 'You' : t.holderName }}</span>
+                  </a>
+                } @else {
+                  <span class="muted">Up for grabs</span>
+                }
+              </li>
+            }
+          </ul>
+        </mat-card>
+      }
     } @else {
       <app-page-state kind="loading" />
     }
@@ -151,6 +186,49 @@ interface Row {
         font-weight: 700;
       }
     }
+    .titles-head {
+      margin: 24px 4px 4px;
+      font: var(--mat-sys-title-medium);
+    }
+    .rule.left {
+      margin: 0 4px 8px;
+      text-align: start;
+    }
+    .titles {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .titles li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+    }
+    .titles li + li {
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
+    }
+    .titles li.free {
+      opacity: 0.7;
+    }
+    .t-emoji {
+      flex: none;
+      inline-size: 28px;
+      text-align: center;
+      font-size: 22px;
+    }
+    .holder {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      max-inline-size: 72px;
+      color: inherit;
+      text-decoration: none;
+      font: var(--mat-sys-label-small);
+      text-align: center;
+    }
     .rule {
       margin: 12px 4px 0;
       font: var(--mat-sys-body-small);
@@ -164,6 +242,27 @@ export class LeaderboardPage {
   private readonly auth = inject(AuthService);
   private readonly scores = inject(ScoresData);
   private readonly membersData = inject(MembersData);
+  private readonly titlesData = inject(TitlesData);
+  private readonly catalog = signal<TitleInfo[]>([]);
+  private readonly held = signal<MemberTitle[]>([]);
+
+  /** Held titles first (newest holder first), then the ones nobody has yet. */
+  protected readonly titleRows = computed(() => {
+    const byTitle = new Map(this.held().map((t) => [t.title, t]));
+    const byId = new Map(this.members().map((m) => [m.user_id, m]));
+    return this.catalog()
+      .map((info) => {
+        const held = byTitle.get(info.title) ?? null;
+        const member = held ? (byId.get(held.user_id) ?? null) : null;
+        return {
+          info,
+          held,
+          member,
+          holderName: member ? shortName(member.profile) : 'Member',
+        };
+      })
+      .sort((a, b) => Number(!!b.held) - Number(!!a.held));
+  });
 
   protected readonly points = POINTS;
   protected readonly period = signal<Period>('all');
@@ -191,6 +290,17 @@ export class LeaderboardPage {
 
   constructor() {
     void this.load();
+    const clubId = this.club.clubId();
+    if (clubId) {
+      void this.titlesData.catalog().then(
+        (c) => this.catalog.set(c),
+        (e) => console.warn('Could not load titles', e),
+      );
+      void this.titlesData.forClub(clubId).then(
+        (t) => this.held.set(t),
+        (e) => console.warn('Could not load titles', e),
+      );
+    }
   }
 
   protected pick(p: Period): void {

@@ -106,7 +106,7 @@ select pg_temp.login('00000000-0000-4000-8000-0000000007c1');
 
 -- Edit / delete
 select throws_ok($$ select public.edit_message((select id from t where k = 'm1'), 'Hacked') $$, 'P0001',
-  'Editing someone''s message costs 5 points. You have 0.',
+  'Editing someone''s message costs 2 points. You have 0.',
   'editing others'' messages costs points (see 053)');
 select throws_ok($$ select public.delete_message((select id from t where k = 'm1')) $$, '42501', null,
   'members cannot delete others'' messages');

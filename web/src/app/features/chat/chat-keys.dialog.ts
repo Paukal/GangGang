@@ -222,14 +222,31 @@ export interface ChatKeysData {
             your recovery code.
           </p>
         } @else if (needsRestore()) {
+          @if (backup() === null) {
+            <p>
+              On the device where you’re still signed in and can read your chats, open
+              <strong>Home → Chat backup.</strong>
+              @if (supported) {
+                Choose
+                <strong>Back up with a passkey</strong>
+                and tap
+                <strong>Refresh</strong>
+                here.
+              }
+            </p>
+          }
           <details [open]="!backup() || !supported">
             <summary>
               {{ backup() && supported ? 'Use recovery code instead' : 'Use your recovery code' }}
             </summary>
-            <p>
-              Enter the code you saved when you set up your chat key. Messages without a backup stay
-              on the devices that received them.
-            </p>
+            @if (backup() === null) {
+              <p>
+                Enter a saved code or choose
+                <strong>Show recovery code</strong>
+                on the other device if available.
+              </p>
+            }
+            <p>Messages without a backup stay on the devices that received them.</p>
             <form [formGroup]="restoreForm" (ngSubmit)="restoreKey()">
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
                 <mat-label>Recovery code</mat-label>
@@ -253,10 +270,7 @@ export interface ChatKeysData {
                 </button>
               </div>
             </form>
-            <p>
-              Lost your code? Replace the key on a device that still has it. Signing in alone cannot
-              replace a key.
-            </p>
+            <p>Signing in alone can’t restore your chats.</p>
           </details>
         } @else if (!keys.registered && data.channel) {
           <p>Set up a chat key for your account.</p>

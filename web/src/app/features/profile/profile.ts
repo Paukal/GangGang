@@ -33,10 +33,12 @@ import { MembersData } from '../members/members.data';
 import { resizeImage } from './resize-image';
 import { ScoreCard } from '../scores/score-card';
 
+import { MemberTitles } from '../scores/member-titles';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     PhotoStats,
+    MemberTitles,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,

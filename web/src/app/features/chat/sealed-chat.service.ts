@@ -14,7 +14,8 @@ import type { Identity, PublicKeys, Roster, Binding } from './sealed.crypto';
 import type { ShrunkPhoto } from './shrink-image';
 import type { ShrunkVideo } from './shrink-video';
 import type { VoiceClip } from './voice-recorder';
-import { containsChatKey } from './encrypted-text';
+import type { GambleSetup } from './gamble.dialog';
+import { containsChatKey, isEncryptedText } from './encrypted-text';
 import {
   clearMatchingLegacyDraft,
   purgeAccountLegacyDrafts,
@@ -42,6 +43,13 @@ export interface KeyStatus {
 
 export function canReceive(peer: KeyStatus['peers'][number]): boolean {
   return !!peer.fingerprint && !peer.needsDevice;
+}
+
+export type DraftReaders = Readonly<Record<string, string>>;
+export interface ComposerDraft {
+  text: string;
+  // Only for group drafts. An empty map means no other readers were ready.
+  readers?: DraftReaders;
 }
 
 export interface MediaInput {
@@ -95,6 +103,9 @@ export interface SealedPayload {
   deadline: number;
   liveMinutes?: 15 | 60;
   visual?: boolean;
+  photo?: boolean;
+  /** A sender-only encrypted snapshot for the atomic scoring RPC, never shared with readers. */
+  gamble?: string;
 }
 export function isSealed(row: Message): boolean {
   return (
@@ -1093,7 +1104,7 @@ export class SealedChatService {
     size: number | null,
     timer: number | null,
     status: KeyStatus,
-    options: MessageOptions & { queueOffline?: boolean } = {},
+    options: MessageOptions & { queueOffline?: boolean; gamble?: GambleSetup } = {},
   ): Promise<SealedPayload> {
     if (
       containsChatKey(text) ||
@@ -1153,7 +1164,28 @@ export class SealedChatService {
         ),
       ),
     );
-    const { queueOffline: _local, ...messageOptions } = options;
+    const { queueOffline: _local, gamble, ...messageOptions } = options;
+    const photo =
+      !options.viewOnce &&
+      !options.forwarded &&
+      files.length > 0 &&
+      files.every((file) => file.mime.startsWith('image/'));
+    if (
+      gamble &&
+      (timer ||
+        options.location ||
+        options.viewOnce ||
+        options.forwarded ||
+        !files.length ||
+        files.some((file) => file.mime.startsWith('audio/')) ||
+        [gamble.question, gamble.option_a, gamble.option_b].some(
+          (value) => containsChatKey(value) || isEncryptedText(value),
+        ))
+    )
+      throw new Error('Invalid gamble');
+    const scoring = gamble
+      ? await this.encryptDraft(identity, user, this.gameBinding(binding), JSON.stringify(gamble))
+      : undefined;
     const content = { ...messageOptions, text, files, size, audience };
     validateContent(content, binding);
     // During an outage, save a distinct self-only local draft. It is
@@ -1193,6 +1225,8 @@ export class SealedChatService {
       roster: directory,
       paths: files.map((f) => f.path),
       visual: files.some((f) => !f.mime.startsWith('audio/')),
+      photo,
+      ...(scoring ? { gamble: scoring } : {}),
       deadline: chatNow() + (timer ?? 86400) * 1000,
     };
   }
@@ -1246,17 +1280,23 @@ export class SealedChatService {
 
   // Serializing saves also prevents a slow encryption from restoring a sent draft.
   private drafts = Promise.resolve();
-  private async encryptDraft(identity: Identity, user: string, channel: string, text: string) {
+  private async encryptDraft(
+    identity: Identity,
+    user: string,
+    channel: string,
+    text: string,
+    readers?: DraftReaders,
+  ) {
     const { sealMessage } = await import('./sealed.crypto');
     return sealMessage(
       identity,
       { [user]: identity.keys },
       { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null },
-      { text },
+      { text, readers },
     );
   }
 
-  saveDraft(user: string, channel: string, text: string) {
+  saveDraft(user: string, channel: string, text: string, readers?: DraftReaders) {
     const key = ['draft', user, channel];
     this.drafts = this.drafts
       .then(async () => {
@@ -1266,7 +1306,7 @@ export class SealedChatService {
         } else {
           const identity = await this.identity(user);
           if (!identity) return;
-          const body = await this.encryptDraft(identity, user, channel, text);
+          const body = await this.encryptDraft(identity, user, channel, text, readers);
           this.check(user);
           await this.store.put(key, body);
         }
@@ -1283,7 +1323,7 @@ export class SealedChatService {
     return this.drafts
       .then(async () => {
         const body = await this.store.get<string>(key);
-        if (body && (await this.decryptDraft(user, channel, body)) === text) return body;
+        if (body && (await this.decryptDraft(user, channel, body)).text === text) return body;
         return undefined;
       })
       .catch(() => undefined);
@@ -1310,9 +1350,17 @@ export class SealedChatService {
   }
 
   async readDraft(user: string, channel: string, submitted?: ReadonlySet<string>): Promise<string> {
+    return (await this.readComposerDraft(user, channel, submitted)).text;
+  }
+
+  async readComposerDraft(
+    user: string,
+    channel: string,
+    submitted?: ReadonlySet<string>,
+  ): Promise<ComposerDraft> {
     await this.drafts;
     const body = await this.store.get<string>(['draft', user, channel]);
-    return body && !submitted?.has(body) ? this.decryptDraft(user, channel, body) : '';
+    return body && !submitted?.has(body) ? this.decryptDraft(user, channel, body) : { text: '' };
   }
 
   hasLegacyDraft(user: string, channel: string): boolean {
@@ -1321,7 +1369,12 @@ export class SealedChatService {
     return !!text.trim() && !containsChatKey(text);
   }
 
-  restoreLegacyDraft(user: string, channel: string, active = () => true): Promise<string> {
+  restoreLegacyDraft(
+    user: string,
+    channel: string,
+    active = () => true,
+    readers?: DraftReaders,
+  ): Promise<string> {
     const read = this.drafts.then(async () => {
       const { checkCurrent } = await this.identityGuard(user);
       const key = ['draft', user, channel];
@@ -1330,7 +1383,7 @@ export class SealedChatService {
       if ((await this.store.get<string>(key)) !== undefined) return '';
       const identity = await this.identity(user);
       if (!identity) return '';
-      const encrypted = await this.encryptDraft(identity, user, channel, legacy);
+      const encrypted = await this.encryptDraft(identity, user, channel, legacy, readers);
       await this.store.putIfMissing(key, encrypted, () => {
         try {
           checkCurrent();
@@ -1361,19 +1414,22 @@ export class SealedChatService {
     const binding = { sender_id: user, channel_id: channel, client_id: 'draft', reply_to: null };
     const { openMessage } = await import('./sealed.crypto');
     for (const { value: identity } of identities) {
-      let text: unknown;
+      let value: ComposerDraft | null;
       try {
-        const value = (await openMessage(identity, user, identity.keys, binding, body)) as {
-          text?: unknown;
-        } | null;
-        text = value?.text;
+        value = (await openMessage(
+          identity,
+          user,
+          identity.keys,
+          binding,
+          body,
+        )) as ComposerDraft | null;
       } catch {
         continue;
       }
       this.check(user);
       if (revision !== this.revision() || marker !== this.keyMarker())
         throw new Error('Keys changed. Refresh first.');
-      if (typeof text === 'string') return text;
+      if (typeof value?.text === 'string') return value;
     }
     throw new Error('Cannot open this draft');
   }
@@ -1471,18 +1527,35 @@ export class SealedChatService {
     );
   }
 
+  // Separate from both the ordinary composer draft and the signed chat contents.
+  private gameBinding(row: Pick<Message, 'channel_id' | 'client_id' | 'reply_to'>) {
+    return 'gamble:' + JSON.stringify([row.channel_id, row.client_id, row.reply_to]);
+  }
+
+  async queuedGamble(user: string, row: Message): Promise<GambleSetup | undefined> {
+    const snapshot = (row.payload as unknown as SealedPayload)?.gamble;
+    if (snapshot === undefined) return;
+    if (!row.gift || row.sender_id !== user || !snapshot) throw new ChatSessionChanged();
+    const { text } = await this.decryptDraft(user, this.gameBinding(row), snapshot);
+    const { question, option_a, option_b, correct } = JSON.parse(text) as GambleSetup;
+    if (!question || !option_a || !option_b || (correct !== 1 && correct !== 2))
+      throw new Error('Invalid gamble');
+    return { question, option_a, option_b, correct };
+  }
+
   async deliver(
     row: Message,
     stillQueued?: () => boolean | Promise<boolean>,
   ): Promise<Message | null> {
     if (!isSealed(row) || !row.sender_id || !row.client_id)
       throw new Error('Expected encrypted message');
-    const { sealed, roster, paths, deadline } = row.payload as unknown as SealedPayload;
+    const { sealed, roster, paths, deadline, photo } = row.payload as unknown as SealedPayload;
     if (!Number.isFinite(deadline) || chatNow() >= deadline) throw new ChatRetryExpired();
     const wire = sealed.startsWith('local:')
       ? await this.prepareQueued(row, roster, stillQueued)
       : sealed;
     if (wire === null) return null;
+    const game = await this.queuedGamble(row.sender_id, row);
     const token = await this.authorization(row.sender_id);
     if (stillQueued && !(await stillQueued())) return null;
     this.check(row.sender_id);
@@ -1498,6 +1571,8 @@ export class SealedChatService {
         p_view_once: !!row.view_once,
         p_gift: !!row.gift,
         p_visual: !!(row.payload as unknown as SealedPayload).visual,
+        p_photo: !!photo,
+        p_gamble: game ? { ...game } : undefined,
         p_mentions: row.mentions?.length ? row.mentions : undefined,
         p_live_minutes: (row.payload as unknown as SealedPayload).liveMinutes,
         p_reply_to: row.reply_to ?? undefined,

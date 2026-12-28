@@ -241,7 +241,7 @@ it('requires a current local identity before offering replacement', async () => 
     registered: true,
     expected: 'current',
   });
-  expect(fixture.nativeElement.textContent).toContain('Signing in alone cannot replace a key');
+  expect(fixture.nativeElement.textContent).toContain('Signing in alone can’t restore your chats');
   expect(fixture.nativeElement.textContent).not.toContain('Replace chat key');
   await dialog['prepareKey'](true);
   expect(service.prepare).not.toHaveBeenCalled();
@@ -355,4 +355,30 @@ it('offers one primary passkey restore action and makes manual recovery immediat
   fixture.detectChanges();
   expect(panel.querySelector('input')?.closest('details')?.open).toBe(true);
   expect(panel.textContent).not.toContain('Restore with a passkey');
+});
+
+it('guides a new browser to the original device until a passkey backup is available', async () => {
+  const { fixture, dialog, service } = await setup(
+    { ...unregistered, registered: true, expected: 'current' },
+    false,
+    null,
+  );
+  const panel = fixture.nativeElement as HTMLElement;
+  expect(panel.textContent).toContain('Home → Chat backup');
+  expect(panel.textContent).toContain('Show recovery code');
+  expect(panel.textContent).not.toContain('Replace the key');
+  expect(panel.querySelector('input')?.closest('details')?.open).toBe(true);
+  Object.defineProperty(dialog, 'supported', { value: true });
+  await dialog['refresh']();
+  fixture.detectChanges();
+  expect(panel.textContent).toContain('Back up with a passkey');
+  expect(panel.querySelector('p')?.textContent).toContain('Refresh');
+  expect(panel.textContent).not.toContain('Restore with a passkey');
+
+  service.history.status.mockResolvedValue({ credential: 'example' });
+  await dialog['refresh']();
+  fixture.detectChanges();
+  expect(panel.textContent).toContain('Restore with a passkey');
+  expect(panel.textContent).not.toContain('Home → Chat backup');
+  expect(panel.textContent).not.toContain('Show recovery code');
 });
