@@ -19,6 +19,9 @@ interface VersionInfo {
 
 const SEEN_KEY = 'gg-seen-version';
 
+/** Patch releases (x.y.1 and up) never open the pop-up; they're still listed in What's new. */
+const isPatch = (version: string) => Number(version.split('.')[2] ?? 0) > 0;
+
 /** a > b for "MAJOR.MINOR.PATCH". */
 export function isNewer(a: string, b: string): boolean {
   const x = a.split('.').map(Number);
@@ -63,7 +66,11 @@ export class VersionService {
     if (!info?.changelog?.some((entry) => entry.version === this.version)) return;
     const entries = info.changelog.filter(
       (e) =>
-        e.items.length && !e.quiet && isNewer(e.version, seen) && !isNewer(e.version, this.version),
+        e.items.length &&
+        !e.quiet &&
+        !isPatch(e.version) &&
+        isNewer(e.version, seen) &&
+        !isNewer(e.version, this.version),
     );
     if (!entries.length) {
       // Nothing to announce (e.g. only quiet versions): remember this build was seen.
