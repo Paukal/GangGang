@@ -70,6 +70,53 @@ describe('What’s new after an update', () => {
     expect(seen()).toBe(current);
   });
 
+  it('skips quiet versions in the pop-up but lists them in What’s new', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.1.0');
+    const quiet = { ...notes(current), quiet: true };
+    fetchInfo.mockResolvedValue({ ...manifest, changelog: [quiet, notes('1.1.0')] });
+    await versions.whatsNewOnOpen();
+    expect(open).not.toHaveBeenCalled();
+    expect(seen()).toBe(current);
+    await versions.showRecent();
+    expect(open.mock.calls[0][1].data).toEqual([quiet, notes('1.1.0')]);
+  });
+
+  it('does not mark a quiet build seen after the active account changes', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.1.0');
+    const quiet = { ...notes(current), quiet: true };
+    let active = true;
+    fetchInfo.mockImplementation(async () => {
+      active = false;
+      return { ...manifest, changelog: [quiet] };
+    });
+    await versions.whatsNewOnOpen(() => active);
+    expect(open).not.toHaveBeenCalled();
+    expect(seen()).toBe('1.1.0');
+  });
+
+  it('does not overwrite a newer seen marker after a quiet build fetch', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.1.0');
+    const quiet = { ...notes(current), quiet: true };
+    fetchInfo.mockImplementation(async () => {
+      localStorage.setItem(seenKey, '999.0.0');
+      return { ...manifest, changelog: [quiet] };
+    });
+    await versions.whatsNewOnOpen();
+    expect(open).not.toHaveBeenCalled();
+    expect(seen()).toBe('999.0.0');
+  });
+
+  it('shows the other missed releases when the latest one is quiet', async () => {
+    const { versions, open, current, manifest, fetchInfo } = setup('1.0.0');
+    const quiet = { ...notes(current), quiet: true };
+    fetchInfo.mockResolvedValue({
+      ...manifest,
+      changelog: [quiet, notes('1.1.0'), notes('1.0.0')],
+    });
+    await versions.whatsNewOnOpen();
+    expect(open.mock.calls[0][1].data).toEqual([notes('1.1.0')]);
+  });
+
   it('leaves a newer marker intact on rollback and still allows manual viewing', async () => {
     const { versions, seen, open } = setup('999.0.0');
     await versions.whatsNewOnOpen();

@@ -4,7 +4,8 @@
 //   npm run release 5.0.0               set exactly
 //   node scripts/release.mjs notes 4.1.0   print one version's changelog lines (CI release)
 //
-// Releasing moves the "Unreleased" lines under a new "## x.y.z · date" heading. It never
+// Releasing moves the "Unreleased" lines under a new "## x.y.z · date" heading. Add " · quiet"
+// to a heading by hand to keep its lines out of the app's automatic "What's new" pop-up. It never
 // commits: commit with the printed message and push; CI tags and publishes the release.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -21,9 +22,10 @@ export function parseChangelog(text) {
   const sections = [];
   let current = null;
   for (const line of text.split(/\r?\n/)) {
-    const h = line.match(/^## (Unreleased|(\d+\.\d+\.\d+)(?: · (\d{4}-\d{2}-\d{2}))?)\s*$/);
+    // "## 8.7.1 · 2026-12-28 · quiet": listed in What's new, but no pop-up for it on its own.
+    const h = line.match(/^## (Unreleased|(\d+\.\d+\.\d+)(?: · (\d{4}-\d{2}-\d{2}))?(?: · (quiet))?)\s*$/);
     if (h) {
-      current = { version: h[2] ?? null, date: h[3] ?? null, items: [] };
+      current = { version: h[2] ?? null, date: h[3] ?? null, quiet: !!h[4], items: [] };
       sections.push(current);
     } else if (current && /^- /.test(line)) {
       current.items.push(line.slice(2).trim());

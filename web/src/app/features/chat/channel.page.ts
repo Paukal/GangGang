@@ -538,7 +538,7 @@ interface BodyPart {
           @if (c.kind === 'direct') {
             <p class="chat-dm-note">Messages disappear 24 hours after they're sent.</p>
           }
-          @if (!items().length && loaded() && canPost() && !c.is_archived) {
+          @if (!items().length && loaded() && canPost() && !c.is_archived && !soloChat()) {
             <p class="empty muted">No messages yet. Say hello!</p>
           }
           @for (it of items(); track it.key) {
@@ -1002,6 +1002,9 @@ interface BodyPart {
       } @else if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost() && keysReady()) {
+        @if (soloChat()) {
+          <small class="empty muted" role="status">Only you are in this chat</small>
+        }
         @if (showLegacyDraftRestore()) {
           <button
             mat-button
@@ -1826,6 +1829,17 @@ export class ChannelPage {
   protected readonly startingKeys = signal(false);
   protected readonly slowCheck = signal(false);
   protected readonly checkFailed = signal(false);
+  protected readonly soloChat = computed(() => {
+    const room = this.room();
+    return (
+      !!room &&
+      room.kind !== 'direct' &&
+      !room.is_archived &&
+      this.canPost() &&
+      this.keysReady() &&
+      this.status()?.peers.length === 0
+    );
+  });
   protected readonly showKeyWarning = computed(() => {
     const status = this.status();
     return (

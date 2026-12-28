@@ -1460,6 +1460,36 @@ describe('encrypted chat composer', () => {
     ]);
   });
 
+  it('shows a quiet notice when the last other member leaves a writable group, without a send prompt', async () => {
+    const { page, send, channels } = await setup();
+    const status = page['status']()!;
+    const dialog = vi.spyOn(page['dialog'], 'open');
+    const peer = { user: 'bob', fingerprint: 'key', verified: false, changed: false };
+    page['applyStatus']({ ...status, peers: [peer] });
+    expect(page['soloChat']()).toBe(false);
+    page['applyStatus'](status);
+    expect(page['soloChat']()).toBe(true);
+    expect(page['showKeyWarning']()).toBe(false);
+    page['form'].controls.body.setValue('a note');
+    await page.submit();
+    expect(send).toHaveBeenCalledOnce();
+    expect(dialog).not.toHaveBeenCalled();
+    page['applyStatus']({ ...status, peers: [{ ...peer, fingerprint: null }] });
+    expect(page['soloChat']()).toBe(false);
+    expect(page['showKeyWarning']()).toBe(true);
+    page['applyStatus']({ ...status, unlocked: false });
+    expect(page['soloChat']()).toBe(false);
+    page['applyStatus'](status);
+    page['channel'].update((c) => ({ ...c!, kind: 'direct' }));
+    expect(page['soloChat']()).toBe(false);
+    page['channel'].update((c) => ({ ...c!, kind: 'public', is_archived: true }));
+    expect(page['soloChat']()).toBe(false);
+    channels.set([
+      { id: 'room', kind: 'public', visibility: 'members', is_member: false } as ChannelOverview,
+    ]);
+    expect(page['soloChat']()).toBe(false);
+  });
+
   it('only shows a warning when a group member cannot receive', async () => {
     const { page, send } = await setup();
     const status = page['status']()!;
