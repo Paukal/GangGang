@@ -14,11 +14,14 @@ async function setup(
 ) {
   const active = signal(true);
   const save = vi.fn().mockResolvedValue(undefined);
+  const notify = { success: vi.fn(), error: vi.fn() };
   const service = {
     revision: signal(0),
     history: { status: vi.fn().mockResolvedValue(null) },
     validateHistoryCode: vi.fn().mockResolvedValue(() => 'saved-code'),
     enableHistory: vi.fn(),
+    restore: vi.fn(),
+    restorePasskey: vi.fn(),
     progress: signal(null),
     inspectRecovery: vi.fn().mockResolvedValue(status),
     localRecoveryPrint: vi.fn().mockResolvedValue('current'),
@@ -36,7 +39,7 @@ async function setup(
   };
   const closing = new Subject<void>();
   const ref = {
-    getState: () => MatDialogState.OPEN,
+    getState: vi.fn<() => MatDialogState>().mockReturnValue(MatDialogState.OPEN),
     close: vi.fn(),
     disableClose: false,
     beforeClosed: () => closing,
@@ -52,7 +55,7 @@ async function setup(
       { provide: MAT_DIALOG_DATA, useValue: data },
       { provide: MatDialogRef, useValue: ref },
       { provide: SealedChatService, useValue: service },
-      { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
+      { provide: NotifyService, useValue: notify },
     ],
   }).overrideComponent(ChatKeysDialog, {
     add: {
@@ -67,6 +70,7 @@ async function setup(
   fixture.detectChanges();
   return {
     dialog: fixture.componentInstance,
+    notify,
     service,
     save,
     active,
@@ -382,3 +386,84 @@ it('guides a new browser to the original device until a passkey backup is availa
   expect(panel.textContent).not.toContain('Home → Chat backup');
   expect(panel.textContent).not.toContain('Show recovery code');
 });
+
+const locked: KeyStatus = { ...unregistered, registered: true, expected: 'current' };
+
+it('returns from code recovery without asking for the same code to set up a backup', async () => {
+  const { dialog, service, notify, ref } = await setup(locked, false, null);
+  dialog['recoveryCode'].setValue('incorrect');
+  service.restore.mockRejectedValueOnce(new Error('Invalid code'));
+  await dialog['restoreKey']();
+  expect(dialog['error']()).toContain('Check your recovery code');
+  expect(dialog['busy']()).toBe(false);
+  expect(ref.close).not.toHaveBeenCalled();
+  expect(notify.success).not.toHaveBeenCalled();
+
+  dialog['recoveryCode'].setValue('saved-code');
+  await dialog['restoreKey']();
+  expect(service.restore).toHaveBeenLastCalledWith(
+    'alice',
+    'saved-code',
+    null,
+    expect.any(Function),
+  );
+  expect(dialog['recoveryCode'].value).toBe('');
+  expect(service.inspectRecovery).toHaveBeenCalledOnce();
+  expect(service.enableHistory).not.toHaveBeenCalled();
+  expect(ref.close).toHaveBeenCalledOnce();
+  expect(notify.success).toHaveBeenCalledExactlyOnceWith('Chat access restored');
+});
+
+it('keeps canceled passkey recovery open and closes only after a successful retry', async () => {
+  const { dialog, service, notify, ref } = await setup(locked);
+  Object.defineProperty(dialog, 'supported', { value: true });
+  service.history.status.mockResolvedValue({ credential: 'example' });
+  await dialog['refresh']();
+  service.restorePasskey.mockRejectedValueOnce(new DOMException('Canceled', 'NotAllowedError'));
+  await dialog['passkey']();
+  expect(dialog['error']()).toContain('canceled');
+  expect(ref.disableClose).toBe(false);
+  expect(notify.success).not.toHaveBeenCalled();
+  expect(ref.close).not.toHaveBeenCalled();
+
+  await dialog['passkey']();
+  expect(service.restorePasskey).toHaveBeenCalledTimes(2);
+  expect(service.enableHistory).not.toHaveBeenCalled();
+  expect(ref.close).toHaveBeenCalledOnce();
+  expect(notify.success).toHaveBeenCalledExactlyOnceWith('Chat access restored');
+});
+
+it('leaves the backup creation status visible without reporting a restore', async () => {
+  const { dialog, fixture, service, notify, ref } = await setup(pendingRecovery);
+  Object.defineProperty(dialog, 'supported', { value: true });
+  service.inspect.mockResolvedValue({ ...pendingRecovery, archiveUnlocked: true });
+  service.history.status.mockResolvedValue({ credential: 'example' });
+  await dialog['passkey']();
+  fixture.detectChanges();
+  expect(service.enableHistory).toHaveBeenCalledOnce();
+  expect(service.restorePasskey).not.toHaveBeenCalled();
+  expect(fixture.nativeElement.textContent).toContain('Passkey backup is on');
+  expect(ref.close).not.toHaveBeenCalled();
+  expect(notify.success).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'dialog'] as const)(
+  'ignores a late restore result after the %s changes',
+  async (change) => {
+    const { dialog, service, active, ref, notify } = await setup(locked);
+    dialog['recoveryCode'].setValue('saved-code');
+    let finish!: () => void;
+    service.restore.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+    const work = dialog['restoreKey']();
+    expect(service.restore).toHaveBeenCalledOnce();
+    expect(ref.close).not.toHaveBeenCalled();
+    expect(notify.success).not.toHaveBeenCalled();
+    if (change === 'account') active.set(false);
+    else ref.getState.mockReturnValue(MatDialogState.CLOSING);
+    finish();
+    await work;
+    expect(dialog['recoveryCode'].value).toBe('');
+    expect(notify.success).not.toHaveBeenCalled();
+    if (change === 'dialog') expect(ref.close).not.toHaveBeenCalled();
+  },
+);

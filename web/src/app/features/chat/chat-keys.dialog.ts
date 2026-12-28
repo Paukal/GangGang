@@ -27,6 +27,7 @@ import {
 } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { NotifyService } from '../../core/notify.service';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { hasLegacyOutbox } from './chat-storage';
 import {
@@ -446,6 +447,7 @@ export class ChatKeysDialog {
   private readonly ref = inject(MatDialogRef<ChatKeysDialog>);
   private readonly dialog = inject(MatDialog);
   private readonly sealed = inject(SealedChatService);
+  private readonly notify = inject(NotifyService);
   private readonly destroy = inject(DestroyRef);
 
   protected readonly supported = passkeySupported();
@@ -484,7 +486,9 @@ export class ChatKeysDialog {
       async () => {
         if (backup) {
           await this.sealed.restorePasskey(user, print, backup, prompt, active);
-        } else if (keys.unlocked) {
+          return this.finishRestore(keys);
+        }
+        if (keys.unlocked) {
           if (!keys.recoveryPending && !this.validatedCode()) return;
           await this.sealed.enableHistory(
             user,
@@ -665,12 +669,17 @@ export class ChatKeysDialog {
       return;
     await this.perform(async () => {
       await this.sealed.restore(this.data.user, code, this.backup(), () => {
-        if (!this.active()) throw new Error('Chat closed');
+        if (!this.active() || this.status() !== status) throw new Error('Chat closed');
       });
-      if (!this.active()) return;
-      this.recoveryCode.reset();
-      await this.loadStatus();
+      this.finishRestore(status);
     }, 'Could not restore your chat key. Check your recovery code and try again.');
+  }
+
+  private finishRestore(status: KeyStatus): void {
+    this.recoveryCode.reset();
+    if (!this.active() || this.status() !== status) return;
+    this.ref.close();
+    this.notify.success('Chat access restored');
   }
 
   protected async verifyPeer(): Promise<void> {

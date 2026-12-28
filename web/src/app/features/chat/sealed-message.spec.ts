@@ -152,6 +152,7 @@ it('retries only the locked archive entry on transient failure and stops on succ
   await vi.advanceTimersByTimeAsync(1999);
   fixture.detectChanges();
   expect(fixture.nativeElement.textContent).toContain('Retry history');
+  expect(fixture.nativeElement.querySelector('button')?.hasAttribute('aria-label')).toBe(false);
   expect(open).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
   expect(component.copyableText()).toBe(content.text);
@@ -207,5 +208,12 @@ it('does not present a dead recovery action for an earlier message outside the a
   fixture.detectChanges();
   await vi.waitFor(() => expect(component['locked']()).toBe(true));
   fixture.detectChanges();
-  expect(fixture.nativeElement.querySelector('button')).not.toBeNull();
+  const button = (fixture.nativeElement as HTMLElement).querySelector('button');
+  expect(button?.textContent).toContain('Unavailable on this device');
+  expect(button?.getAttribute('aria-label')).toContain('Open chat backup and key verification');
+  expect(button?.title).toBe(button?.getAttribute('aria-label'));
+  const showKeys = vi.fn();
+  component.keys.subscribe(showKeys);
+  button?.click();
+  expect(showKeys).toHaveBeenCalledOnce();
 });

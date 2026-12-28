@@ -103,14 +103,20 @@ import { linkParts } from './chat-text';
     } @else if (locked() && needsRestore()) {
       <small>Locked message</small>
     } @else if (locked() && !openingChat()) {
+      @let label =
+        pendingHistory()
+          ? null
+          : 'Unavailable on this device. Open chat backup and key verification';
       <button
         type="button"
         class="chat-mention"
+        [attr.aria-label]="label"
+        [attr.title]="label"
         (pointerdown)="$event.stopPropagation()"
         (click)="pendingHistory() ? retryHistory() : keys.emit()"
       >
         <mat-icon inline>lock</mat-icon>
-        {{ pendingHistory() ? 'Retry history' : "Can't open · Check keys" }}
+        {{ pendingHistory() ? 'Retry history' : 'Unavailable on this device' }}
       </button>
     } @else {
       <span>Opening…</span>
