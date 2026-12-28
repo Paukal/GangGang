@@ -65,6 +65,7 @@ ok(received.length === 3, `push service received ${received.length} requests (ex
 const okReq = received.find((r) => r.path.startsWith('/ok'));
 ok(okReq?.headers['content-encoding'] === 'aes128gcm' && /^vapid t=.+, k=.+/.test(okReq.headers.authorization ?? ''), 'encrypted with VAPID auth');
 ok(okReq?.headers.topic?.length <= 32 && okReq?.headers.urgency === 'high', `topic header set (${okReq?.headers.topic})`);
+ok(Number(okReq?.headers.ttl) === 3 * 24 * 3600, 'permanent chat messages retain the three-day provider TTL');
 let msg; try { msg = JSON.parse(decrypt(okReq.body)); } catch (e) { console.log(e); }
 ok(msg?.owner === TOMAS, 'the push names the account that owns this delivery');
 // Tomas has older unread messages in General, so the notification stacks: count + latest sender.
@@ -101,6 +102,15 @@ const subs = (await db.query(`select endpoint from push_subscriptions where user
 ok(subs.length === 2 && !subs.some(s => s.endpoint.includes('/gone/')), 'gone subscription was removed');
 await db.query("delete from push_subscriptions where user_id=$1 and endpoint like '%/retry/3'", [TOMAS]);
 
+// Simulate provider queuing for a sleeping phone. A short-lived chat
+// notification must not keep the ordinary three-day retention window.
+received.length = 0;
+const timed = await sendSealed(aiste, ch.id, { p_expires_in: 60 });
+ok(!timed.error, 'a one-minute message was sent');
+for (let i = 0; i < 30 && !received.length; i++) await new Promise((r) => setTimeout(r, 500));
+const ttl = Number(received[0]?.headers.ttl);
+ok(ttl > 0 && ttl <= 60, `provider TTL respects the remaining message timer (${ttl}s)`);
+
 // Notification push (event created by admin → Tomas)
 received.length = 0;
 const admin = mk(); await admin.auth.signInWithPassword({ email: 'admin@ganggang.local', password: 'password123' });
@@ -109,6 +119,7 @@ ok(!ev.error, 'admin creates an event');
 for (let i = 0; i < 30 && received.length < 1; i++) await new Promise((r) => setTimeout(r, 500));
 let n; try { n = JSON.parse(decrypt(received[0].body)); } catch {}
 ok(n?.notification?.title === 'New event: Sauna evening' && n.notification.data.url === `/events/${ev.data.id}`, `event notification pushed (${n?.notification?.title})`);
+ok(Number(received[0]?.headers.ttl) === 3 * 24 * 3600, 'event TTL remains unchanged');
 ok(JSON.stringify(n?.notification?.actions?.map((a) => a.title)) === `["Going","Can't go"]`, 'event push has Going and Can\'t go buttons');
 const going = await fetch(local(n.notification.data.onActionClick.going.url));
 const rsvp = (await db.query(`select rsvp from event_attendance where event_id = $1 and user_id = $2`, [ev.data.id, TOMAS])).rows;

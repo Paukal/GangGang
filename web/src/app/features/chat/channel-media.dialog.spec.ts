@@ -14,7 +14,14 @@ const legacy = { ...base, id: 'legacy', photos: [{ path: 'old', w: 1, h: 1 }] };
 const encrypted = { ...base, id: 'encrypted', payload: { sealed: 'ciphertext' } };
 const image = { path: 'new', mime: 'image/jpeg', w: 1, h: 1 };
 
-async function setup(expires?: string, page?: Promise<unknown[]>, clearsMessages = false) {
+async function setup(
+  expires?: string,
+  page?: Promise<unknown[]>,
+  clearsMessages = false,
+  membersOnly = false,
+) {
+  const recipient = signal(true);
+  const accessible = signal(true);
   const changes = new Subject<unknown>();
   const user = signal({ id: 'alice' });
   const revision = signal(0);
@@ -32,7 +39,17 @@ async function setup(expires?: string, page?: Promise<unknown[]>, clearsMessages
   const open = vi.fn().mockResolvedValue({ files: [image, { path: 'voice', mime: 'audio/webm' }] });
   TestBed.configureTestingModule({
     providers: [
-      { provide: MAT_DIALOG_DATA, useValue: { channelId: 'room', title: 'Room', clearsMessages } },
+      {
+        provide: MAT_DIALOG_DATA,
+        useValue: {
+          channelId: 'room',
+          title: 'Room',
+          clearsMessages,
+          membersOnly: () => membersOnly,
+          recipient,
+          accessible,
+        },
+      },
       { provide: MatDialogRef, useValue: { close } },
       { provide: MatDialog, useValue: { open: display } },
       { provide: AuthService, useValue: { user } },
@@ -57,6 +74,8 @@ async function setup(expires?: string, page?: Promise<unknown[]>, clearsMessages
   if (!page) await vi.waitFor(() => expect(fixture.componentInstance['photos']()).toHaveLength(2));
   return {
     fixture,
+    recipient,
+    accessible,
     dialog: fixture.componentInstance,
     revision,
     viewer,
@@ -221,4 +240,117 @@ it('never opens or downloads wrapped and disappearing photos from the gallery', 
   expect(dialog['photos']()).toEqual([]);
   expect(open).not.toHaveBeenCalled();
   expect(download).not.toHaveBeenCalled();
+});
+
+it('prunes private sealed photos and closes the viewer as soon as membership changes', async () => {
+  const { fixture, recipient, dialog, viewer } = await setup(undefined, undefined, false, true);
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:private');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  try {
+    await dialog['open'](dialog['photos']()[1]);
+    recipient.set(false);
+    fixture.detectChanges();
+    expect(viewer.close).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith('blob:private');
+    expect(dialog['photos']().map((p) => p.path)).toEqual(['old']);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it('discards late private downloads without creating a viewer URL after removal', async () => {
+  const { fixture, recipient, dialog, download, display } = await setup(
+    undefined,
+    undefined,
+    false,
+    true,
+  );
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:private');
+  try {
+    let finish!: (file: Blob) => void;
+    download.mockReturnValueOnce(new Promise<Blob>((resolve) => (finish = resolve)));
+    const opening = dialog['open'](dialog['photos']()[1]);
+    recipient.set(false);
+    fixture.detectChanges();
+    finish(new Blob());
+    await opening;
+    expect(create).not.toHaveBeenCalled();
+    expect(display).not.toHaveBeenCalled();
+  } finally {
+    create.mockRestore();
+  }
+});
+
+it('probes a sealed photo as well as a visible legacy row when checking private bulk clears', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:private');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  try {
+    const visible = Array.from({ length: 30 }, (_, i) => ({ ...legacy, id: 'legacy-' + i }));
+    const { fixture, dialog, messageLifetimes, viewer } = await setup(
+      undefined,
+      Promise.resolve([encrypted, ...visible]),
+      true,
+      true,
+    );
+    await vi.waitFor(() => expect(dialog['photos']()).toHaveLength(31));
+    await dialog['open'](dialog['photos']()[0]);
+    messageLifetimes.mockResolvedValue(visible);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(messageLifetimes).toHaveBeenNthCalledWith(1, 'room', 'alice', [
+      'legacy-29',
+      'encrypted',
+    ]);
+    expect(dialog['photos']().some((p) => p.sealed)).toBe(false);
+    expect(viewer.close).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith('blob:private');
+    fixture.destroy();
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  'checks an active gallery for removed recipients only when private (private=%s)',
+  async (membersOnly) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const { fixture, dialog, messageLifetimes } = await setup(
+        undefined,
+        undefined,
+        false,
+        membersOnly,
+      );
+      messageLifetimes.mockResolvedValue([legacy]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      if (membersOnly)
+        expect(messageLifetimes).toHaveBeenCalledExactlyOnceWith('room', 'alice', ['encrypted']);
+      else expect(messageLifetimes).not.toHaveBeenCalled();
+      expect(dialog['photos']().some((p) => p.sealed)).toBe(!membersOnly);
+      fixture.destroy();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('closes the entire gallery and active viewer when the room disappears from the overview', async () => {
+  const { fixture, dialog, accessible, viewer, close } = await setup();
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:private');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  try {
+    await dialog['open'](dialog['photos']()[1]);
+    accessible.set(false);
+    fixture.detectChanges();
+    expect(viewer.close).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith('blob:private');
+    expect(dialog['photos']()).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

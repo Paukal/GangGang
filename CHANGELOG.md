@@ -14,6 +14,7 @@ minor for new features, major for big changes people must notice. New lines go u
 - New chat messages, photos, videos, voice notes and locations are encrypted on your device.
 - Chat encryption starts automatically. Type and send as usual. The key icon opens backup and contact verification.
 - Choose Chat backup on Home to protect eligible messages with a passkey. Save a private recovery code as a fallback. Wait for earlier messages to finish backing up before signing out or changing phones.
+- Expired direct messages disappear from previews and search and no longer trigger late alerts. Private chat photos close when you lose access.
 - Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
 - You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
 - Reload GangGang on each device after updating so notifications can resume. If alerts stay paused, open Notification settings and tap “Try again”.

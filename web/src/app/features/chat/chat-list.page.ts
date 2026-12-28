@@ -35,7 +35,7 @@ import { ChatService } from './chat.service';
 import { outboxSubmittedDrafts } from './chat-storage';
 import { SealedChatService } from './sealed-chat.service';
 import { LocalChatReader, previewableChannel } from './local-chat-reader.service';
-import { chatNow } from './chat-clock';
+import { chatNow, messageDeadline } from './chat-clock';
 import { OnlineNow } from './online-now';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 
@@ -546,6 +546,10 @@ export class ChatListPage {
       id: c.id,
       slug: c.slug,
       name: c.kind === 'direct' ? this.peerName(c) : c.name,
+      visibility: c.visibility,
+      is_member: c.is_member,
+      kind: c.kind,
+      expires_at: c.expires_at,
     }));
     const names: Record<string, string> = {};
     for (const m of this.members()) names[m.user_id] = displayName(m.profile);
@@ -568,12 +572,22 @@ export class ChatListPage {
   );
   /** Private chats with messages (they empty out as messages disappear) or an unsent draft. */
   protected readonly direct = computed(() => {
+    this.messageRefresh();
+    const now = chatNow();
     const drafts = this.drafts();
     const at = (c: ChannelOverview) => this.latestAt(c) ?? '';
     return (
       this.chat
         .channels()
-        ?.filter((c) => c.kind === 'direct' && (c.last_message || drafts.has(c.id)))
+        ?.flatMap((c): ChannelOverview[] => {
+          if (c.kind !== 'direct') return [];
+          if (c.last_message && messageDeadline(c.last_message, c) > now) return [c];
+          // A draft outlives the last message, its read receipts and any reactions.
+          if (!drafts.has(c.id)) return [];
+          return c.last_message
+            ? [{ ...c, last_message: null, last_reaction: null, unread: 0 }]
+            : [c];
+        })
         // Chats with only a draft first, then newest activity.
         .sort(
           (a, b) => Number(!b.last_message) - Number(!a.last_message) || at(b).localeCompare(at(a)),
@@ -606,12 +620,7 @@ export class ChatListPage {
     channels: ChannelOverview[],
     active: () => boolean,
   ) {
-    const matched = channels.filter(
-      (c) =>
-        c.last_message?.body === 'Encrypted message' &&
-        !c.last_message.deleted &&
-        previewableChannel(c),
-    );
+    const matched = channels.filter(previewableChannel);
     const previews = new Map<string, { created: string; sender?: string | null; text: string }>();
     // Limit parallel roster lookups when first opening the chat list.
     for (let index = 0; index < matched.length && active(); index += 6) {
@@ -619,7 +628,7 @@ export class ChatListPage {
         matched.slice(index, index + 6).map(async (channel) => {
           const last = channel.last_message!;
           const text = await this.reader.preview(user, channel).catch(() => null);
-          if (text)
+          if (text && active() && previewableChannel(channel))
             previews.set(channel.id, { created: last.created_at, sender: last.sender_id, text });
         }),
       );
@@ -741,19 +750,34 @@ export class ChatListPage {
       const refresh = this.messageRefresh();
       if (!owner || !channels) return;
       let active = true;
+      const now = chatNow();
       const until = Math.min(
-        ...channels.map((c) =>
-          c.expires_at && Date.parse(c.expires_at) > chatNow()
-            ? Date.parse(c.expires_at)
-            : Infinity,
-        ),
+        ...channels
+          .filter((c) => c.last_message)
+          .map((c) => messageDeadline(c.last_message!, c))
+          .filter((until) => until > now),
       );
       const deadline = Number.isFinite(until)
         ? setTimeout(
-            () => this.messageRefresh.update((value) => value + 1),
-            Math.max(100, Math.min(until - chatNow(), 2_147_483_647)),
+            () => this.messageRefresh.update((v) => v + 1),
+            Math.max(1, Math.min(until - now, 2_147_483_647)),
           )
         : undefined;
+      // Drop expired plaintext now, even if a refresh hangs while offline.
+      this.messagePreviews.update((previous) => {
+        const kept = new Map(previous);
+        for (const [id, entry] of previous) {
+          const c = channels.find((channel) => channel.id === id);
+          if (
+            !c ||
+            !previewableChannel(c) ||
+            c.last_message?.sender_id !== entry.sender ||
+            c.last_message?.created_at !== entry.created
+          )
+            kept.delete(id);
+        }
+        return kept.size === previous.size ? previous : kept;
+      });
       onCleanup(() => {
         active = false;
         clearTimeout(deadline);
@@ -764,7 +788,11 @@ export class ChatListPage {
         this.chat.channels() === channels &&
         refresh === this.messageRefresh();
       void this.readMessagePreviews(owner.owner.user, channels, current).then((previews) => {
-        if (current()) this.messagePreviews.set(previews);
+        if (current()) {
+          for (const channel of channels)
+            if (!previewableChannel(channel)) previews.delete(channel.id);
+          this.messagePreviews.set(previews);
+        }
       });
     });
     const onVisible = () => {
@@ -775,10 +803,7 @@ export class ChatListPage {
     };
     document.addEventListener('visibilitychange', onVisible);
     const refresh = setInterval(() => {
-      if (
-        document.visibilityState === 'visible' &&
-        this.chat.channels()?.some((c) => c.last_message?.body === 'Encrypted message')
-      )
+      if (document.visibilityState === 'visible' && this.chat.channels()?.some(previewableChannel))
         this.messageRefresh.update((value) => value + 1);
     }, 20_000);
     inject(DestroyRef).onDestroy(() => {
@@ -812,11 +837,11 @@ export class ChatListPage {
   }
 
   protected preview(c: ChannelOverview): string {
+    this.messageRefresh();
     const m = c.last_message;
-    if (!m) return c.description || 'No messages yet';
+    if (!m || !(messageDeadline(m, c) > chatNow())) return c.description || 'No messages yet';
     if (m.deleted) return 'Message deleted';
     if (isEncryptedText(m.body)) return 'Encrypted text';
-    this.messageRefresh();
     const local = !m.deleted && previewableChannel(c) && this.messagePreviews().get(c.id);
     const decrypted =
       local &&

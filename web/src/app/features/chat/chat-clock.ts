@@ -14,6 +14,18 @@ export function chatNow(): number {
   return sample.server + Math.max(elapsed, wallElapsed);
 }
 
+/** Earliest server retention boundary, even before physical cleanup runs. */
+export function messageDeadline(
+  row: { created_at: string; expires_at?: string | null },
+  channel: { kind?: string; expires_at?: string | null },
+): number {
+  return Math.min(
+    row.expires_at ? Date.parse(row.expires_at) : Infinity,
+    channel.expires_at ? Date.parse(channel.expires_at) : Infinity,
+    channel.kind === 'direct' ? Date.parse(row.created_at) + 86_400_000 : Infinity,
+  );
+}
+
 /** Sample the database clock alongside the channel lookup. No grace period is
  * added to retries: the server can no longer deduplicate a deleted timed row. */
 export async function syncChatClock(client: AppSupabaseClient): Promise<void> {

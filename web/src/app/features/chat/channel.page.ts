@@ -1,4 +1,4 @@
-import { chatNow } from './chat-clock';
+import { chatNow, messageDeadline } from './chat-clock';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -10,6 +10,7 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   signal,
   untracked,
   viewChild,
@@ -51,6 +52,7 @@ import {
   isProtectedChannel,
   photosOf,
   type Channel,
+  type ChannelOverview,
   type Message,
   type Reaction,
   type ReadState,
@@ -305,17 +307,19 @@ interface BodyPart {
             </p>
           }
         </div>
-        <button
-          mat-icon-button
-          type="button"
-          class="chat-keys-button"
-          (click)="chatKeys()"
-          [disabled]="sealing() || startingKeys()"
-          aria-label="Chat backup and key verification"
-          [title]="keyLabel()"
-        >
-          <mat-icon>key</mat-icon>
-        </button>
+        @if (recipient()) {
+          <button
+            mat-icon-button
+            type="button"
+            class="chat-keys-button"
+            (click)="chatKeys()"
+            [disabled]="sealing() || startingKeys()"
+            aria-label="Chat backup and key verification"
+            [title]="keyLabel()"
+          >
+            <mat-icon>key</mat-icon>
+          </button>
+        }
         @if (onlinePeople().length && c.kind !== 'direct') {
           <app-people-row
             [people]="onlinePeople()"
@@ -330,7 +334,7 @@ interface BodyPart {
             cloud_off
           </mat-icon>
         }
-        @if (!c.is_archived) {
+        @if (!c.is_archived && recipient()) {
           <button
             mat-icon-button
             type="button"
@@ -520,7 +524,7 @@ interface BodyPart {
           @if (c.kind === 'direct') {
             <p class="chat-dm-note">Messages disappear 24 hours after they're sent.</p>
           }
-          @if (!items().length && loaded()) {
+          @if (!items().length && loaded() && canPost() && !c.is_archived) {
             <p class="empty muted">No messages yet. Say hello!</p>
           }
           @for (it of items(); track it.key) {
@@ -946,7 +950,11 @@ interface BodyPart {
           {{ n }} scheduled {{ n === 1 ? 'message' : 'messages' }} · Review
         </button>
       }
-      @if (c.is_archived) {
+      @if (!accessible()) {
+        <p class="note muted">You no longer have access to this chat.</p>
+      } @else if (!recipient()) {
+        <p class="note muted">Only selected members can send messages in this chat.</p>
+      } @else if (c.is_archived) {
         <p class="note muted">This channel is archived.</p>
       } @else if (canPost() && keysReady()) {
         @if (showLegacyDraftRestore()) {
@@ -1750,6 +1758,7 @@ export class ChannelPage {
   protected readonly keysReady = computed(() => {
     const keys = this.status();
     return (
+      this.recipient() &&
       !!keys?.unlocked &&
       !keys.peers.some((p) => p.changed) &&
       (this.channel()?.kind !== 'direct' || (keys.peers.length === 1 && canReceive(keys.peers[0])))
@@ -1757,7 +1766,8 @@ export class ChannelPage {
   });
   protected readonly startingKeys = signal(false);
   protected readonly showKeyWarning = computed(
-    () => !this.keysReady() || this.status()?.peers.some((p) => !canReceive(p)),
+    () =>
+      this.recipient() && (!this.keysReady() || this.status()?.peers.some((p) => !canReceive(p))),
   );
   protected readonly keyLabel = computed(() => {
     if (this.startingKeys()) return 'Setting up chat encryption…';
@@ -1783,6 +1793,8 @@ export class ChannelPage {
   );
   private readonly fetchingQuoted = new Set<string>();
   private readonly clearedMessages = new Set<string>();
+  private historyRevision = 0;
+  private rejoining: 'pending' | 'loading' | null = null;
   private clearCheck?: { session: ReturnType<ChannelPage['chatSession']> };
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /** Briefly highlights a message after jumping to it from a quote. */
@@ -1827,6 +1839,7 @@ export class ChannelPage {
   protected readonly quickIsClub = computed(() => /^:[\w-]+:$/.test(this.quickEmoji()));
   protected readonly canSubmit = computed(
     () =>
+      this.canPost() &&
       this.keysReady() &&
       !this.sealing() &&
       !this.preparing() &&
@@ -1977,6 +1990,7 @@ export class ChannelPage {
   }
 
   private async refreshKeys(background = false) {
+    if (!this.recipient()) return;
     const request = ++this.keyRequest;
     const user = this.composerOwner(),
       channel = this.channelId();
@@ -2068,7 +2082,7 @@ export class ChannelPage {
   }
 
   protected async chatKeys() {
-    if (this.sealing()) return;
+    if (this.sealing() || !this.recipient()) return;
     if (this.status()?.setupPending) {
       await this.refreshKeys();
       if (this.status()?.unlocked || this.destroyRef.destroyed) return;
@@ -2476,8 +2490,32 @@ export class ChannelPage {
     }
   }
 
+  // A deep link may precede the overview, or open a room that was just created.
+  // Once listed, its disappearance from a successful refresh is authoritative.
+  private readonly listing = linkedSignal({
+    source: this.chatSession,
+    computation: (session, previous): ChannelOverview | null | undefined => {
+      const prior = previous?.source === session ? previous.value : undefined;
+      const channels = this.chat.channels();
+      if (!channels) return prior;
+      return (
+        channels.find((c) => c.id === session.channel) ?? (prior === undefined ? undefined : null)
+      );
+    },
+  });
+  private readonly room = computed(() =>
+    this.listing() === undefined ? this.channel() : this.listing(),
+  );
+  protected readonly accessible = computed(() => {
+    const room = this.room();
+    return (
+      !!room && (!room.expires_at || Date.parse(room.expires_at) > Math.max(chatNow(), this.tick()))
+    );
+  });
+  private readonly membersOnly = computed(() => this.room()?.visibility === 'members');
+
   protected readonly expiry = computed(() =>
-    expiryLabel(this.channel()?.expires_at ?? null, this.now()),
+    expiryLabel(this.room()?.expires_at ?? null, this.now()),
   );
   private readonly pollsData = inject(PollsData);
   protected readonly polls = signal<Poll[]>([]);
@@ -2488,29 +2526,30 @@ export class ChannelPage {
   private readonly hasTimed = computed(
     () =>
       this.channel()?.kind === 'direct' ||
-      !!this.channel()?.expires_at ||
+      !!this.room()?.expires_at ||
       this.messages().some((m) => !!m.expires_at && !m.deleted_at),
   );
+
+  // A private-channel administrator can still see the room after removal.
+  // Never treat that metadata as permission to keep rendering its ciphertext.
+  protected readonly recipient = computed(() => {
+    if (!this.accessible()) return false;
+    if (!this.membersOnly()) return true;
+    return (
+      this.listing()?.is_member !== false && this.pickedIds()?.has(this.myId() ?? '') !== false
+    );
+  });
 
   // Quotes and pins can outlive the page containing their original message.
   // Apply the same deadlines before opening, caching and showing any excerpt.
   private retained(row: Row) {
-    const channel = this.channel();
+    const channel = this.room();
     if (!channel || row.channel_id !== channel.id) return false;
     const now = Math.max(chatNow(), this.tick());
-    if (
-      (row.expires_at && Date.parse(row.expires_at) <= now) ||
-      (channel.expires_at && Date.parse(channel.expires_at) <= now)
-    )
-      return false;
-    if (row.pending || row.failed) return true;
-    if (channel.kind === 'direct' && Date.parse(row.created_at) + 86400000 <= now) return false;
-    if (
-      channel.visibility === 'members' &&
-      isSealed(row) &&
-      this.pickedIds()?.has(this.myId() ?? '') === false
-    )
-      return false;
+    if (row.pending || row.failed)
+      return messageDeadline(row, { expires_at: channel.expires_at }) > now;
+    if (!(messageDeadline(row, channel) > now)) return false;
+    if (isSealed(row) && !this.recipient()) return false;
     return !this.clearedMessages.has(row.id);
   }
 
@@ -2548,7 +2587,7 @@ export class ChannelPage {
     () => this.pollsExpanded() ?? this.openPolls().length === 1,
   );
   protected readonly canPost = computed(
-    () => this.channel()?.kind !== 'announcements' || this.club.isAdmin(),
+    () => this.recipient() && (this.room()?.kind !== 'announcements' || this.club.isAdmin()),
   );
   /** Latest message from someone else with no reactions yet: its react button stays faintly visible. */
   protected readonly reactHintId = computed(() => {
@@ -2687,6 +2726,41 @@ export class ChannelPage {
       const saved = this.secure.recoveryRevision();
       if (verified || saved) untracked(() => void this.refreshKeys());
     });
+    // A selected admin can lose posting rights but retain legacy moderation.
+    // Invalidate history and the roster, keeping drafts and queued work intact.
+    let removed: ReturnType<typeof this.chatSession> | undefined;
+    effect(() => {
+      const session = this.chatSession();
+      if (!session.channel) return;
+      if (!this.recipient()) {
+        // A subsequent overview can confirm rejoining before the cached member
+        // list catches up. Recheck that list before restoring the composer.
+        const listed = this.listing();
+        if (removed === session && listed?.is_member && listed.visibility === 'members')
+          untracked(() => void this.loadReaders(this.channel()!));
+        if (removed !== session)
+          untracked(() => {
+            this.invalidateHistory();
+            const hidden = this.loadedPosts().filter((row) => !this.accessible() || isSealed(row));
+            this.pruneClearedPosts(new Set(hidden.map((row) => row.id)));
+          });
+        removed = session;
+        ++this.keyRequest;
+        this.startingKeys.set(false);
+        this.status.set(null);
+      } else if (removed === session) {
+        removed = undefined;
+        untracked(() => {
+          this.invalidateHistory();
+          // Missing rows while outside the audience may be visible again.
+          // Only new reads can restore them, never a cached or late response.
+          this.clearedMessages.clear();
+          this.rejoining = 'pending';
+          void this.refreshAfterRejoin();
+          void this.refreshKeys();
+        });
+      }
+    });
     effect(() => {
       if (!this.keysReady()) this.voice.cancel();
     });
@@ -2816,7 +2890,8 @@ export class ChannelPage {
       if (!id || !this.pageVisible()) return;
       const touch = () => {
         void this.data.touchChatView(id, true);
-        void this.checkForClearedMessages(id);
+        if (this.rejoining) void this.refreshAfterRejoin();
+        else void this.checkForClearedMessages(id);
       };
       untracked(touch);
       const t = setInterval(() => {
@@ -2867,9 +2942,8 @@ export class ChannelPage {
     this.replyingTo.set(null);
     this.pins.set([]);
     this.extraQuoted.set(new Map());
-    this.fetchingQuoted.clear();
+    this.invalidateHistory();
     this.clearedMessages.clear();
-    this.loadingOlder.set(false);
     this.voice.cancel();
     this.clearPicked();
     this.channel.set(null);
@@ -2966,18 +3040,74 @@ export class ChannelPage {
     }
   }
 
+  private invalidateHistory() {
+    this.historyRevision++;
+    this.clearCheck = undefined;
+    this.rejoining = null;
+    this.loadingOlder.set(false);
+    this.fetchingQuoted.clear();
+  }
+
+  /** Restart pagination from a current, authorized page without resetting the composer. */
+  private async refreshAfterRejoin() {
+    const session = this.chatSession();
+    const id = session.channel;
+    if (!id || !this.recipient() || this.rejoining !== 'pending') return;
+    this.rejoining = 'loading';
+    const revision = this.historyRevision;
+    const active = () =>
+      !this.destroyRef.destroyed &&
+      session === this.chatSession() &&
+      revision === this.historyRevision &&
+      this.recipient();
+    const before = new Set(this.loadedPosts());
+    try {
+      const [page, pins] = await Promise.all([this.data.messages(id), this.data.pinned(id)]);
+      if (!active()) return;
+      // Preserve local work and changes received while the reads were pending.
+      this.messages.update((rows) => rows.filter((row) => !before.has(row)));
+      this.pins.update((rows) => rows.filter((row) => !before.has(row)));
+      this.extraQuoted.set(new Map());
+      this.hasOlder.set(false);
+      const current = page.filter((row) => !row.deleted_at && this.retained(row));
+      for (const row of current.reverse()) this.upsert(row, true);
+      for (const row of pins) {
+        if (row.deleted_at || !this.retained(row)) continue;
+        const newer = this.messages().find(
+          (m) => m.id === row.id && (m.deleted_at || m.updated_at > row.updated_at),
+        );
+        if (!newer) this.syncPin(row);
+      }
+      this.hasOlder.set(page.length === PAGE_SIZE);
+      this.rejoining = null;
+      const ids = current.map((row) => row.id);
+      void this.loadReactions(ids);
+      void this.loadOthersEdits(ids);
+      if (this.stickToBottom) this.scrollToBottom(false);
+    } catch {
+      // Retry on the visible heartbeat. Never replace a failed read with old ciphertext.
+      if (active()) this.rejoining = 'pending';
+    }
+  }
+
   async loadOlder(): Promise<void> {
     const oldest = this.messages().find((m) => !m.pending && !m.failed);
     const channel = this.channel();
-    if (!oldest || !channel || this.loadingOlder()) return;
+    if (!oldest || !channel || this.loadingOlder() || this.rejoining) return;
+    const revision = this.historyRevision;
     const session = this.chatSession();
     this.loadingOlder.set(true);
     const el = this.scroller()?.nativeElement;
     const fromBottom = el ? el.scrollHeight - el.scrollTop : 0;
     try {
       const result = await this.data.messages(channel.id, oldest);
-      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
-      const page = result.filter((row) => !this.clearedMessages.has(row.id));
+      if (
+        this.destroyRef.destroyed ||
+        session !== this.chatSession() ||
+        revision !== this.historyRevision
+      )
+        return;
+      const page = result.filter((row) => this.retained(row));
       const saved = new Set(
         page
           .filter((row) => row.sender_id === this.composerOwner() && row.client_id)
@@ -3007,13 +3137,19 @@ export class ChannelPage {
     } catch (e) {
       if (session === this.chatSession()) this.notify.error(e, 'Could not load older messages.');
     } finally {
-      if (session === this.chatSession()) this.loadingOlder.set(false);
+      if (session === this.chatSession() && revision === this.historyRevision)
+        this.loadingOlder.set(false);
     }
   }
 
   private async backfill(channelId: string): Promise<void> {
+    if (this.rejoining) return this.refreshAfterRejoin();
     const session = this.chatSession();
-    const active = () => !this.destroyRef.destroyed && session === this.chatSession();
+    const revision = this.historyRevision;
+    const active = () =>
+      !this.destroyRef.destroyed &&
+      session === this.chatSession() &&
+      revision === this.historyRevision;
     try {
       if (!this.lastSeen) return;
       const changed = await this.data.changedSince(channelId, this.lastSeen);
@@ -3054,7 +3190,7 @@ export class ChannelPage {
   }
 
   private async checkForClearedMessages(channelId: string, afterClear = false): Promise<void> {
-    const channel = this.channel();
+    const channel = this.room();
     const user = this.composerOwner();
     if (
       !user ||
@@ -3090,8 +3226,15 @@ export class ChannelPage {
         // The bulk delete removes everything before a cutoff. Avoid checking
         // every loaded page while the oldest known row still exists.
         const oldest = persisted.reduce((a, b) => (a.created_at < b.created_at ? a : b));
-        const probe = await this.data.messageLifetimes(channelId, user, [oldest.id]);
-        if (!active() || probe.length) return;
+        const probes = [oldest.id];
+        const encrypted = channel.visibility === 'members' && persisted.find(isSealed);
+        if (encrypted && encrypted.id !== oldest.id) probes.push(encrypted.id);
+        const probe = await this.data.messageLifetimes(channelId, user, probes);
+        if (
+          !active() ||
+          probes.every((id) => probe.some((row) => row.id === id && !row.deleted_at))
+        )
+          return;
       }
       const rows = await this.data.messageLifetimes(channelId, user, ids);
       if (!active()) return;
@@ -3112,7 +3255,7 @@ export class ChannelPage {
 
   private incomingKeysPending = false;
   /** Inserts or replaces a message (from realtime, backfill or a send result). */
-  private upsert(m: Message): void {
+  private upsert(m: Message, restoring = false): void {
     if (m.channel_id !== this.channel()?.id || this.clearedMessages.has(m.id)) return;
     // Realtime or backfill can acknowledge a send before its HTTP response,
     // even for a delivered message outside the currently loaded page.
@@ -3127,11 +3270,18 @@ export class ChannelPage {
       this.removeLocal(pending, false);
       if (this.reviewed() === pending) this.cancelReview();
     }
+    // A delayed acknowledgement can settle the outbox after removal, but
+    // must not repopulate history while the recipient is outside the room.
+    if (!this.accessible() || (isSealed(m) && !this.recipient())) {
+      if (pending) this.messages.update((rows) => rows.filter((row) => row !== pending));
+      return;
+    }
     const previous = this.messages().find((x) => x.id === m.id && !x.pending && !x.failed);
     if (previous && (previous.updated_at > m.updated_at || (previous.deleted_at && !m.deleted_at)))
       return;
     const status = this.status();
     if (
+      !restoring &&
       !previous &&
       !this.incomingKeysPending &&
       status?.unlocked &&
@@ -3190,7 +3340,7 @@ export class ChannelPage {
       copy.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
       return copy;
     });
-    if (isNew) {
+    if (isNew && !restoring) {
       if (this.stickToBottom || m.sender_id === this.myId()) this.scrollToBottom(true);
       else this.newBelow.set(true);
       if (document.visibilityState === 'visible') this.readRequests.next();
@@ -3215,16 +3365,19 @@ export class ChannelPage {
   /** Show this channel as unread for me, and go back to the channel list. */
   /** ⋮ → Media: all photos of this chat. Code loads only when opened. */
   protected async openMedia(): Promise<void> {
-    const ch = this.channel();
+    const ch = this.room();
     if (!ch || !this.composerOwner()) return;
     const session = this.chatSession();
     const { ChannelMediaDialog } = await import('./channel-media.dialog');
-    if (!this.composerOwner() || session !== this.chatSession()) return;
+    if (!this.composerOwner() || session !== this.chatSession() || !this.accessible()) return;
     const ref = this.dialog.open(ChannelMediaDialog, {
       data: {
         channelId: ch.id,
         title: this.peer()?.name ?? ch.name,
         direct: ch.kind === 'direct',
+        membersOnly: this.membersOnly,
+        accessible: this.accessible,
+        recipient: this.recipient,
         expiresAt: ch.expires_at,
         clearsMessages: ch.clears_each_turn || ch.kind === 'announcements',
       },
@@ -3423,6 +3576,7 @@ export class ChannelPage {
   }
 
   async submit(): Promise<void> {
+    if (!this.canPost()) return;
     const status = this.status();
     if (!status) return;
     const missing = status.peers.filter((p) => !canReceive(p)).length;
@@ -3589,6 +3743,10 @@ export class ChannelPage {
         pending: true,
         draftCiphertext,
       };
+      if (active() && !this.canPost()) {
+        this.secure.releaseUploads(draft);
+        return;
+      }
       // Reserve the flags so blocking a queued row cannot increase its
       // storage size, even if the device has filled up during delivery.
       // Replace the reviewed entry in the same write. Closing this tab during
@@ -4194,8 +4352,7 @@ export class ChannelPage {
       canReact: !this.channel()?.is_archived,
       canCopy: readable && !!this.copyText(m),
       canForward: readable && !m.view_once && !this.channel()?.is_archived && !m.expires_at,
-      canReply:
-        !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
+      canReply: this.canSwipeReply(m),
       canEdit:
         readable &&
         mine &&
@@ -4269,6 +4426,7 @@ export class ChannelPage {
 
   private canSwipeReply(m: Row): boolean {
     return (
+      this.canPost() &&
       m.kind === 'user' &&
       !isEncryptedText(m.body) &&
       !m.deleted_at &&
@@ -4652,6 +4810,7 @@ export class ChannelPage {
     const active = () =>
       session === this.chatSession() &&
       this.composerOwner() === user &&
+      this.canPost() &&
       revision === this.secure.revision();
     this.sharingLocation.set(true);
     try {
@@ -4737,6 +4896,7 @@ export class ChannelPage {
       await this.voice.start();
       // The microphone permission prompt may outlast another composer action.
       if (
+        !this.keysReady() ||
         this.form.controls.body.value ||
         this.picked().length ||
         this.sealing() ||
@@ -5136,7 +5296,7 @@ export class ChannelPage {
   // ------------------------------------------------------------- replies
 
   protected startReply(m: Row): void {
-    if (this.sealing()) return;
+    if (this.sealing() || !this.canPost()) return;
     if (isEncryptedText(m.body)) return;
     this.replyingTo.set(m);
     afterNextRender(() => this.box()?.nativeElement.focus(), { injector: this.injector });
@@ -5228,10 +5388,15 @@ export class ChannelPage {
 
   private async loadPins(channelId: string): Promise<void> {
     const session = this.chatSession();
+    const revision = this.historyRevision;
     try {
       const list = await this.data.pinned(channelId);
-      if (!this.destroyRef.destroyed && session === this.chatSession())
-        this.pins.set(list.filter((row) => !this.clearedMessages.has(row.id)));
+      if (
+        !this.destroyRef.destroyed &&
+        session === this.chatSession() &&
+        revision === this.historyRevision
+      )
+        this.pins.set(list.filter((row) => !row.deleted_at && this.retained(row)));
     } catch (e) {
       console.warn('Could not load pinned messages', e);
     }
@@ -5292,7 +5457,7 @@ export class ChannelPage {
   // ------------------------------------------------------------- search
 
   protected async openSearch(): Promise<void> {
-    const channel = this.channel();
+    const channel = this.room();
     const clubId = this.club.clubId();
     if (!channel || !clubId) return;
     const names: Record<string, string> = {};
@@ -5301,7 +5466,17 @@ export class ChannelPage {
     const pick = await openSearch(this.dialog, {
       clubId,
       channelId: channel.id,
-      chats: [{ id: channel.id, slug: channel.slug, name: this.peer()?.name ?? channel.name }],
+      chats: [
+        {
+          id: channel.id,
+          slug: channel.slug,
+          name: this.peer()?.name ?? channel.name,
+          kind: channel.kind,
+          visibility: channel.visibility,
+          is_member: this.recipient(),
+          expires_at: channel.expires_at,
+        },
+      ],
       names,
       myId: this.myId(),
     });
@@ -5311,14 +5486,20 @@ export class ChannelPage {
   /** Loads replied-to messages that are older than what's on screen. */
   private async fetchQuoted(channelId: string, ids: string[]): Promise<void> {
     const session = this.chatSession();
+    const revision = this.historyRevision;
     ids.forEach((id) => this.fetchingQuoted.add(id));
     try {
       const rows = await this.data.byIds(channelId, ids);
-      if (this.destroyRef.destroyed || session !== this.chatSession()) return;
+      if (
+        this.destroyRef.destroyed ||
+        session !== this.chatSession() ||
+        revision !== this.historyRevision
+      )
+        return;
       this.extraQuoted.update((map) => {
         const next = new Map(map);
         rows.forEach((r) => {
-          if (!this.clearedMessages.has(r.id)) next.set(r.id, r);
+          if (this.retained(r)) next.set(r.id, r);
         });
         return next;
       });
@@ -5447,6 +5628,7 @@ export class ChannelPage {
   }
 
   protected async newPoll(): Promise<void> {
+    if (!this.canPost()) return;
     const c = this.channel();
     const clubId = this.club.clubId();
     if (!c || !clubId) return;

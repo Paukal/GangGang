@@ -1,4 +1,4 @@
-import { chatNow } from './chat-clock';
+import { chatNow, messageDeadline } from './chat-clock';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -7,6 +7,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -29,10 +30,12 @@ export interface ChannelMediaData {
   direct?: boolean;
   expiresAt?: string | null;
   clearsMessages?: boolean;
+  membersOnly?: () => boolean;
+  accessible?: () => boolean;
+  recipient?: () => boolean;
 }
 
 const PAGE = 30;
-const DAY = 86_400_000;
 
 type Media = {
   path: string;
@@ -179,7 +182,21 @@ export class ChannelMediaDialog {
 
   constructor() {
     effect(() => {
-      if (this.account() !== this.user || this.secure.revision() !== this.revision) this.close();
+      if (
+        this.account() !== this.user ||
+        this.secure.revision() !== this.revision ||
+        this.data.accessible?.() === false
+      )
+        this.close();
+    });
+    effect(() => {
+      if (this.data.recipient?.() === false) {
+        this.refreshVersion++;
+        for (const media of untracked(this.photos))
+          if (media.sealed) this.deleted.add(media.messageId);
+        for (const row of this.pendingRows) if (isSealed(row)) this.deleted.add(row.id);
+        untracked(() => this.prune());
+      }
     });
     this.chat
       .channelChanges(
@@ -200,14 +217,14 @@ export class ChannelMediaDialog {
       if (document.visibilityState === 'visible') this.refresh();
     };
     document.addEventListener('visibilitychange', resume);
-    const heartbeat = this.data.clearsMessages
-      ? setInterval(() => {
-          if (document.visibilityState === 'visible' && !this.revalidations.size)
-            this.refresh(true);
-        }, 20_000)
-      : undefined;
+    effect((onCleanup) => {
+      if (!this.data.clearsMessages && !this.data.membersOnly?.()) return;
+      const heartbeat = setInterval(() => {
+        if (document.visibilityState === 'visible' && !this.revalidations.size) this.refresh(true);
+      }, 20_000);
+      onCleanup(() => clearInterval(heartbeat));
+    });
     this.destroy.onDestroy(() => {
-      clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', resume);
       this.clear();
     });
@@ -240,13 +257,19 @@ export class ChannelMediaDialog {
     return (
       !this.destroy.destroyed &&
       generation === this.generation &&
+      this.data.accessible?.() !== false &&
       this.user === this.account() &&
       this.revision === this.secure.revision()
     );
   }
 
-  private visible(p: Pick<Media, 'messageId' | 'expires'>, now = chatNow()) {
-    return p.expires > now && !this.deleted.has(p.messageId);
+  private visible(p: Pick<Media, 'messageId' | 'expires' | 'sealed'>, now = chatNow()) {
+    return (
+      this.data.accessible?.() !== false &&
+      p.expires > now &&
+      !this.deleted.has(p.messageId) &&
+      (!p.sealed || this.data.recipient?.() !== false)
+    );
   }
 
   private prune() {
@@ -267,27 +290,48 @@ export class ChannelMediaDialog {
   private refresh(probeOldest = false) {
     if (!this.user || !this.active(this.generation)) return;
     this.refreshVersion++;
+    const membershipOnly = probeOldest && !this.data.clearsMessages;
+    const sealed = new Set([
+      ...this.photos()
+        .filter((p) => p.sealed)
+        .map((p) => p.messageId),
+      ...this.pendingRows.filter(isSealed).map((row) => row.id),
+    ]);
     const ids = [
       ...new Set([
         ...this.photos().map((p) => p.messageId),
         ...this.pendingRows.map((row) => row.id),
       ]),
-    ].filter((id) => !this.deleted.has(id));
+    ].filter((id) => !this.deleted.has(id) && (!membershipOnly || sealed.has(id)));
     if (!ids.length) return;
-    const probe = probeOldest && ids.length > PAGE ? ids.at(-1) : undefined;
-    const refresh = this.revalidate(this.user, ids, this.generation, probe).finally(() => {
+    const probes = new Set<string>();
+    if (probeOldest && this.data.clearsMessages && ids.length > PAGE) probes.add(ids.at(-1)!);
+    if (probeOldest && this.data.membersOnly?.() && (membershipOnly || probes.size)) {
+      // Legacy rows may stay visible to an administrator after removal.
+      const probe = ids.find((id) => sealed.has(id));
+      if (probe) probes.add(probe);
+    }
+    const refresh = this.revalidate(this.user, ids, this.generation, [...probes]).finally(() => {
       this.revalidations.delete(refresh);
     });
     this.revalidations.add(refresh);
   }
 
-  private async revalidate(user: string, ids: string[], generation: number, probe?: string) {
+  private async revalidate(user: string, ids: string[], generation: number, probes: string[]) {
     try {
       // Photos and pending rows are in newest-first order. A bulk clear
       // removes a prefix of older messages, so check the last photo first.
-      if (probe) {
-        const rows = await this.chat.messageLifetimes(this.data.channelId, user, [probe]);
-        if (!this.active(generation) || rows.some((row) => !row.deleted_at)) return;
+      if (probes.length && probes.length < ids.length) {
+        const rows = await this.chat.messageLifetimes(this.data.channelId, user, probes);
+        if (
+          !this.active(generation) ||
+          probes.every((id) =>
+            rows.some(
+              (row) => row.id === id && !row.deleted_at && this.expiration(row) > chatNow(),
+            ),
+          )
+        )
+          return;
       }
       const rows = await this.chat.messageLifetimes(this.data.channelId, user, ids);
       if (!this.active(generation)) return;
@@ -350,11 +394,10 @@ export class ChannelMediaDialog {
   }
 
   private expiration(row: Pick<Message, 'created_at' | 'expires_at'>) {
-    return Math.min(
-      row.expires_at ? Date.parse(row.expires_at) : Infinity,
-      this.data.expiresAt ? Date.parse(this.data.expiresAt) : Infinity,
-      this.data.direct ? Date.parse(row.created_at) + DAY : Infinity,
-    );
+    return messageDeadline(row, {
+      kind: this.data.direct ? 'direct' : undefined,
+      expires_at: this.data.expiresAt,
+    });
   }
 
   private async mediaOf(row: Message, user: string): Promise<Media[] | null> {
@@ -366,6 +409,7 @@ export class ChannelMediaDialog {
         .filter((p) => p.kind !== 'audio')
         .map((p) => ({ ...context, path: p.path, video: p.kind === 'video', poster: p.poster }));
     }
+    if (this.data.recipient?.() === false) return [];
     try {
       const content = await this.secure.open(user, row);
       return content.files
@@ -392,6 +436,8 @@ export class ChannelMediaDialog {
       let url: string | null;
       if (p.sealed) {
         const blob = await this.secure.download(this.user, p.sealed);
+        while (this.revalidations.size && this.active(generation))
+          await Promise.all(this.revalidations);
         if (!this.active(generation) || !this.visible(p)) return;
         url = blobUrl = URL.createObjectURL(blob);
       } else {

@@ -56,7 +56,25 @@ function setup(rows: Message[]) {
   return { reader: TestBed.inject(LocalChatReader), calls, inspect, open };
 }
 
-const scope = { user: 'alice', club: 'club', channels: new Set(['wanted']), channel: 'wanted' };
+const scope = {
+  user: 'alice',
+  club: 'club',
+  channels: new Map([
+    [
+      'wanted',
+      {
+        id: 'wanted',
+        kind: 'public' as const,
+        visibility: 'everyone' as const,
+        is_member: false,
+        name: 'Group',
+        slug: 'group',
+        expires_at: null,
+      },
+    ],
+  ]),
+  channel: 'wanted',
+};
 
 it('matches plaintext and decrypted messages locally without requesting the search terms', async () => {
   const { reader, calls, inspect, open } = setup([
@@ -105,4 +123,55 @@ it('does not open a disappearing message as a chat-list preview', async () => {
   } as ChannelOverview;
   await expect(reader.preview('alice', channel)).resolves.toBeNull();
   expect(calls).toEqual([]);
+});
+
+it('never decrypts expired direct history or a private administrator’s sealed rows', async () => {
+  const stale = message('stale', { created_at: new Date(Date.now() - 86400001).toISOString() });
+  const { reader, open, inspect } = setup([stale]);
+  const channel = scope.channels.get('wanted')!;
+  const direct = {
+    ...channel,
+    kind: 'direct',
+    visibility: 'members',
+    is_member: true,
+    last_message: { ...stale, deleted: false },
+  } as unknown as ChannelOverview;
+  expect(await reader.preview('alice', direct)).toBeNull();
+  for (const room of [direct, { ...channel, visibility: 'members', is_member: false }]) {
+    const filtered = await reader.searchPage(
+      { ...scope, channels: new Map([['wanted', room]]) },
+      'secret term',
+    );
+    expect(filtered.hits).toEqual([]);
+  }
+  expect(inspect).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('revalidates preview expiry after decrypting a message and never revives older edited text', async () => {
+  const now = Date.now();
+  const row = message('active', { created_at: new Date(now - 86400000 + 2000).toISOString() });
+  const { reader, open } = setup([row]);
+  const direct = {
+    ...scope.channels.get('wanted')!,
+    kind: 'direct',
+    visibility: 'members',
+    is_member: true,
+    last_message: { ...row, deleted: false },
+  } as unknown as ChannelOverview;
+  let finish!: (value: { text: string; files: never[] }) => void;
+  open.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const pending = reader.preview('alice', direct);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 2001);
+  try {
+    finish({ text: 'late', files: [] });
+    expect(await pending).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
+  const { hits } = await reader.searchPage(scope, 'secret term');
+  row.updated_at = new Date().toISOString();
+  open.mockResolvedValueOnce({ text: 'changed', files: [] });
+  expect(await reader.refreshHits(scope, hits, 'secret term')).toEqual([]);
 });

@@ -37,6 +37,8 @@ interface Delivery {
   body: string;
   url: string | null;
   collapse_key: string | null;
+  /** Earliest chat or message deadline. Absent on older database versions. */
+  chat_expires_at?: string | null;
   /** Unread count for the app-icon badge. */
   badge: number | null;
   /** Chat pushes: the chat's name and unread count (the phone merges 3+ chats into one). */
@@ -157,6 +159,16 @@ function payload(d: Delivery, preview?: Subscription['preview']): string {
 
 async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result> {
   const result: Result = { id: d.id, attempt: d.attempt, sent: [], gone: [], failed: [], error: null };
+  // A queued alert cannot outlive its chat, direct-message window or timer.
+  const normalTtl = isCheckin(d) ? 20 * 60 : isRinging(d) ? 60 : 3 * 24 * 3600;
+  const ttl = d.chat_expires_at == null ? normalTtl
+    : Math.min(normalTtl, Math.floor((Date.parse(d.chat_expires_at) - Date.now()) / 1000));
+  if (!(ttl > 0)) {
+    // No time left to hand off. Leave the endpoints untouched. The next
+    // claim rechecks expiration and retires this delivery without sending.
+    result.error = 'Chat expired before dispatch';
+    return result;
+  }
   const errors: string[] = [];
   await Promise.all(
     d.subscriptions.map(async (s) => {
@@ -167,9 +179,7 @@ async function send(as: webpush.ApplicationServer, d: Delivery): Promise<Result>
             // Check-ins: low priority (a sleeping phone takes it when it wakes anyway) and dropped
             // after 20 minutes, before the next one.
             urgency: isCheckin(d) ? webpush.Urgency.Low : webpush.Urgency.High,
-            // Kept 3 days for phones that are off or offline; the topic keeps only the latest per chat.
-            // A ringing call is useless a minute later.
-            ttl: isCheckin(d) ? 20 * 60 : isRinging(d) ? 60 : 3 * 24 * 3600,
+            ttl,
             topic: topic(d.collapse_key),
           });
         result.sent.push(s.endpoint);

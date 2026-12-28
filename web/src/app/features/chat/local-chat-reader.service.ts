@@ -1,29 +1,54 @@
 import { Injectable, inject } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
-import { chatNow } from './chat-clock';
-import { ChatData, type ChannelOverview, type Message, type SearchHit } from './chat.data';
+import { chatNow, messageDeadline } from './chat-clock';
+import {
+  ChatData,
+  type Channel,
+  type ChannelOverview,
+  type Message,
+  type SearchHit,
+} from './chat.data';
 import { isEncryptedText } from './encrypted-text';
 import { isSealed, SealedChatService } from './sealed-chat.service';
 
 const SEARCH_PAGE = 40;
 
 type Cursor = Pick<Message, 'created_at' | 'id'>;
-export type LocalSearchHit = SearchHit & Pick<Message, 'expires_at' | 'updated_at'>;
+export type LocalSearchHit = SearchHit &
+  Pick<Message, 'expires_at' | 'updated_at'> & { sealed: boolean };
+export type SearchChannel = Pick<
+  Channel,
+  'id' | 'slug' | 'name' | 'visibility' | 'expires_at' | 'kind'
+> & { is_member: boolean };
 type SearchScope = {
   user: string;
   club: string;
-  channels: ReadonlySet<string>;
+  channels: ReadonlyMap<string, SearchChannel>;
   channel?: string | null;
 };
 
-export function messageAvailable(row: Pick<Message, 'deleted_at' | 'expires_at'>): boolean {
-  return !row.deleted_at && (row.expires_at === null || Date.parse(row.expires_at) > chatNow());
+export function searchable(
+  row: Pick<LocalSearchHit, 'created_at' | 'expires_at' | 'sealed'>,
+  channel: SearchChannel | undefined,
+  now = chatNow(),
+): boolean {
+  // Administrators can still moderate legacy rows in private rooms.
+  return (
+    !!channel &&
+    (!row.sealed || channel.visibility !== 'members' || channel.is_member) &&
+    messageDeadline(row, channel) > now
+  );
 }
 
 export function previewableChannel(channel: ChannelOverview): boolean {
+  const latest = channel.last_message;
   return (
+    !!latest &&
+    !latest.deleted &&
+    latest.media !== 'gift' &&
+    latest.body === 'Encrypted message' &&
     (channel.visibility === 'everyone' || channel.is_member) &&
-    (!channel.expires_at || Date.parse(channel.expires_at) > chatNow())
+    messageDeadline(latest, channel) > chatNow()
   );
 }
 
@@ -36,13 +61,7 @@ export class LocalChatReader {
 
   async preview(user: string, channel: ChannelOverview): Promise<string | null> {
     const latest = channel.last_message;
-    if (
-      !previewableChannel(channel) ||
-      latest?.body !== 'Encrypted message' ||
-      latest.deleted ||
-      latest.media === 'gift'
-    )
-      return null;
+    if (!latest || !previewableChannel(channel)) return null;
     const token = await this.data.senderAuthorization(user);
     // The overview intentionally contains a placeholder, never the envelope.
     // Preview only the exact row shown in it.
@@ -58,11 +77,23 @@ export class LocalChatReader {
       .abortSignal(AbortSignal.timeout(6000));
     if (error || data.length !== 1) return null;
     const row = data[0];
-    if (row.view_once || row.gift || !isSealed(row) || row.sender_id !== latest.sender_id)
+    if (
+      row.channel_id !== channel.id ||
+      row.created_at !== latest.created_at ||
+      row.deleted_at ||
+      row.expires_at ||
+      row.view_once ||
+      row.gift ||
+      !isSealed(row) ||
+      row.sender_id !== latest.sender_id ||
+      !previewableChannel(channel)
+    )
       return null;
     // Learn the current keys through the same trust checks used when opening a chat.
     await this.sealed.inspect(user, channel.id);
+    if (!previewableChannel(channel)) return null;
     const opened = await this.sealed.open(user, row);
+    if (!previewableChannel(channel)) return null;
     const text = opened.text.trim().replace(/\s+/g, ' ').slice(0, 120);
     if (text) return text;
     if (opened.location) return row.sealed_live_until ? '📍 Live location' : '📍 Location';
@@ -141,16 +172,18 @@ export class LocalChatReader {
     const inspected = new Map<string, Promise<unknown>>();
     const matches = await Promise.all(
       rows.map(async (row): Promise<LocalSearchHit | null> => {
-        if (
-          row.view_once ||
-          row.gift ||
-          !scope.channels.has(row.channel_id) ||
-          !messageAvailable(row)
-        )
-          return null;
+        const channel = scope.channels.get(row.channel_id);
+        const sealed = isSealed(row);
+        const eligible = () =>
+          !row.deleted_at &&
+          !row.view_once &&
+          !row.gift &&
+          (!scope.channel || scope.channel === row.channel_id) &&
+          searchable({ ...row, sealed }, channel);
+        if (!eligible()) return null;
         let text = row.body;
         const old = previous?.get(row.id);
-        if (isSealed(row)) {
+        if (sealed) {
           // The channel roster verifies that the member still belongs to the chat.
           // Never learn or replace a contact's pin outside the usual trust rules.
           try {
@@ -160,8 +193,13 @@ export class LocalChatReader {
               inspected.set(row.channel_id, inspection);
             }
             await inspection;
+            if (!eligible()) return null;
             text =
-              old?.updated_at === row.updated_at
+              old?.sealed &&
+              old.channel_id === row.channel_id &&
+              old.sender_id === row.sender_id &&
+              old.created_at === row.created_at &&
+              old.updated_at === row.updated_at
                 ? old.body
                 : (await this.sealed.open(scope.user, row)).text;
           } catch {
@@ -171,9 +209,18 @@ export class LocalChatReader {
           // Older shared-key messages keep the existing manual unlock flow.
           return null;
         }
-        if (!messageAvailable(row) || !text.toLowerCase().includes(needle)) return null;
+        if (!eligible() || !text.toLowerCase().includes(needle)) return null;
         const { id, channel_id, sender_id, created_at, expires_at, updated_at } = row;
-        return { id, channel_id, sender_id, created_at, expires_at, updated_at, body: text };
+        return {
+          id,
+          channel_id,
+          sender_id,
+          created_at,
+          expires_at,
+          updated_at,
+          body: text,
+          sealed,
+        };
       }),
     );
     return matches.filter((hit) => hit !== null);

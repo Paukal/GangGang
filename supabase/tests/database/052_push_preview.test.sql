@@ -6,7 +6,7 @@ alter table public.chat_channels drop constraint chat_channels_require_encryptio
   alter column sealed_only set default false;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(16);
+select plan(23);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000052' || suffix)::uuid
@@ -119,5 +119,59 @@ select is((select array_agg(distinct body) from dm_previews),array['Open the pri
   'the direct push placeholder matches the local reader');
 select is((select array_agg(wire order by wire) from dm_previews),array['first.ciphertext.signature','reply.ciphertext.signature'],
   'direct messages and replies both get working local preview tickets');
+
+-- Retry a leased DM and its reply before cleanup. The plain delivery has
+-- chat_message_id, the reply only the notification's reply:<message> key.
+create function pg_temp.retry_dm() returns setof jsonb language plpgsql as $$
+begin
+  update public.notification_deliveries set next_attempt_at=now()
+    where url like '/chat/dm-%' and user_id=pg_temp.ident('b1') and status='sending';
+  return query select d from jsonb_array_elements(public.claim_push_deliveries(
+    (select decrypted_secret from vault.decrypted_secrets where name='push_dispatch_secret'))) d
+    where d->>'url' like '/chat/dm-%' and d->>'user_id'=pg_temp.ident('b1')::text;
+end;
+$$;
+select is((select array_agg((d->>'chat_expires_at')::timestamptz) from pg_temp.retry_dm() d),
+  array[now()+interval '24 hours',now()+interval '24 hours'],
+  'the ordinary message and reply both report the original direct-chat deadline');
+update public.chat_messages set expires_at=now()+interval '1 minute' where client_id=pg_temp.ident('f2');
+select is((select array_agg((d->>'chat_expires_at')::timestamptz order by d->>'chat_expires_at')
+           from pg_temp.retry_dm() d),array[now()+interval '1 minute',now()+interval '24 hours'],
+  'a shorter timer wins even when the delivery references a notification');
+update public.chat_messages set created_at=now()-interval '25 hours'
+  where client_id in (pg_temp.ident('f1'),pg_temp.ident('f2'));
+select is((select count(*) from pg_temp.retry_dm()),0::bigint,'skip overdue direct alerts while cleanup is pending');
+select is((select count(*) from public.notification_deliveries
+           where url like '/chat/dm-%' and user_id=pg_temp.ident('b1') and status='skipped'),2::bigint,
+  'late ordinary and reply alerts are retired instead of being retried');
+
+-- Temporary room expiry, message timers and current membership all bound
+-- delivery, including on retries to previously eligible subscriptions.
+set local role authenticated;
+select set_config('test.room',(public.create_channel(pg_temp.ident('c1'),'Temporary room','',
+  array[pg_temp.ident('b1')],1)).id::text,true);
+select public.send_sealed_message(current_setting('test.room')::uuid,pg_temp.ident('f3'),'chat.ciphertext.signature',
+  public.chat_key_roster(current_setting('test.room')::uuid),clock_timestamp()+interval '1 minute');
+select public.send_sealed_message(current_setting('test.room')::uuid,pg_temp.ident('f4'),'timer.ciphertext.signature',
+  public.chat_key_roster(current_setting('test.room')::uuid),clock_timestamp()+interval '1 minute',p_expires_in=>60);
+reset role;
+create function pg_temp.retry_room() returns setof jsonb language plpgsql as $$
+begin
+  update public.notification_deliveries set next_attempt_at=now()
+    where collapse_key='chat:'||replace(current_setting('test.room'),'-','') and status in ('pending','sending');
+  return query select d from jsonb_array_elements(public.claim_push_deliveries(
+    (select decrypted_secret from vault.decrypted_secrets where name='push_dispatch_secret'))) d
+    where d->>'collapse_key'='chat:'||replace(current_setting('test.room'),'-','');
+end;
+$$;
+select is((select array_agg((d->>'chat_expires_at')::timestamptz order by d->>'chat_expires_at')
+           from pg_temp.retry_room() d),array[now()+interval '1 minute',now()+interval '1 day'],
+  'a temporary chat bounds delivery unless a message expires sooner');
+update public.chat_messages set expires_at=now()-interval '1 second' where client_id=pg_temp.ident('f4');
+select is((select count(*) from pg_temp.retry_room()),1::bigint,'the expired message is excluded on retry');
+set local role authenticated;
+select public.set_channel_access(current_setting('test.room')::uuid,array[pg_temp.ident('a1')]);
+reset role;
+select is((select count(*) from pg_temp.retry_room()),0::bigint,'a removed member receives no more retries');
 select * from finish();
 rollback;

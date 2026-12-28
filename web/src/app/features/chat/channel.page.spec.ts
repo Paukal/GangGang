@@ -16,7 +16,7 @@ import { ClubEmojiService } from '../emoji/club-emoji.service';
 import { MembersData } from '../members/members.data';
 import { PollsData } from '../polls/polls.data';
 import { ChannelPage } from './channel.page';
-import { ChatData, ChatRetryExpired, type Message } from './chat.data';
+import { ChatData, ChatRetryExpired, type ChannelOverview, type Message } from './chat.data';
 import { ChatService } from './chat.service';
 import { LiveLocationService } from './live-location.service';
 import { outboxAdd, outboxFor, outboxRemove } from './chat-storage';
@@ -36,6 +36,7 @@ async function setup(shared = false, overlay = false) {
     removeItem: (k: string) => values.delete(k),
   });
   const user = signal({ id: 'alice' });
+  const channels = signal<ChannelOverview[] | null>(null);
   const send = vi.fn().mockResolvedValue({ id: 'saved' });
   const inspected = { registered: true, unlocked: true, peers: [] };
   const encrypt = vi.fn().mockResolvedValue({
@@ -84,7 +85,8 @@ async function setup(shared = false, overlay = false) {
     reactions: empty,
     othersEdits: async () => new Map(),
     readStates: empty,
-    pinned: empty,
+    channelMemberIds: vi.fn().mockResolvedValue(['alice']),
+    pinned: vi.fn().mockResolvedValue([]),
     markRead: vi.fn(),
     markUnread: vi.fn().mockResolvedValue(undefined),
     touchChatView: vi.fn(async () => undefined),
@@ -110,6 +112,7 @@ async function setup(shared = false, overlay = false) {
         provide: ClubService,
         useValue: {
           clubId: () => 'club',
+          isAdmin: () => true,
           membership: () => ({ user_id: user().id, status: 'active' }),
           hasAccess: () => true,
         },
@@ -117,7 +120,12 @@ async function setup(shared = false, overlay = false) {
       { provide: ChatData, useValue: chat },
       {
         provide: ChatService,
-        useValue: { openChannelId: signal(null), clearUnread: vi.fn(), refresh: vi.fn() },
+        useValue: {
+          channels,
+          openChannelId: signal(null),
+          clearUnread: vi.fn(),
+          refresh: vi.fn(),
+        },
       },
       { provide: MembersData, useValue: { list: empty } },
       { provide: PollsData, useValue: { changes: () => EMPTY, openForChannel: empty } },
@@ -136,6 +144,7 @@ async function setup(shared = false, overlay = false) {
   return {
     fixture,
     take,
+    channels,
     page,
     user,
     send,
@@ -176,6 +185,221 @@ describe('encrypted chat composer', () => {
     expect(page['pinText'](row)).not.toContain('original');
     expect(page['items']()).toEqual([]);
     expect(secure.open.mock.calls).toHaveLength(reads);
+  });
+
+  it('allows an initial deep link but withdraws a previously listed room after access is removed', async () => {
+    const { fixture, page, channels } = await setup();
+    const row = {
+      id: 'private',
+      kind: 'user',
+      channel_id: 'room',
+      created_at: new Date().toISOString(),
+      payload: { sealed: 'photo' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    channels.set([]);
+    expect(page['recipient']()).toBe(true);
+    const current = {
+      id: 'room',
+      kind: 'public',
+      visibility: 'everyone',
+      is_member: false,
+    } as ChannelOverview;
+    channels.set([current]);
+    fixture.detectChanges();
+    expect(page['accessible']()).toBe(true);
+    const active = page['messageGuard'](row);
+    expect(active()).toBe(true);
+    channels.set([]);
+    fixture.detectChanges();
+    expect(page['items']()).toEqual([]);
+    expect(active()).toBe(false);
+    expect(page['accessible']()).toBe(false);
+    expect(page['recipient']()).toBe(false);
+    page['channel'].update((c) => ({ ...c!, id: 'new-room' }));
+    expect(page['accessible']()).toBe(true);
+    channels.set([
+      { ...current, id: 'new-room', expires_at: new Date(Date.now() - 1000).toISOString() },
+    ]);
+    expect(page['accessible']()).toBe(false);
+  });
+
+  it('keeps moderation and drafts but stops composing until a selected administrator rejoins', async () => {
+    const { fixture, page, channels, chat, secure, encrypt, send, typing } = await setup();
+    const listed = {
+      id: 'room',
+      visibility: 'members',
+      kind: 'public',
+      is_member: true,
+    } as ChannelOverview;
+    const legacy = {
+      id: 'legacy',
+      channel_id: 'room',
+      kind: 'user',
+      body: 'Earlier message',
+      created_at: new Date().toISOString(),
+    } as Message;
+    page['channel'].update((c) => ({ ...c!, visibility: 'members' }));
+    channels.set([listed]);
+    page['messages'].set([legacy]);
+    page['form'].controls.body.setValue('saved text');
+    fixture.detectChanges();
+    expect(page['canSubmit']()).toBe(true);
+    const inspect = vi.spyOn(secure, 'inspect');
+    channels.set([{ ...listed, is_member: false }]);
+    expect(page['canPost']()).toBe(false);
+    expect(page['keysReady']()).toBe(false);
+    expect(page['canSubmit']()).toBe(false);
+    expect(page['showKeyWarning']()).toBe(false);
+    fixture.detectChanges();
+    page['pickedIds'].set(new Set(['bob']));
+    expect(page['retained'](legacy)).toBe(true);
+    expect(page['canSwipeReply'](legacy)).toBe(false);
+    page['startReply'](legacy);
+    expect(page['replyingTo']()).toBeNull();
+    page['onTyping']();
+    page['refreshMissingKeys']();
+    await page.submit();
+    expect(typing).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(encrypt).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(page['form'].controls.body.value).toBe('saved text');
+    channels.set([listed]);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['canSubmit']()).toBe(true));
+    expect(chat.channelMemberIds).toHaveBeenCalledWith('room');
+    expect(inspect).toHaveBeenCalledWith('alice', 'room');
+    expect(page['form'].controls.body.value).toBe('saved text');
+  });
+
+  it('reloads only confirmed current posts and pins after a membership heartbeat and rejoin', async () => {
+    const { fixture, page, channels, chat } = await setup();
+    const listed = {
+      id: 'room',
+      visibility: 'members',
+      kind: 'public',
+      is_member: true,
+    } as ChannelOverview;
+    channels.set([listed]);
+    const now = new Date().toISOString();
+    const earlier = {
+      id: 'old',
+      kind: 'user',
+      channel_id: 'room',
+      created_at: now,
+      updated_at: now,
+      payload: { sealed: 'earlier' },
+    } as unknown as Message;
+    const queued = { ...earlier, id: 'queue', failed: true };
+    const pin = { ...earlier, id: 'pin', pinned_at: now };
+    const missing = { ...earlier, id: 'missing' };
+    page['messages'].set([earlier, missing, queued]);
+    page['pins'].set([pin]);
+    page['form'].controls.body.setValue('leave my draft');
+    fixture.detectChanges();
+    await page['checkForClearedMessages']('room');
+    expect(page['messages']()).toEqual([queued]);
+    expect(page['pins']()).toEqual([]);
+    channels.set([{ ...listed, is_member: false }]);
+    fixture.detectChanges();
+    await page['checkForClearedMessages']('room');
+    page['upsert']({ ...earlier, id: 'late-before-rejoin' });
+    expect(page['messages']()).toEqual([queued]);
+    let finish!: (rows: Message[]) => void;
+    chat.messages.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const deleted = { ...earlier, id: 'deleted', deleted_at: now };
+    const expired = { ...earlier, id: 'expired', expires_at: '2000-01-01' };
+    chat.pinned.mockResolvedValueOnce([pin, { ...expired, pinned_at: now }]);
+    channels.set([listed]);
+    fixture.detectChanges();
+    expect(page['messages']()).toEqual([queued]);
+    expect(page['pins']()).toEqual([]);
+    const newer = { ...earlier, payload: { sealed: 'rechecked' } };
+    finish([newer, deleted, expired]);
+    await vi.waitFor(() => expect(page['pins']()).toEqual([pin]));
+    expect(page['messages']()).toContain(queued);
+    expect(page['messages']()).toContain(newer);
+    expect(page['messages']()).toHaveLength(2);
+    expect(page['form'].controls.body.value).toBe('leave my draft');
+    channels.set([{ ...listed, unread: 2 }]);
+    fixture.detectChanges();
+    expect(chat.messages).toHaveBeenCalledTimes(2);
+    expect(chat.pinned).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a stale removal check after rejoining and retries a failed authorized reload', async () => {
+    const { fixture, page, channels, chat } = await setup();
+    const listed = {
+      id: 'room',
+      visibility: 'members',
+      kind: 'public',
+      is_member: true,
+    } as ChannelOverview;
+    channels.set([listed]);
+    const row = {
+      id: 'earlier',
+      kind: 'user',
+      channel_id: 'room',
+      created_at: new Date().toISOString(),
+      payload: { sealed: 'prior' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    fixture.detectChanges();
+    let finish!: (rows: Message[]) => void;
+    chat.messageLifetimes.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const stale = page['checkForClearedMessages']('room');
+    channels.set([{ ...listed, is_member: false }]);
+    fixture.detectChanges();
+    chat.messages.mockRejectedValueOnce(new Error('offline'));
+    channels.set([listed]);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['rejoining']).toBe('pending'));
+    expect(page['messages']()).toEqual([]);
+    chat.messages.mockResolvedValueOnce([row]);
+    await page['backfill']('room');
+    expect(page['messages']()).toEqual([row]);
+    finish([]);
+    await stale;
+    expect(page['messages']()).toEqual([row]);
+    expect(page['retained'](row)).toBe(true);
+  });
+
+  it('does not queue an in-progress send after losing access or discard its draft', async () => {
+    const { fixture, page, channels, secure, encrypt, send, clearDraft } = await setup();
+    let finish!: (value: unknown) => void;
+    encrypt.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    page['form'].controls.body.setValue('keep this draft');
+    const pending = page.submit();
+    expect(encrypt).toHaveBeenCalledOnce();
+    channels.set([{ id: 'room', visibility: 'members', is_member: false } as ChannelOverview]);
+    fixture.detectChanges();
+    finish({ sealed: 'signed-ciphertext', paths: [], roster: {}, deadline: Date.now() + 60_000 });
+    await pending;
+    expect(secure.releaseUploads).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(clearDraft).not.toHaveBeenCalled();
+    expect(await outboxFor('alice', 'room')).toEqual([]);
+    expect(page['form'].controls.body.value).toBe('keep this draft');
+  });
+
+  it('withdraws private media rows and cancels pending actions on recipient removal', async () => {
+    const { fixture, page, channels } = await setup();
+    page['channel'].update((c) => ({ ...c!, visibility: 'members' }));
+    const row = {
+      id: 'private',
+      kind: 'user',
+      channel_id: 'room',
+      created_at: new Date().toISOString(),
+      payload: { sealed: 'media' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    const active = page['messageGuard'](row);
+    expect(active()).toBe(true);
+    channels.set([{ id: 'room', visibility: 'members', is_member: false } as ChannelOverview]);
+    fixture.detectChanges();
+    expect(page['items']()).toEqual([]);
+    expect(active()).toBe(false);
   });
 
   it('drops cached private history and detached excerpts when a member loses recipient access', async () => {

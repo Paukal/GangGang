@@ -156,7 +156,7 @@ it('shows decrypted previews only for the current channel, row and keys', async 
     last_message: {
       body: 'Encrypted message',
       kind: 'user',
-      created_at: '2026-12-22T13:00:00Z',
+      created_at: new Date().toISOString(),
       deleted: false,
       sender_id: 'bob',
       sender_first_name: 'Bob',
@@ -170,7 +170,10 @@ it('shows decrypted previews only for the current channel, row and keys', async 
   expect(
     page['preview']({
       ...current,
-      last_message: { ...current.last_message, created_at: '2026-12-22T13:01:00Z' },
+      last_message: {
+        ...current.last_message,
+        created_at: new Date(Date.now() - 10000).toISOString(),
+      },
     }),
   ).toBe('Bob: Encrypted message');
 
@@ -185,3 +188,106 @@ it('shows decrypted previews only for the current channel, row and keys', async 
   await fixture.whenStable();
   expect(page['preview'](current)).toBe('Bob: Encrypted message');
 });
+
+it('evicts a DM preview at the local deadline during a pending refresh without disturbing a draft', async () => {
+  const { fixture, page, channels, preview } = setup(async () => 'still composing', []);
+  const now = Date.now();
+  const current = {
+    ...dm,
+    last_message: {
+      body: 'Encrypted message',
+      kind: 'user',
+      created_at: new Date(now - 86400000 + 1500).toISOString(),
+      deleted: false,
+      sender_id: 'bob',
+      sender_first_name: 'Bob',
+    },
+  } satisfies ChannelOverview;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.setSystemTime(now);
+  try {
+    preview.mockResolvedValueOnce('must disappear');
+    channels.set([current]);
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page['preview'](current)).toContain('must disappear');
+    expect(page['draftOf'](dm.id)).toBe('still composing');
+    let finish!: (value: string) => void;
+    preview.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    channels.set([current]);
+    fixture.detectChanges();
+    expect(page['preview'](current)).toContain('must disappear');
+    await vi.advanceTimersByTimeAsync(1500);
+    fixture.detectChanges();
+    expect(page['messagePreviews']().size).toBe(0);
+    finish('late preview');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page['preview'](current)).not.toContain('late preview');
+    expect(page['direct']()).toEqual([expect.objectContaining({ id: dm.id, last_message: null })]);
+    expect(page['messagePreviews']().size).toBe(0);
+    expect(page['draftOf'](dm.id)).toBe('still composing');
+  } finally {
+    fixture.destroy();
+    vi.useRealTimers();
+  }
+});
+
+it('removes private preview text immediately on membership loss even if the next read is offline', async () => {
+  const { page, fixture, channels, preview } = setup(async () => '', []);
+  const channel = {
+    ...group,
+    visibility: 'members',
+    is_member: true,
+    last_message: {
+      body: 'Encrypted message',
+      kind: 'user',
+      created_at: new Date().toISOString(),
+      deleted: false,
+      sender_id: 'bob',
+      sender_first_name: 'Bob',
+    },
+  } satisfies ChannelOverview;
+  preview.mockResolvedValue('confidential');
+  channels.set([channel]);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(page['preview'](channel)).toContain('confidential'));
+  channels.set([{ ...channel, is_member: false }]);
+  fixture.detectChanges();
+  expect(page['messagePreviews']().size).toBe(0);
+  expect(page['preview'](channel)).not.toContain('confidential');
+});
+
+it.each(['Legacy text', 'Encrypted message'])(
+  'removes a draftless direct row at 24 hours independent of the network (%s)',
+  async (body) => {
+    const { fixture, page, channels, preview } = setup(async () => '', []);
+    const now = Date.now();
+    const current = {
+      ...dm,
+      last_message: {
+        body,
+        kind: 'user',
+        created_at: new Date(now - 86400000 + 1500).toISOString(),
+        deleted: false,
+        sender_first_name: 'Bob',
+        sender_id: 'bob',
+      },
+    } satisfies ChannelOverview;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(now);
+    try {
+      preview.mockReturnValue(new Promise(() => {}));
+      channels.set([current]);
+      fixture.detectChanges();
+      expect(page['direct']()).toEqual([current]);
+      expect(page['directPreview'](current)).toContain(body);
+      await vi.advanceTimersByTimeAsync(1500);
+      fixture.detectChanges();
+      expect(page['direct']()).toEqual([]);
+      expect(page['directPreview'](current)).not.toContain(body);
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+    }
+  },
+);

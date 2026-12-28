@@ -68,10 +68,13 @@ export class ChatService {
     });
   }
 
+  private refreshVersion = 0;
   async refresh(): Promise<void> {
+    const request = ++this.refreshVersion;
     const clubId = this.club.clubId();
     const generation = this.auth.generation();
     const active = () =>
+      request === this.refreshVersion &&
       generation === this.auth.generation() &&
       this.club.hasAccess() &&
       clubId === this.club.clubId();

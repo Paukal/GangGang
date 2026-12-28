@@ -16,10 +16,15 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { formatClubInstant } from '../../shared/time/club-time';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
-import { chatNow } from './chat-clock';
+import { chatNow, messageDeadline } from './chat-clock';
 import type { Message, SearchHit } from './chat.data';
 import { ChatService } from './chat.service';
-import { LocalChatReader, type LocalSearchHit } from './local-chat-reader.service';
+import {
+  LocalChatReader,
+  type LocalSearchHit,
+  searchable,
+  type SearchChannel,
+} from './local-chat-reader.service';
 import { SealedChatService } from './sealed-chat.service';
 
 export interface SearchData {
@@ -27,7 +32,7 @@ export interface SearchData {
   /** Search one chat only. */
   channelId?: string | null;
   /** Chats the results can be in: id → name and slug. */
-  chats: { id: string; slug: string; name: string }[];
+  chats: SearchChannel[];
   /** user id → display name. */
   names: Record<string, string>;
   myId: string | null;
@@ -223,19 +228,23 @@ export class SearchDialog implements OnDestroy {
     computation: (): LocalSearchHit[] => [],
   });
   private readonly clock = signal(chatNow());
+  // Keep the search limited to its initial scope. A deep link can open
+  // before the global overview arrives, so retain the room's own metadata.
+  private readonly available = computed(() => {
+    const channels = this.chat.channels() ?? this.data.chats;
+    return new Map(
+      channels
+        .filter(
+          (c) => this.chats().has(c.id) && (!this.data.channelId || this.data.channelId === c.id),
+        )
+        .map((c) => [c.id, c]),
+    );
+  });
   protected readonly hits = computed(() => {
     if (!this.owner()) return [];
-    const channels = this.chat.channels();
-    const available = channels && new Map(channels.map((c) => [c.id, c]));
+    const available = this.available();
     const now = this.clock();
-    return this.results().filter((hit) => {
-      const current = available?.get(hit.channel_id);
-      return (
-        (!available || !!current) &&
-        (!current?.expires_at || Date.parse(current.expires_at) > now) &&
-        (!hit.expires_at || Date.parse(hit.expires_at) > now)
-      );
-    });
+    return this.results().filter((hit) => searchable(hit, available.get(hit.channel_id), now));
   });
   private timer?: ReturnType<typeof setTimeout>;
   private expiry?: ReturnType<typeof setTimeout>;
@@ -272,7 +281,7 @@ export class SearchDialog implements OnDestroy {
     return {
       user,
       club: this.data.clubId,
-      channels: new Set(this.chats().keys()),
+      channels: this.available(),
       channel: this.data.channelId,
     };
   }
@@ -339,19 +348,18 @@ export class SearchDialog implements OnDestroy {
     clearTimeout(this.expiry);
     const now = chatNow();
     this.clock.set(now);
-    this.results.update((rows) =>
-      rows.filter((hit) => !hit.expires_at || Date.parse(hit.expires_at) > now),
+    const available = this.available();
+    const kept = this.results().filter((hit) =>
+      searchable(hit, available.get(hit.channel_id), now),
     );
+    if (kept.length !== this.results().length) this.results.set(kept);
     const soonest = Math.min(
-      ...this.results().map((h) => (h.expires_at ? Date.parse(h.expires_at) : Infinity)),
-      ...(this.chat.channels() ?? []).map((c) =>
-        c.expires_at && Date.parse(c.expires_at) > now ? Date.parse(c.expires_at) : Infinity,
-      ),
+      ...kept.map((hit) => messageDeadline(hit, available.get(hit.channel_id)!)),
     );
     if (Number.isFinite(soonest))
       this.expiry = setTimeout(
         () => this.scheduleExpiry(),
-        Math.max(100, Math.min(soonest - now, 2_147_483_647)),
+        Math.max(1, Math.min(soonest - now, 2_147_483_647)),
       );
   }
 
@@ -428,21 +436,36 @@ export class SearchDialog implements OnDestroy {
 
   protected async pick(h: LocalSearchHit): Promise<void> {
     const owner = this.owner();
-    const chat = this.chats().get(h.channel_id);
-    if (!owner || !chat || !this.hits().includes(h)) return;
-    const seq = this.seq;
-    try {
-      const matches = await this.reader.refreshHits(
-        this.scope(owner.user),
-        [h],
-        this.query().trim(),
+    const sameVersion = (row: LocalSearchHit) =>
+      row.id === h.id &&
+      row.channel_id === h.channel_id &&
+      row.updated_at === h.updated_at &&
+      row.created_at === h.created_at &&
+      row.sender_id === h.sender_id &&
+      row.sealed === h.sealed;
+    const visible = () =>
+      this.hits().some(
+        (row) => sameVersion(row) && searchable(row, this.available().get(h.channel_id)),
       );
-      if (this.destroyed || seq !== this.seq || owner !== this.owner()) return;
-      if (matches.length) this.ref.close({ slug: chat.slug, messageId: h.id });
-      else this.results.update((rows) => rows.filter((hit) => hit.id !== h.id));
+    if (!owner || !visible()) return;
+    const seq = this.seq;
+    const query = this.query().trim();
+    const current = () =>
+      !this.destroyed &&
+      seq === this.seq &&
+      owner === this.owner() &&
+      this.query().trim() === query;
+    const remove = () => this.results.update((rows) => rows.filter((hit) => !sameVersion(hit)));
+    try {
+      const matches = await this.reader.refreshHits(this.scope(owner.user), [h], query);
+      if (!current() || !visible()) return;
+      const channel = this.available().get(h.channel_id);
+      if (channel && matches.some((row) => sameVersion(row) && searchable(row, channel)))
+        this.ref.close({ slug: channel.slug, messageId: h.id });
+      else remove();
     } catch {
-      if (!this.destroyed && seq === this.seq && owner === this.owner()) {
-        this.results.update((rows) => rows.filter((hit) => hit.id !== h.id));
+      if (current() && visible()) {
+        remove();
         this.failed.set(true);
       }
     }
