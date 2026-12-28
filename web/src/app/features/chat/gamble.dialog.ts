@@ -4,7 +4,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatSliderModule } from '@angular/material/slider';
 import { NotifyService } from '../../core/notify.service';
 import { ChatData, Gamble, GambleBet, GambleQuestion } from './chat.data';
 
@@ -29,8 +28,9 @@ export interface GambleSetupData {
         <p class="question">{{ question() }}</p>
       } @else {
         <p class="lead">
-          Others bet 1-20 points on red or black before they see the photo. You get +1 for every
-          wrong guess and −1 for every right one.
+          Others bet points on red or black before they see the photo. A bet of 1-5 wins or loses 1
+          point, 6-10 → 2, 11-15 → 3 and so on. You get +1 for every wrong guess and −1 for every
+          right one.
         </p>
         <mat-form-field appearance="outline" class="full">
           <mat-label>Question</mat-label>
@@ -147,7 +147,7 @@ export class GambleSetupDialog {
 
 export interface GambleBetData {
   gamble: Gamble;
-  /** My points (bets can't be more than this, or 20). */
+  /** My points (bets can't be more than this). */
   points: number;
 }
 
@@ -155,7 +155,7 @@ export interface GambleBetData {
 @Component({
   selector: 'app-gamble-bet',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatDialogModule, MatButtonModule, MatSliderModule],
+  imports: [FormsModule, MatDialogModule, MatButtonModule],
   template: `
     <h2 mat-dialog-title>🎲 Place your bet</h2>
     <mat-dialog-content>
@@ -163,9 +163,9 @@ export interface GambleBetData {
       @if (result(); as r) {
         <p class="result" [class.won]="r.won" role="status">
           @if (r.won) {
-            🎉 You won +{{ r.stake }} points!
+            🎉 You won +{{ r.payout }} point{{ r.payout === 1 ? '' : 's' }}!
           } @else {
-            😬 Wrong, you lost {{ r.stake }} points.
+            😬 Wrong, you lost {{ r.payout }} point{{ r.payout === 1 ? '' : 's' }}.
           }
         </p>
       } @else if (max() < 1) {
@@ -193,18 +193,37 @@ export interface GambleBetData {
             {{ data.gamble.option_b }}
           </button>
         </div>
-        <label class="stake">
-          <span>
-            Bet
-            <strong>{{ stake() }}</strong>
-            point{{ stake() === 1 ? '' : 's' }}
-            <span class="muted">· you have {{ data.points }}</span>
-          </span>
-          <mat-slider [min]="1" [max]="max()" [step]="1" [discrete]="true" [disabled]="max() === 1">
-            <input matSliderThumb [ngModel]="stake()" (ngModelChange)="stake.set($event)" />
-          </mat-slider>
-        </label>
-        <p class="muted small">Win: +{{ stake() }} · Lose: −{{ stake() }}</p>
+        <div class="stake">
+          <label class="amount">
+            <span>Bet</span>
+            <input
+              type="number"
+              inputmode="numeric"
+              min="1"
+              [max]="max()"
+              [ngModel]="stake()"
+              (ngModelChange)="setStake($event)"
+              aria-label="Points to bet"
+            />
+            <span class="muted">of {{ data.points }}</span>
+          </label>
+          <div class="quick">
+            @for (q of quick(); track q.label) {
+              <button
+                type="button"
+                class="chip"
+                [class.on]="stake() === q.value"
+                (click)="stake.set(q.value)"
+              >
+                {{ q.label }}
+              </button>
+            }
+          </div>
+        </div>
+        <p class="muted small">
+          Win: +{{ payout() }} · Lose: −{{ payout() }}
+          <span class="tiers">(1-5 → 1, 6-10 → 2, 11-15 → 3…)</span>
+        </p>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -235,10 +254,45 @@ export interface GambleBetData {
     .stake {
       display: flex;
       flex-direction: column;
+      gap: 8px;
+      margin-bottom: 8px;
     }
-    mat-slider {
-      width: 100%;
-      margin: 0;
+    .amount {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font: var(--mat-sys-title-medium);
+    }
+    .amount input {
+      inline-size: 7em;
+      padding: 6px 10px;
+      border: 1px solid var(--mat-sys-outline);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-title-medium);
+    }
+    .quick {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      padding: 4px 12px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: transparent;
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-label-large);
+      cursor: pointer;
+    }
+    .chip.on {
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+      border-color: transparent;
+    }
+    .tiers {
+      display: block;
     }
     .muted {
       color: var(--mat-sys-on-surface-variant);
@@ -262,9 +316,23 @@ export class GambleBetDialog {
   protected readonly ref = inject(MatDialogRef<GambleBetDialog, GambleBet | 'free'>);
   private readonly chat = inject(ChatData);
   private readonly notify = inject(NotifyService);
-  protected readonly max = computed(() => Math.min(20, Math.max(0, this.data.points)));
+  protected readonly max = computed(() => Math.max(0, this.data.points));
   protected readonly choice = signal<1 | 2 | null>(null);
-  protected readonly stake = signal(Math.min(5, Math.max(1, Math.min(20, this.data.points))));
+  protected readonly stake = signal(Math.min(5, Math.max(1, this.data.points)));
+  /** 1-5 → 1, 6-10 → 2, … */
+  protected readonly payout = computed(() => Math.ceil(this.stake() / 5));
+  protected readonly quick = computed(() => {
+    const max = this.max();
+    const list = [5, 10, 25].filter((v) => v < max).map((v) => ({ label: String(v), value: v }));
+    if (max >= 4) list.push({ label: 'Half', value: Math.floor(max / 2) });
+    list.push({ label: 'All in', value: max });
+    return list;
+  });
+
+  protected setStake(value: unknown): void {
+    const n = Math.floor(Number(value));
+    if (Number.isFinite(n)) this.stake.set(Math.min(this.max(), Math.max(1, n)));
+  }
   protected readonly busy = signal(false);
   protected readonly result = signal<GambleBet | null>(null);
 
@@ -287,7 +355,7 @@ export interface GambleBetsData {
   nameOf: (userId: string) => string;
 }
 
-/** For whoever set the gamble: the right answer and everyone's bets. */
+/** Everyone's bets and results (for whoever is done with the gamble); the answer for its setter. */
 @Component({
   selector: 'app-gamble-bets',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -308,9 +376,12 @@ export interface GambleBetsData {
               <li>
                 <span>{{ data.nameOf(b.user_id) }}</span>
                 <span class="muted">
-                  {{ b.choice === 1 ? data.gamble.option_a : data.gamble.option_b }} · {{ b.stake }}
+                  {{ b.choice === 1 ? data.gamble.option_a : data.gamble.option_b }} · bet
+                  {{ b.stake }}
                 </span>
-                <span [class.won]="b.won" class="res">{{ b.won ? 'won' : 'lost' }}</span>
+                <span [class.won]="b.won" class="res">
+                  {{ b.won ? '+' + b.payout : '−' + b.payout }}
+                </span>
               </li>
             }
           </ul>

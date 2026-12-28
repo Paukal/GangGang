@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.8.0 · 2026-12-28
+
+- New: Split the bill on events (upcoming and past). Open an event, tap "Add expense", enter what it was for, how much and who paid, then pick who shares it, equally or in exact amounts. The card shows how much you owe or are owed, and the fewest payments to settle up. Tap "Paid" when someone pays back. People who owe get a notification with their share.
+- Gambles: no more 20-point cap, so you can bet any amount up to the points you have. Winnings are tiered: a bet of 1-5 wins or loses 1 point, 6-10 wins or loses 2, 11-15 wins or loses 3, and so on.
+- Gamble results are shared: once you've bet (or sent the photo), tap the 🎲 chip to see everyone's bets and how many points each won or lost. Before you open it, you only see how many people bet.
+
 ## 8.7.1 · 2026-12-28
 
 - Your own Profile tab now shows your 3 most used emojis too.

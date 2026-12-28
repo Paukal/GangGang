@@ -249,6 +249,7 @@ export type Database = {
           club_id: string;
           created_at: string;
           message_id: string;
+          payout: number;
           stake: number;
           updated_at: string;
           user_id: string;
@@ -260,6 +261,7 @@ export type Database = {
           club_id: string;
           created_at?: string;
           message_id: string;
+          payout: number;
           stake: number;
           updated_at?: string;
           user_id: string;
@@ -270,6 +272,7 @@ export type Database = {
           club_id?: string;
           created_at?: string;
           message_id?: string;
+          payout?: number;
           stake?: number;
           updated_at?: string;
           user_id?: string;
@@ -1241,6 +1244,132 @@ export type Database = {
           },
         ];
       };
+      event_expense_shares: {
+        Row: {
+          amount_cents: number;
+          club_id: string;
+          created_at: string;
+          event_id: string;
+          expense_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_cents: number;
+          club_id: string;
+          created_at?: string;
+          event_id: string;
+          expense_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          amount_cents?: number;
+          club_id?: string;
+          created_at?: string;
+          event_id?: string;
+          expense_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_expense_shares_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expense_shares_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expense_shares_expense_id_fkey';
+            columns: ['expense_id'];
+            isOneToOne: false;
+            referencedRelation: 'event_expenses';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expense_shares_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      event_expenses: {
+        Row: {
+          amount_cents: number;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          event_id: string;
+          id: string;
+          paid_by: string;
+          title: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_cents: number;
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id: string;
+          id?: string;
+          paid_by: string;
+          title: string;
+          updated_at?: string;
+        };
+        Update: {
+          amount_cents?: number;
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id?: string;
+          id?: string;
+          paid_by?: string;
+          title?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_expenses_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expenses_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expenses_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_expenses_paid_by_fkey';
+            columns: ['paid_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       event_photos: {
         Row: {
           club_id: string;
@@ -1294,6 +1423,79 @@ export type Database = {
           {
             foreignKeyName: 'event_photos_user_id_fkey';
             columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      event_settlements: {
+        Row: {
+          amount_cents: number;
+          club_id: string;
+          created_at: string;
+          created_by: string | null;
+          event_id: string;
+          from_user: string;
+          id: string;
+          to_user: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_cents: number;
+          club_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id: string;
+          from_user: string;
+          id?: string;
+          to_user: string;
+          updated_at?: string;
+        };
+        Update: {
+          amount_cents?: number;
+          club_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          event_id?: string;
+          from_user?: string;
+          id?: string;
+          to_user?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'event_settlements_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_settlements_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_settlements_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_settlements_from_user_fkey';
+            columns: ['from_user'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'event_settlements_to_user_fkey';
+            columns: ['to_user'];
             isOneToOne: false;
             referencedRelation: 'profiles';
             referencedColumns: ['id'];
@@ -3379,6 +3581,7 @@ export type Database = {
       };
       can_read_avatar_folder: { Args: { p_folder: string }; Returns: boolean };
       can_see_channel: { Args: { p_channel_id: string }; Returns: boolean };
+      can_see_gamble_bets: { Args: { p_message_id: string }; Returns: boolean };
       can_see_poll: { Args: { p_poll_id: string }; Returns: boolean };
       can_use_call_topic: { Args: { p_topic: string }; Returns: boolean };
       can_use_club_emoji_folder: { Args: { p_name: string }; Returns: boolean };
@@ -3711,6 +3914,8 @@ export type Database = {
       };
       day_name: { Args: { p_day: number }; Returns: string };
       delete_club_emoji: { Args: { p_id: string }; Returns: undefined };
+      delete_event_expense: { Args: { p_expense_id: string }; Returns: undefined };
+      delete_event_settlement: { Args: { p_settlement_id: string }; Returns: undefined };
       delete_fund_entry: { Args: { p_entry_id: string }; Returns: string };
       delete_message: { Args: { p_message_id: string }; Returns: undefined };
       delete_mood_reply: { Args: { p_id: string }; Returns: undefined };
@@ -3876,6 +4081,7 @@ export type Database = {
         };
         Returns: string;
       };
+      expense_member: { Args: { p_club_id: string; p_user_id: string }; Returns: boolean };
       expire_direct_messages: { Args: { p_now?: string }; Returns: number };
       expire_timed_messages: { Args: { p_now?: string }; Returns: number };
       format_event_when: {
@@ -3889,6 +4095,13 @@ export type Database = {
       };
       fund_money: { Args: { p_cents: number }; Returns: string };
       gamble_answer: { Args: { p_message_id: string }; Returns: number };
+      gamble_bet_counts: {
+        Args: { p_message_ids: string[] };
+        Returns: {
+          bets: number;
+          message_id: string;
+        }[];
+      };
       gamble_validate: {
         Args: { p_a: string; p_b: string; p_correct: number; p_question: string };
         Returns: undefined;
@@ -4037,6 +4250,7 @@ export type Database = {
           club_id: string;
           created_at: string;
           message_id: string;
+          payout: number;
           stake: number;
           updated_at: string;
           user_id: string;
@@ -4097,6 +4311,10 @@ export type Database = {
       push_delay_status: { Args: Record<PropertyKey, never>; Returns: Json };
       push_sweep: { Args: Record<PropertyKey, never>; Returns: undefined };
       queue_phone_checkins: { Args: Record<PropertyKey, never>; Returns: number };
+      record_event_settlement: {
+        Args: { p_amount_cents: number; p_event_id: string; p_from: string; p_to: string };
+        Returns: string;
+      };
       refresh_all_member_titles: { Args: { p_announce?: boolean }; Returns: number };
       refresh_member_titles: { Args: { p_announce?: boolean; p_club_id: string }; Returns: number };
       release_quiet_pushes: { Args: Record<PropertyKey, never>; Returns: number };
@@ -4213,6 +4431,17 @@ export type Database = {
       run_score_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
       run_turn_clears: { Args: { p_club_id: string; p_now?: string }; Returns: number };
       run_volunteer_jobs: { Args: { p_club_id: string; p_now?: string }; Returns: Json };
+      save_event_expense: {
+        Args: {
+          p_amount_cents: number;
+          p_event_id: string;
+          p_expense_id: string;
+          p_paid_by: string;
+          p_shares: Json;
+          p_title: string;
+        };
+        Returns: string;
+      };
       save_push_subscription: {
         Args: { p_auth: string; p_endpoint: string; p_p256dh: string; p_user_agent?: string };
         Returns: undefined;

@@ -21,6 +21,8 @@ export interface GambleBet {
   choice: number;
   stake: number;
   won: boolean;
+  /** Points won or lost: 1 for a bet of 1-5, 2 for 6-10, … */
+  payout: number;
 }
 
 /** A suspended tab may still show the previous account after another tab signs in. */
@@ -735,7 +737,7 @@ export class ChatData {
     if (!ids.length) return out;
     const { data, error } = await this.supabase
       .from('chat_gamble_bets')
-      .select('message_id, user_id, choice, stake, won')
+      .select('message_id, user_id, choice, stake, won, payout')
       .in('message_id', ids)
       .eq('user_id', me);
     if (error) throw error;
@@ -761,11 +763,21 @@ export class ChatData {
     if (error) throw error;
   }
 
-  /** Everyone's bets on a gamble (only works for whoever set it). */
+  /** How many people bet on each gamble (no results). */
+  async betCounts(ids: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!ids.length) return out;
+    const { data, error } = await this.supabase.rpc('gamble_bet_counts', { p_message_ids: ids });
+    if (error) throw error;
+    for (const r of data ?? []) out.set(r.message_id, r.bets);
+    return out;
+  }
+
+  /** Everyone's bets on a gamble (once I bet, opened, sent or set it). */
   async allBets(id: string): Promise<GambleBet[]> {
     const { data, error } = await this.supabase
       .from('chat_gamble_bets')
-      .select('message_id, user_id, choice, stake, won')
+      .select('message_id, user_id, choice, stake, won, payout')
       .eq('message_id', id)
       .order('created_at');
     if (error) throw error;

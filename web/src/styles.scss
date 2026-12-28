@@ -1174,7 +1174,9 @@ app-gamble-bet .side {
   }
 }
 button.chat-gamble-result {
+  cursor: pointer;
+}
+button.chat-gamble-result:not(.won):not(.lost) {
   background: var(--mat-sys-secondary-container);
   color: var(--mat-sys-on-secondary-container);
-  cursor: pointer;
 }

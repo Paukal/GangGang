@@ -701,7 +701,12 @@ import { RotationData } from '../rotation/rotation.data';
                               aria-label="Open the surprise"
                             >
                               <span class="chat-gift-box" aria-hidden="true">🎁</span>
-                              <span>Tap to open</span>
+                              <span>
+                                Tap to open
+                                @if (betCounts().get(m.id); as n) {
+                                  · {{ n }} {{ n === 1 ? 'bet' : 'bets' }}
+                                }
+                              </span>
                             </button>
                           } @else {
                             <app-chat-photos
@@ -711,10 +716,18 @@ import { RotationData } from '../rotation/rotation.data';
                             />
                             @if (gambles().get(m.id); as g) {
                               @if (myBets().get(m.id); as b) {
-                                <span class="chat-gamble-result" [class.won]="b.won">
-                                  🎲 {{ b.won ? 'You won +' + b.stake : 'You lost ' + b.stake }}
-                                </span>
-                              } @else if (g.created_by === myId()) {
+                                <button
+                                  type="button"
+                                  class="chat-gamble-result"
+                                  [class.won]="b.won"
+                                  [class.lost]="!b.won"
+                                  (pointerdown)="$event.stopPropagation()"
+                                  (click)="showBets(g)"
+                                >
+                                  🎲 {{ b.won ? 'You won +' + b.payout : 'You lost ' + b.payout }} ·
+                                  results
+                                </button>
+                              } @else if (g.created_by === myId() || m.sender_id === myId()) {
                                 <button
                                   type="button"
                                   class="chat-gamble-result"
@@ -722,6 +735,15 @@ import { RotationData } from '../rotation/rotation.data';
                                   (click)="showBets(g)"
                                 >
                                   🎲 Gamble · see bets
+                                </button>
+                              } @else if (freeOpened().has(m.id)) {
+                                <button
+                                  type="button"
+                                  class="chat-gamble-result"
+                                  (pointerdown)="$event.stopPropagation()"
+                                  (click)="showBets(g)"
+                                >
+                                  🎲 See results
                                 </button>
                               }
                             }
@@ -1704,6 +1726,8 @@ export class ChannelPage {
   /** Gamble surprises in this chat, and my bets on them. */
   protected readonly gambles = signal<ReadonlyMap<string, Gamble>>(new Map());
   protected readonly myBets = signal<ReadonlyMap<string, GambleBet>>(new Map());
+  /** How many people bet on each gamble (shown before I open it). */
+  protected readonly betCounts = signal<ReadonlyMap<string, number>>(new Map());
   /** Gambles I opened for free (0 points to bet). */
   protected readonly freeOpened = signal<ReadonlySet<string>>(new Set());
   /** Gamble questions for photos still being sent (by client id). */
@@ -2458,6 +2482,7 @@ export class ChannelPage {
     this.gambles.set(new Map());
     this.myBets.set(new Map());
     this.freeOpened.set(new Set());
+    this.betCounts.set(new Map());
     this.othersEdits.set(new Map());
     this.wrapMode.set('none');
     this.polls.set([]);
@@ -3191,11 +3216,13 @@ export class ChannelPage {
     const me = this.myId();
     if (!ids.length || !me) return;
     try {
-      const [found, bets, opens] = await Promise.all([
+      const [found, bets, opens, counts] = await Promise.all([
         this.data.gambles(ids),
         this.data.myBets(ids, me),
         this.data.myFreeOpens(ids, me),
+        this.data.betCounts(ids).catch(() => new Map<string, number>()),
       ]);
+      if (counts.size) this.betCounts.update((prev) => new Map([...prev, ...counts]));
       if (found.size) this.gambles.update((prev) => new Map([...prev, ...found]));
       if (bets.size) this.myBets.update((prev) => new Map([...prev, ...bets]));
       if (opens.size) this.freeOpened.update((prev) => new Set([...prev, ...opens]));

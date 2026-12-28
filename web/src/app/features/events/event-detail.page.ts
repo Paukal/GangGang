@@ -50,11 +50,13 @@ interface Group {
   members: MemberRow[];
 }
 
+import { EventExpenses } from './event-expenses';
 import { EventPhotos } from './event-photos';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     EventPhotos,
+    EventExpenses,
     RouterLink,
     MatButtonModule,
     MatButtonToggleModule,
@@ -256,6 +258,14 @@ import { EventPhotos } from './event-photos';
 
       @if (showCheckins()) {
         <app-event-photos [eventId]="e.id" [pointsUntil]="photoPointsUntil()" />
+      }
+
+      @if (!cancelled() && members().length) {
+        <app-event-expenses
+          [eventId]="e.id"
+          [members]="members()"
+          [defaultIds]="expenseDefaults()"
+        />
       }
 
       @if (polls().length || (canManage() && !cancelled())) {
@@ -499,6 +509,16 @@ export class EventDetailPage {
   protected readonly checkedIn = computed(
     () => !!this.event()?.checkins.some((c) => c.user_id === this.myId()),
   );
+  /** Ticked when adding an expense: the organizer, who's going and who checked in. */
+  protected readonly expenseDefaults = computed(() => {
+    const e = this.event();
+    if (!e) return [];
+    const ids = new Set<string>();
+    if (e.organizer_id) ids.add(e.organizer_id);
+    for (const a of e.attendance) if (a.rsvp === 'attending') ids.add(a.user_id);
+    for (const c of e.checkins) ids.add(c.user_id);
+    return [...ids];
+  });
   protected readonly checkinPeople = computed(() => {
     const ids = new Set((this.event()?.checkins ?? []).map((c) => c.user_id));
     return this.members().filter((m) => ids.has(m.user_id));

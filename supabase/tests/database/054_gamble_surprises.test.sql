@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(43);
+select plan(47);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000054a1', 'a@gamble.test', '{"given_name":"Ann"}'),
@@ -70,13 +70,16 @@ select is((select question || ' ' || option_a || '/' || option_b from public.cha
             where message_id = (select id from t where k = 'g')), 'Where am I? Paris/Rome', 'others see the question');
 select throws_ok($$ select correct from public.chat_gambles $$, '42501', null, 'but not the answer column');
 select is(public.gamble_answer((select id from t where k = 'g')), null, 'nor through gamble_answer');
-select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 21) $$,
-  'P0001', 'Bet 1 to 20 points', 'never above 20');
+select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 0) $$,
+  'P0001', 'Bet at least 1 point', 'at least 1');
+select is((select bets from public.gamble_bet_counts(array[(select id from t where k = 'g')])), null,
+  'no bets counted yet');
 
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 12) $$,
   'P0001', 'You only have 10 points', 'not more than you have');
-select ok(not (public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 4)).won, 'Cat picks red (wrong)');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 6, 'Cat loses her 4');
+select is((select row(won, payout)::text from public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 6)),
+  '(f,2)', 'Cat bets 6 on red (wrong): 6-10 pays 2');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 8, 'Cat loses 2');
 select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 6, 'Bob gets +1 for the miss');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You already bet on this one', 'one bet each');
@@ -84,7 +87,9 @@ select throws_ok($$ select public.place_gamble_bet((select id from t where k = '
 select pg_temp.login('00000000-0000-4000-8000-0000000054a1');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You only have 0 points', 'no points, no bet');
-select is((select count(*)::int from public.chat_gamble_bets), 0, 'others'' bets stay hidden from an admin who didn''t set it');
+select is((select count(*)::int from public.chat_gamble_bets), 0, 'results stay hidden before you bet or open it');
+select is((select bets from public.gamble_bet_counts(array[(select id from t where k = 'g')])), 1,
+  'but you see how many bet');
 -- The photo file is locked until you bet (or open it for free with 0 points).
 select ok(not public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054b1', 'g1.webp'), false),
   'an admin who didn''t bet can''t load the photo');
@@ -93,6 +98,7 @@ select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-000
   'then the photo loads');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You already opened this one for free', 'and no betting after seeing it');
+select is((select count(*)::int from public.chat_gamble_bets), 1, 'once opened, everyone''s results show');
 select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
 select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054b1', 'g1.webp'), false),
   'someone who bet can load it');
@@ -121,8 +127,11 @@ select throws_ok($$ select public.open_gamble_free((select id from t where k = '
 select ok((public.place_gamble_bet((select id from t where k = 'c'), 1::smallint, 5)).won, 'Bob guesses right');
 select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054c1', 'c1.webp'), false),
   'after betting it loads');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 11, 'Bob wins +5');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 5, 'Cat (the poster) gets −1');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 7, 'Bob bet 5: 1-5 wins +1');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 7, 'Cat (the poster) gets −1');
+select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
+select is((select row(won, stake, payout)::text from public.chat_gamble_bets where message_id = (select id from t where k = 'c')),
+  '(t,5,1)', 'Cat sees Bob''s bet and result on her photo');
 select pg_temp.login('00000000-0000-4000-8000-0000000054a1');
 
 -- ------------------------------------------------------------------ every N photos rule

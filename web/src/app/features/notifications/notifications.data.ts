@@ -55,11 +55,13 @@ export const CATEGORY_GROUPS: { title: string; items: { key: string; label: stri
       { key: 'celebration', label: 'Birthdays and anniversaries' },
       { key: 'points', label: 'Points and leaderboard' },
       { key: 'fund', label: 'Club fund payments' },
+      { key: 'expense', label: 'Shared event expenses and paying back' },
     ],
   },
 ];
 
 export const CATEGORY_ICON: Record<string, string> = {
+  expense: 'receipt_long',
   points: 'emoji_events',
   availability_open: 'event_available',
   availability_reminder: 'alarm',
