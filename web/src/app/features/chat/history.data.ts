@@ -6,6 +6,7 @@ import type { HistoryBackup } from './history.crypto';
 import type { Identity } from './sealed.crypto';
 
 export class HistoryUnavailable extends Error {}
+export class MessageNotShared extends Error {}
 
 export class ChatHistoryData {
   // Coalesce readers of this exact row without retaining a message after

@@ -1,3 +1,4 @@
+import { MessageNotShared } from './history.data';
 import { archiveConsent, wrapHistory, unwrapHistory, type ArchiveKey } from './history.crypto';
 import { chatNow } from './chat-clock';
 import {
@@ -268,6 +269,14 @@ export async function openDelivery(
   if (!Array.isArray(boxes?.recipients) || typeof body !== 'string')
     throw new Error('Invalid delivery');
   const recipients = boxes.recipients.filter((r) => r?.header?.['user'] === user);
+  // Only a verified sender's recipient list can establish that this message
+  // was never addressed to the member. A different browser is recoverable.
+  if (
+    !recipients.length &&
+    boxes.recipients.length &&
+    boxes.recipients.every((r) => typeof r?.header?.['user'] === 'string')
+  )
+    throw new MessageNotShared();
   const ids = recipients.map((r) => r.header!.kid!);
   if (
     !ids.length ||

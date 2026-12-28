@@ -2,7 +2,7 @@ import { RotationData } from '../rotation/rotation.data';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { IDBFactory } from 'fake-indexeddb';
-import { EMPTY, of } from 'rxjs';
+import { EMPTY, Subject, of } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 import { ShareService } from '../../core/share.service';
 import { AuthService } from '../../core/auth.service';
@@ -122,6 +122,7 @@ async function setup(shared = false, overlay = false) {
         provide: ChatService,
         useValue: {
           channels,
+          settingsChanges: new Subject<string>(),
           openChannelId: signal(null),
           clearUnread: vi.fn(),
           refresh: vi.fn(),
@@ -1167,6 +1168,171 @@ describe('encrypted chat composer', () => {
     expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
+  it('reserves the composer while opening, then retries a real setup failure without another dialog', async () => {
+    const { fixture, page, secure } = await setup();
+    const inspect = vi.spyOn(secure, 'inspect').mockRejectedValueOnce(new Error('offline'));
+    const dialog = vi.spyOn(page['dialog'], 'open');
+    page['status'].set(null);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fixture.detectChanges();
+      expect(page['showKeyWarning']()).toBe(false);
+      expect(page['slowCheck']()).toBe(false);
+      await vi.advanceTimersByTimeAsync(601);
+      expect(page['slowCheck']()).toBe(true);
+      await page['refreshKeys']();
+      expect(page['showKeyWarning']()).toBe(true);
+      expect(page['keyLabel']()).toContain('Retry');
+      await page['resolveNotice']();
+      expect(page['keysReady']()).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(dialog).not.toHaveBeenCalled();
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('rechecks a waiting direct chat promptly without polling a ready chat or opening a dialog', async () => {
+    const { fixture, page, secure } = await setup();
+    const missing = { user: 'bob', fingerprint: null, verified: false, changed: false };
+    const waiting = { ...page['status']()!, peers: [missing] };
+    const ready = { ...waiting, peers: [{ ...missing, fingerprint: 'new' }] };
+    const inspect = vi
+      .spyOn(secure, 'inspect')
+      .mockResolvedValueOnce(waiting as unknown as Awaited<ReturnType<typeof secure.inspect>>)
+      .mockResolvedValue(ready as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+    const dialog = vi.spyOn(page['dialog'], 'open');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      page['pageVisible'].set(true);
+      page['channel'].update((c) => ({ ...c!, kind: 'direct' }));
+      page['status'].set(waiting);
+      fixture.detectChanges();
+      expect(page['keyLabel']()).toContain('open GangGang');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(inspect).toHaveBeenCalledOnce();
+      await page['resolveNotice']();
+      fixture.detectChanges();
+      expect(page['keysReady']()).toBe(true);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(dialog).not.toHaveBeenCalled();
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    'remembers a successful ordinary group confirmation for the identical audience only (partial %s)',
+    async (partial) => {
+      const { page, send } = await setup();
+      const missed = {
+        user: 'bob',
+        fingerprint: partial ? 'key' : null,
+        verified: false,
+        changed: false,
+        needsDevice: partial,
+      };
+      const ready = { user: 'carol', fingerprint: 'key', verified: false, changed: false };
+      const status = { ...page['status']()!, peers: partial ? [missed, ready] : [missed] };
+      page['applyStatus'](status);
+      const ask = vi
+        .spyOn(page['dialog'], 'open')
+        .mockReturnValue({ afterClosed: () => of(true) } as never);
+      async function post() {
+        page['form'].controls.body.setValue('hello');
+        await page.submit();
+      }
+      await post();
+      page['applyStatus']({ ...status, peers: status.peers.map((peer) => ({ ...peer })) });
+      await post();
+      expect(ask).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(page['showKeyWarning']()).toBe(true);
+      expect(page['keyLabel']()).toContain(partial ? 'can’t read' : 'Only you can read');
+      page['setTimer'](60);
+      await post();
+      expect(ask).toHaveBeenCalledTimes(2);
+      page['setTimer'](null);
+      page['applyStatus']({
+        ...status,
+        peers: status.peers.map((peer) => (peer === missed ? { ...peer, user: 'dan' } : peer)),
+      });
+      await post();
+      expect(ask).toHaveBeenCalledTimes(3);
+      page['applyStatus']({ ...status, peers: [{ ...ready, changed: true }] });
+      await post();
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(page['keysReady']()).toBe(false);
+      expect(page['keyLabel']()).toContain('Verify');
+      page['applyStatus'](status);
+      await post();
+      expect(ask).toHaveBeenCalledTimes(4);
+      page['reset']();
+      expect(page['acknowledged']).toBeNull();
+    },
+  );
+
+  it('keeps asking after cancellation or refusal, and never substitutes a broader roster for an existing draft', async () => {
+    const { page, send, encrypt, secure } = await setup();
+    const missing = { user: 'bob', fingerprint: null, verified: false, changed: false };
+    const status = { ...page['status']()!, peers: [missing] };
+    page['applyStatus'](status);
+    const ask = vi
+      .spyOn(page['dialog'], 'open')
+      .mockReturnValue({ afterClosed: () => of(false) } as never);
+    page['form'].controls.body.setValue('private');
+    await page.submit();
+    expect(encrypt).not.toHaveBeenCalled();
+    ask.mockReturnValueOnce({ afterClosed: () => of(true) } as never);
+    send.mockRejectedValueOnce({ code: '42501' });
+    await page.submit();
+    await page.submit();
+    expect(ask).toHaveBeenCalledTimes(3);
+    const joined = { ...status, peers: [{ ...missing, fingerprint: 'bob-key' }] };
+    const inspect = vi
+      .spyOn(secure, 'inspect')
+      .mockResolvedValue(joined as unknown as Awaited<ReturnType<typeof secure.inspect>>);
+    page['chat'].settingsChanges.next('other');
+    expect(inspect).not.toHaveBeenCalled();
+    page['chat'].settingsChanges.next('room');
+    await vi.waitFor(() => expect(page['status']()).toBe(joined));
+    await page.submit();
+    expect(ask).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        data: expect.objectContaining({ title: 'More people can read this draft' }),
+      }),
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(page['form'].controls.body.value).toBe('private');
+  });
+
+  it('marks a compact unencrypted run and its endpoint without repeating encryption labels', async () => {
+    const { page } = await setup();
+    const base = {
+      channel_id: 'room',
+      kind: 'user',
+      sender_id: 'bob',
+      created_at: new Date().toISOString(),
+      body: 'Earlier',
+    } as Message;
+    const sealed = { ...base, payload: { sealed: 'message' } };
+    page['messages'].set([
+      { ...base, id: 'a' },
+      { ...base, id: 'b' },
+      { ...sealed, id: 'c' },
+      { ...sealed, id: 'd' },
+    ]);
+    const rows = page['items']().filter((item) => item.type === 'message');
+    expect(rows.map((item) => item.grouped)).toEqual([false, true, false, true]);
+    expect(rows.filter((item) => item.encryptionBoundary).map((item) => item.msg?.id)).toEqual([
+      'c',
+    ]);
+  });
+
   it('only shows a warning when a group member cannot receive', async () => {
     const { page, send } = await setup();
     const status = page['status']()!;
@@ -1176,7 +1342,7 @@ describe('encrypted chat composer', () => {
     ];
     page['status'].set({ ...status, peers });
     expect(page['keysReady']()).toBe(true);
-    expect(page['keyLabel']()).toContain('1 can’t read');
+    expect(page['keyLabel']()).toContain('1 member can’t read');
     expect(page['keyLabel']()).not.toContain('unverified');
     expect(page['showKeyWarning']()).toBe(true);
     page['form'].controls.body.setValue('group');

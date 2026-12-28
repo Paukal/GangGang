@@ -1,4 +1,4 @@
-import { HistoryUnavailable } from './history.data';
+import { HistoryUnavailable, MessageNotShared } from './history.data';
 import { chatNow } from './chat-clock';
 import {
   ChangeDetectionStrategy,
@@ -98,7 +98,11 @@ import { linkParts } from './chat-text';
           <span dir="auto" translate="no" [class.chat-cemoji-only]="onlyClubEmoji()">@for (part of textParts(); track $index) {@if (part.href) {<a class="chat-link" [href]="part.href" target="_blank" rel="noopener noreferrer" (pointerdown)="$event.stopPropagation()" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">{{ part.text }}</a>} @else if (part.url) {<img class="chat-cemoji" [src]="part.url" [alt]="part.text" [title]="part.text" draggable="false" />} @else {{{ part.text }}}}</span>
         }
       }
-    } @else if (locked()) {
+    } @else if (notShared()) {
+      <small>This message wasn’t shared with you.</small>
+    } @else if (locked() && needsRestore()) {
+      <small>Locked message</small>
+    } @else if (locked() && !openingChat()) {
       <button
         type="button"
         class="chat-mention"
@@ -134,6 +138,8 @@ export class SealedMessage {
   private readonly clubEmoji = inject(ClubEmojiService);
   protected readonly userId = computed(() => this.auth.user()?.id ?? null);
   readonly row = input.required<Message>();
+  readonly openingChat = input(false);
+  readonly needsRestore = input(false);
   readonly keys = output<void>();
   readonly stop = output<void>();
   readonly played = output<void>();
@@ -181,6 +187,7 @@ export class SealedMessage {
   protected readonly failed = signal(false);
   protected readonly locked = signal(false);
   protected readonly pendingHistory = signal(false);
+  protected readonly notShared = signal(false);
   private resume?: () => void;
   retryHistory() {
     this.resume?.();
@@ -195,6 +202,7 @@ export class SealedMessage {
     this.loading.set(false);
     this.failed.set(false);
     this.locked.set(false);
+    this.notShared.set(false);
     this.pendingHistory.set(false);
   }
 
@@ -266,6 +274,7 @@ export class SealedMessage {
           .then((value) => {
             if (!valid()) return;
             this.locked.set(false);
+            this.notShared.set(false);
             this.pendingHistory.set(false);
             this.opened.set({ content: value, user, row, revision, verification });
           })
@@ -273,6 +282,7 @@ export class SealedMessage {
             if (!valid()) return;
             this.resetContent();
             this.locked.set(true);
+            this.notShared.set(error instanceof MessageNotShared);
             if (!(error instanceof HistoryUnavailable) || row.view_once || row.expires_at) return;
             this.pendingHistory.set(true);
             this.resume = attempt;

@@ -291,3 +291,68 @@ it('requires valid saved-code confirmation before showing passkey creation and i
   await dialog['passkey']();
   expect(service.enableHistory).not.toHaveBeenCalled();
 });
+
+it('keeps fingerprints and key management collapsed after a successful passkey backup', async () => {
+  const { fixture, service, dialog } = await setup({
+    ...pendingRecovery,
+    recoveryPending: false,
+    archiveUnlocked: true,
+    peers: [{ user: 'bob', fingerprint: 'bob-print', verified: false, changed: false }],
+  });
+  service.history.status.mockResolvedValue({ credential: 'example' });
+  await dialog['refresh']();
+  fixture.detectChanges();
+  const panel = fixture.nativeElement as HTMLElement;
+  expect(panel.textContent).toContain('Passkey backup is on');
+  expect(panel.querySelector('code')?.closest('details')?.open).toBe(false);
+  const replace = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent.trim() === 'Replace chat key',
+  );
+  expect(replace?.closest('details')?.open).toBe(false);
+  expect(panel.querySelector('[role=alert]')).toBeNull();
+});
+
+it('prioritizes changed chat fingerprints and keeps unavailable members visible', async () => {
+  const { fixture, service } = await setup({
+    ...pendingRecovery,
+    peers: [
+      { user: 'bob', fingerprint: 'bob-print', verified: false, changed: false, needsDevice: true },
+      { user: 'carol', fingerprint: 'carol-print', verified: false, changed: true },
+    ],
+  });
+  const panel = fixture.nativeElement as HTMLElement;
+  expect(panel.querySelector('[role=alert]')?.textContent).toContain('chat key changed');
+  expect(panel.querySelector('p strong')?.textContent).toContain('bob');
+  expect(panel.querySelector('details[open] li strong')?.textContent).toContain('carol');
+  expect(panel.querySelector('details[open] li')?.textContent).toContain('Verify fingerprint');
+  expect(service.verify).not.toHaveBeenCalled();
+});
+
+it('offers one primary passkey restore action and makes manual recovery immediately available without it', async () => {
+  const { fixture, dialog, service } = await setup(
+    { ...unregistered, registered: true, expected: 'current' },
+    false,
+    null,
+  );
+  Object.defineProperty(dialog, 'supported', { value: true, configurable: true });
+  service.history.status.mockResolvedValue({ credential: 'example' });
+  await dialog['refresh']();
+  fixture.detectChanges();
+  const panel = fixture.nativeElement as HTMLElement;
+  expect(panel.querySelector('h2')?.textContent).toContain('Restore chats');
+  expect(panel.textContent).toContain('Restore with a passkey');
+  expect(panel.querySelector('details')?.open).toBe(false);
+  panel.querySelector('summary')?.click();
+  expect(panel.querySelector('input')?.closest('details')?.open).toBe(true);
+  Object.defineProperty(dialog, 'supported', { value: false });
+  await dialog['refresh']();
+  fixture.detectChanges();
+  expect(panel.textContent).not.toContain('Restore with a passkey');
+  expect(panel.querySelector('input')?.closest('details')?.open).toBe(true);
+  Object.defineProperty(dialog, 'supported', { value: true });
+  service.history.status.mockResolvedValue(null);
+  await dialog['refresh']();
+  fixture.detectChanges();
+  expect(panel.querySelector('input')?.closest('details')?.open).toBe(true);
+  expect(panel.textContent).not.toContain('Restore with a passkey');
+});

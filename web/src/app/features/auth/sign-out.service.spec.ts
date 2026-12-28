@@ -1,5 +1,6 @@
 import { Injector, type DestroyableInjector } from '@angular/core';
-import { MatDialog } from '@angular/material/dialog';
+import { TestBed } from '@angular/core/testing';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
@@ -17,10 +18,11 @@ const unsaved = {
   earlierKeys: false,
 };
 const saved = { ...unsaved, recoveryPending: false };
-let fixture: DestroyableInjector;
+let fixture: DestroyableInjector | undefined;
 
 afterEach(() => {
   fixture?.destroy();
+  fixture = undefined;
   vi.restoreAllMocks();
 });
 
@@ -158,3 +160,30 @@ it('warns about unsent legacy messages even without a key and allows review befo
     localStorage.removeItem('gg-outbox:alice');
   }
 });
+
+it.each(['setupPending', 'recoveryPending'] as const)(
+  'prioritizes backing up while %s and keeps deliberate sign-out available',
+  (reason) => {
+    const close = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: MAT_DIALOG_DATA, useValue: { ...saved, [reason]: true } },
+        { provide: MatDialogRef, useValue: { close } },
+      ],
+    });
+    const signOutDialog = TestBed.createComponent(SignOutDialog);
+    signOutDialog.detectChanges();
+    const panel = signOutDialog.nativeElement as HTMLElement;
+    expect(panel.textContent).toContain('permanently lock you out');
+    expect(panel.textContent).toContain('Messages without a backup may become unreadable.');
+    const primary = panel.querySelector<HTMLButtonElement>('button[mat-flat-button]');
+    expect(primary?.textContent.trim()).toBe('Back up chats');
+    primary?.click();
+    expect(close).toHaveBeenCalledWith('save-code');
+    const proceed = [...panel.querySelectorAll('button')].find(
+      (button) => button.textContent.trim() === 'Sign out without saving',
+    );
+    proceed?.click();
+    expect(close).toHaveBeenCalledWith(true);
+  },
+);

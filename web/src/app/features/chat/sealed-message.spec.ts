@@ -5,7 +5,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 import { ChatData, type Message } from './chat.data';
 import { SealedChatService, type Opened } from './sealed-chat.service';
-import { HistoryUnavailable } from './history.data';
+import { HistoryUnavailable, MessageNotShared } from './history.data';
 import { SealedMessage } from './sealed-message';
 
 async function setup(content: Opened) {
@@ -191,4 +191,21 @@ it('does not retry after identity invalidation or teardown', async () => {
   fixture.destroy();
   await vi.advanceTimersByTimeAsync(60000);
   expect(open).toHaveBeenCalledTimes(2);
+});
+
+it('does not present a dead recovery action for an earlier message outside the audience', async () => {
+  const { fixture, open, component } = await setup({ text: 'old', files: [], size: null });
+  open.mockRejectedValueOnce(new MessageNotShared());
+  fixture.componentRef.setInput('row', { id: 'not-mine' } as Message);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(component['notShared']()).toBe(true));
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).toContain('wasn’t shared with you');
+  expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  open.mockRejectedValueOnce(new Error('needs keys'));
+  fixture.componentRef.setInput('row', { id: 'missing-history' } as Message);
+  fixture.detectChanges();
+  await vi.waitFor(() => expect(component['locked']()).toBe(true));
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('button')).not.toBeNull();
 });

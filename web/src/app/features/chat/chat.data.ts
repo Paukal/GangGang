@@ -852,7 +852,7 @@ export class ChatData {
   }
 
   /** Emits when any message in the club is posted or changed (for unread badges). */
-  clubChanges(clubId: string): Observable<void> {
+  clubChanges(clubId: string, onSettings?: (channel: string) => void): Observable<void> {
     return new Observable<void>((subscriber) => {
       const channel = this.supabase
         .channel(`chat-club:${clubId}`)
@@ -864,7 +864,12 @@ export class ChatData {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'chat_channels', filter: `club_id=eq.${clubId}` },
-          () => subscriber.next(),
+          (event) => {
+            // set_channel_access updates this row even when only the selected members change.
+            if (event.eventType === 'UPDATE' && typeof event.new['id'] === 'string')
+              onSettings?.(event.new['id']);
+            subscriber.next();
+          },
         )
         // Reactions: private chat previews can say "Reacted 😂 to your message".
         .on(

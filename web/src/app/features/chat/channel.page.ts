@@ -159,6 +159,7 @@ interface Item {
   msg?: Row;
   /** Same sender as the previous message within 5 minutes: compact layout. */
   grouped?: boolean;
+  encryptionBoundary?: boolean;
 }
 
 interface BodyPart {
@@ -307,19 +308,6 @@ interface BodyPart {
             </p>
           }
         </div>
-        @if (recipient()) {
-          <button
-            mat-icon-button
-            type="button"
-            class="chat-keys-button"
-            (click)="chatKeys()"
-            [disabled]="sealing() || startingKeys()"
-            aria-label="Chat backup and key verification"
-            [title]="keyLabel()"
-          >
-            <mat-icon>key</mat-icon>
-          </button>
-        }
         @if (onlinePeople().length && c.kind !== 'direct') {
           <app-people-row
             [people]="onlinePeople()"
@@ -389,6 +377,17 @@ interface BodyPart {
           </ng-template>
         </mat-menu>
         <mat-menu #channelMenu="matMenu" xPosition="before">
+          @if (recipient()) {
+            <button
+              mat-menu-item
+              type="button"
+              (click)="chatKeys()"
+              [disabled]="sealing() || startingKeys()"
+            >
+              <mat-icon>key</mat-icon>
+              Chat backup and verification
+            </button>
+          }
           <button mat-menu-item type="button" (click)="toggleMute()">
             <mat-icon>{{ muted() ? 'notifications_active' : 'notifications_off' }}</mat-icon>
             {{ muted() ? 'Unmute notifications' : 'Mute notifications' }}
@@ -536,6 +535,9 @@ interface BodyPart {
               <div class="chat-unread-line" role="separator"><span>New messages</span></div>
             } @else {
               @let m = it.msg!;
+              @if (it.encryptionBoundary) {
+                <div class="day" role="separator"><span>End-to-end encrypted</span></div>
+              }
               @if (m.kind === 'system') {
                 <div
                   class="system chat-message-body"
@@ -685,6 +687,8 @@ interface BodyPart {
                           </ng-template>
                           <app-sealed-message
                             [row]="m"
+                            [openingChat]="!status() && !checkFailed()"
+                            [needsRestore]="!!status() && !status()?.unlocked"
                             [class.chat-unwrapped]="m.gift"
                             (keys)="chatKeys()"
                             [rich]="richMessage"
@@ -694,8 +698,8 @@ interface BodyPart {
                             (stop)="stopLive(m)"
                           />
                         } @else {
-                          @if (!isEncryptedText(m.body)) {
-                            <small class="chat-forwarded">Earlier message · Unencrypted</small>
+                          @if (!isEncryptedText(m.body) && !it.grouped) {
+                            <small class="chat-forwarded">Earlier · Unencrypted</small>
                           }
                           @if (m.forwarded) {
                             <span class="chat-forwarded">
@@ -934,11 +938,18 @@ interface BodyPart {
         </section>
       }
 
-      @if (showKeyWarning()) {
+      @if (recipient() && !status() && !checkFailed()) {
+        <div class="opening muted" role="status">
+          @if (slowCheck()) {
+            Opening chat…
+          }
+        </div>
+      } @else if (showKeyWarning()) {
         <button
           mat-button
+          class="chat-notice"
           type="button"
-          (click)="chatKeys()"
+          (click)="resolveNotice()"
           [disabled]="sealing() || startingKeys()"
         >
           {{ keyLabel() }}
@@ -1674,6 +1685,17 @@ interface BodyPart {
       padding-block-start: 16px;
       border-block-start: 1px solid var(--mat-sys-outline-variant);
     }
+    .opening {
+      min-block-size: 52px;
+      display: grid;
+      place-items: center;
+    }
+    .chat-notice {
+      block-size: auto;
+      min-block-size: 44px;
+      overflow-wrap: anywhere;
+      padding-block: 8px;
+    }
     .note {
       text-align: center;
       padding-block-start: 8px;
@@ -1765,25 +1787,56 @@ export class ChannelPage {
     );
   });
   protected readonly startingKeys = signal(false);
-  protected readonly showKeyWarning = computed(
-    () =>
-      this.recipient() && (!this.keysReady() || this.status()?.peers.some((p) => !canReceive(p))),
-  );
-  protected readonly keyLabel = computed(() => {
-    if (this.startingKeys()) return 'Setting up chat encryption…';
+  protected readonly slowCheck = signal(false);
+  protected readonly checkFailed = signal(false);
+  protected readonly showKeyWarning = computed(() => {
     const status = this.status();
-    if (!status) return 'Check chat keys';
-    if (status.setupPending) return 'Finish chat setup · Retry';
-    if (!status.registered) return 'Chat setup incomplete · Check keys';
-    if (!status.unlocked) return 'Restore chats with a passkey or code';
-    if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
-    if (this.channel()?.kind === 'direct' && !this.keysReady()) return 'Waiting for their chat key';
-    const missing = status.peers.filter((p) => !canReceive(p)).length;
-    if (missing && missing === status.peers.length)
-      return 'Only you can read new messages · Chat keys';
-    if (missing) return missing + ' can’t read new messages · Chat keys';
-    return 'End-to-end encrypted · Chat backup and key verification';
+    return (
+      this.recipient() &&
+      (status ? !this.keysReady() || status.peers.some((p) => !canReceive(p)) : this.checkFailed())
+    );
   });
+  protected readonly keyLabel = computed(() => {
+    const status = this.status();
+    if (!status) return 'Couldn’t open chat · Retry';
+    if (status.setupPending || !status.registered) return 'Couldn’t finish chat setup · Retry';
+    if (!status.unlocked) return 'Restore chats on this device';
+    if (status.peers.some((p) => p.changed)) return 'Security key changed · Verify before sending';
+    if (this.channel()?.kind === 'direct' && !this.keysReady())
+      return 'Ask ' + (this.peer()?.name ?? 'the other person') + ' to open GangGang · Retry';
+    const missing = status.peers.filter((p) => !canReceive(p));
+    if (missing.length && missing.length === status.peers.length)
+      return 'Only you can read new messages';
+    if (missing.length) {
+      const first = this.person(missing[0].user);
+      return (
+        (missing.length === 1 && first
+          ? first.name
+          : missing.length + (missing.length === 1 ? ' member' : ' members')) +
+        ' can’t read new messages'
+      );
+    }
+    return '';
+  });
+
+  private readonly waitingForContact = computed(() => {
+    const status = this.status();
+    return (
+      this.channel()?.kind === 'direct' &&
+      !!status?.unlocked &&
+      this.recipient() &&
+      !this.keysReady() &&
+      !status.peers.some((p) => p.changed)
+    );
+  });
+
+  protected async resolveNotice() {
+    const status = this.status();
+    if (!status?.registered || status.setupPending || this.waitingForContact())
+      await this.refreshKeys();
+    else await this.chatKeys();
+  }
+
   /** The message the next one replies to. */
   protected readonly replyingTo = signal<Row | null>(null);
   /** Replied-to messages that aren't loaded (fetched once). */
@@ -1969,6 +2022,8 @@ export class ChannelPage {
     // Close the editor immediately, even when the roster RPC is offline.
     const session = this.chatSession();
     this.status.set(null);
+    this.acknowledged = null;
+    this.checkFailed.set(false);
     ++this.keyRequest;
     const present = await this.secure.hasLocalKeys(user).catch(() => false);
     if (
@@ -1992,6 +2047,7 @@ export class ChannelPage {
   private async refreshKeys(background = false) {
     if (!this.recipient()) return;
     const request = ++this.keyRequest;
+    this.checkFailed.set(false);
     const user = this.composerOwner(),
       channel = this.channelId();
     if (!user || !channel) return;
@@ -2051,7 +2107,7 @@ export class ChannelPage {
             if (shared?.files.length) void this.addFiles(shared.files);
           }
         }
-        this.status.set(keys);
+        this.applyStatus(keys);
       }
     } catch {
       // Polling for a new group member must not erase a usable offline
@@ -2061,8 +2117,11 @@ export class ChannelPage {
         !this.destroyRef.destroyed &&
         request === this.keyRequest &&
         session === this.chatSession()
-      )
+      ) {
+        this.checkFailed.set(true);
+        this.acknowledged = null;
         this.status.set(null);
+      }
     } finally {
       if (request === this.keyRequest && session === this.chatSession())
         this.startingKeys.set(false);
@@ -2074,7 +2133,10 @@ export class ChannelPage {
     if (this.startingKeys() || this.sealing() || navigator.onLine === false) return;
     if (!keys?.registered || keys.setupPending) {
       void this.refreshKeys();
-    } else if (keys.unlocked && keys.peers.some((peer) => !canReceive(peer))) {
+    } else if (
+      this.waitingForContact() ||
+      (keys.unlocked && keys.peers.some((peer) => !canReceive(peer)))
+    ) {
       // A member's first sign-in publishes their identity and then the device keys.
       // Refresh both steps in open groups as well as waiting direct chats.
       void this.refreshKeys(this.keysReady());
@@ -2603,6 +2665,7 @@ export class ChannelPage {
     const out: Item[] = [];
     let day = '';
     let prev: Row | null = null;
+    let previousPlain = false;
     for (const m of this.messages()) {
       if (!this.retained(m)) continue;
       const d = localDate(new Date(m.created_at));
@@ -2611,11 +2674,16 @@ export class ChannelPage {
         prev = null;
         out.push({ type: 'day', key: 'd' + d, label: this.dayLabel(d) });
       }
+      const plain = m.kind === 'user' && !m.deleted_at && !isSealed(m) && !isEncryptedText(m.body);
       const grouped =
         !!prev &&
         prev.kind === 'user' &&
         m.kind === 'user' &&
         prev.sender_id === m.sender_id &&
+        previousPlain === plain &&
+        !prev.deleted_at &&
+        !prev.gift &&
+        !prev.view_once &&
         Date.parse(m.created_at) - Date.parse(prev.created_at) < 5 * 60_000;
       if (m.id === this.unreadFrom()) {
         out.push({ type: 'unread', key: 'unread' });
@@ -2626,7 +2694,9 @@ export class ChannelPage {
         key: m.client_id ?? m.id,
         msg: m,
         grouped: grouped && m.id !== this.unreadFrom(),
+        encryptionBoundary: previousPlain && !m.deleted_at && isSealed(m),
       });
+      if (m.kind === 'user' && !m.deleted_at) previousPlain = plain;
       prev = m;
     }
     return out;
@@ -2635,7 +2705,10 @@ export class ChannelPage {
   protected readonly form = inject(NonNullableFormBuilder).group({ body: [''] });
   private readonly bodySync = this.form.controls.body.valueChanges
     .pipe(takeUntilDestroyed())
-    .subscribe((v) => this.bodyValue.set(v ?? ''));
+    .subscribe((v) => {
+      this.bodyValue.set(v ?? '');
+      if (!v?.trim() && !this.picked().length) this.draftAudience = null;
+    });
 
   private readonly readRequests = new Subject<void>();
   /** Newest updated_at seen, for backfill after reconnecting. */
@@ -2651,6 +2724,38 @@ export class ChannelPage {
   private stickToBottom = true;
 
   constructor() {
+    effect((onCleanup) => {
+      this.slowCheck.set(false);
+      if (!this.recipient() || this.status() || this.checkFailed()) return;
+      const timer = setTimeout(() => this.slowCheck.set(true), 600);
+      onCleanup(() => clearTimeout(timer));
+    });
+    // Give a newly opened DM a few quick chances to notice the other person's
+    // first sign-in. Then fall back to the existing visible-room heartbeat.
+    effect((onCleanup) => {
+      if (!this.waitingForContact() || !this.pageVisible()) return;
+      const delays = [2000, 4000, 7000];
+      let timer: ReturnType<typeof setTimeout>;
+      let active = true;
+      const next = () => {
+        const delay = delays.shift();
+        if (!delay || !active) return;
+        timer = setTimeout(async () => {
+          if (!active || !this.waitingForContact() || !this.pageVisible()) return;
+          if (!this.startingKeys() && navigator.onLine !== false) await this.refreshKeys(true);
+          next();
+        }, delay);
+      };
+      next();
+      onCleanup(() => {
+        active = false;
+        clearTimeout(timer);
+      });
+    });
+    this.chat.settingsChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
+      if (id === this.channelId() && this.status()?.unlocked && this.recipient())
+        void this.refreshKeys(true);
+    });
     // Pins and replies can refer to rows outside the visible message page.
     effect((onCleanup) => {
       const session = this.chatSession();
@@ -2748,6 +2853,7 @@ export class ChannelPage {
         ++this.keyRequest;
         this.startingKeys.set(false);
         this.status.set(null);
+        this.acknowledged = null;
       } else if (removed === session) {
         removed = undefined;
         untracked(() => {
@@ -2931,6 +3037,9 @@ export class ChannelPage {
 
   private reset(): void {
     this.openedSession = null;
+    this.acknowledged = null;
+    this.draftAudience = null;
+    this.checkFailed.set(false);
     this.startingKeys.set(false);
     this.pendingShare = null;
     this.reviewed.set(null);
@@ -3575,27 +3684,103 @@ export class ChannelPage {
       .map((p) => p.user);
   }
 
+  // The acknowledgment belongs only to this open conversation and exact audience.
+  // Never reuse it for another device state, action, or queued resend.
+  private acknowledged: KeyStatus | null = null;
+  private draftAudience: KeyStatus | null = null;
+
+  private sameAudience(previous: KeyStatus | null, current: KeyStatus | null): boolean {
+    return (
+      !!previous &&
+      !!current &&
+      current.expected === previous.expected &&
+      current.fingerprint === previous.fingerprint &&
+      current.unlocked === previous.unlocked &&
+      current.registered === previous.registered &&
+      current.setupPending === previous.setupPending &&
+      current.peers.length === previous.peers.length &&
+      previous.peers.every((peer, i) => {
+        const next = current.peers[i];
+        return (
+          next.user === peer.user &&
+          next.fingerprint === peer.fingerprint &&
+          next.verified === peer.verified &&
+          next.changed === peer.changed &&
+          next.needsDevice === peer.needsDevice
+        );
+      })
+    );
+  }
+
+  private applyStatus(next: KeyStatus) {
+    const previous = this.status();
+    if (!this.sameAudience(previous, next)) {
+      this.acknowledged = null;
+      if (
+        previous?.unlocked &&
+        this.channel()?.kind !== 'direct' &&
+        (this.bodyValue().trim() || this.picked().length || this.voice.active() || this.preparing())
+      )
+        this.draftAudience ??= previous;
+    }
+    this.status.set(next);
+  }
+
   async submit(): Promise<void> {
-    if (!this.canPost()) return;
     const status = this.status();
-    if (!status) return;
+    if (!status || !this.canSubmit()) return;
+    const session = this.chatSession();
+    const revision = this.secure.revision();
+    const reviewed = this.reviewed();
+    const simpleText = !reviewed && !this.timer() && !this.replyingTo() && !this.picked().length;
     const missing = status.peers.filter((p) => !canReceive(p)).length;
-    if (missing && (missing === status.peers.length || status.peers.some((p) => p.needsDevice))) {
-      if (!this.canSubmit() || this.channel()?.kind === 'direct') return;
-      const session = this.chatSession();
+    const onlyMe = missing > 0 && missing === status.peers.length;
+    const warn = onlyMe || status.peers.some((p) => p.needsDevice);
+    const previous = this.draftAudience;
+    const added = previous
+      ? status.peers.filter(
+          (peer) =>
+            canReceive(peer) &&
+            !previous.peers.some(
+              (old) =>
+                old.user === peer.user && canReceive(old) && old.fingerprint === peer.fingerprint,
+            ),
+        )
+      : [];
+    const ask = warn && (!simpleText || !this.sameAudience(this.acknowledged, status));
+    if (ask || added.length) {
+      const joined = added.map((p) => this.person(p.user)?.name);
+      const gained =
+        joined.length && joined.length <= 3 && joined.every(Boolean)
+          ? joined.join(', ')
+          : added.length + (added.length === 1 ? ' more person' : ' more people');
       const confirmed = await confirmAction(this.dialog, {
-        title: 'Post to the group?',
-        message:
-          missing === status.peers.length
-            ? 'Only you can read this message. Other members can see that you posted and may get an alert. Setting up a key later won’t let them read it.'
-            : missing +
-              ' members don’t have a device ready and won’t be able to read this message later.',
+        title: added.length ? 'More people can read this draft' : 'Post to the group?',
+        message: [
+          added.length ? gained + ' will also receive this message.' : '',
+          onlyMe
+            ? 'Only you can read this message. Other members can see that you posted and may get an alert. They won’t be able to read it later.'
+            : missing
+              ? missing +
+                (missing === 1 ? ' member won’t' : ' members won’t') +
+                ' be able to read this message, even later.'
+              : '',
+          ask && simpleText ? 'We’ll ask again if the readers change or you reopen this chat.' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         confirmLabel: 'Post to group',
       });
-      if (!confirmed || session !== this.chatSession() || !this.composerOwner()) return;
+      if (
+        !confirmed ||
+        session !== this.chatSession() ||
+        revision !== this.secure.revision() ||
+        !this.composerOwner() ||
+        this.reviewed() !== reviewed
+      )
+        return;
     }
-    const reviewed = this.reviewed();
-    if (!reviewed) return this.submitCurrent(null, status);
+    if (!reviewed) return this.submitCurrent(null, status, ask && simpleText);
     if (this.sealing()) return;
     await this.withReviewLock(reviewed, () => this.submitCurrent(reviewed, status));
   }
@@ -3635,23 +3820,16 @@ export class ChannelPage {
     return false;
   }
 
-  private async submitCurrent(reviewed: Row | null, status: KeyStatus): Promise<void> {
-    const current = this.status();
-    // Closing Chat keys can refresh the very same roster during confirmation.
-    // Keep the approved snapshot, but stop if anyone's key or membership changed.
-    if (
-      status !== current &&
-      (!current ||
-        current.expected !== status.expected ||
-        current.peers.length !== status.peers.length ||
-        status.peers.some(
-          (peer, i) =>
-            current.peers[i].user !== peer.user ||
-            current.peers[i].fingerprint !== peer.fingerprint ||
-            current.peers[i].needsDevice !== peer.needsDevice,
-        ))
-    ) {
-      this.notify.error(null, 'Chat keys changed. Review the recipients before sending again.');
+  private async submitCurrent(
+    reviewed: Row | null,
+    status: KeyStatus,
+    remember = false,
+  ): Promise<void> {
+    const revision = this.secure.revision();
+    // Closing backup settings can refresh the very same roster during confirmation.
+    // Send only to the exact audience the author reviewed.
+    if (!this.sameAudience(status, this.status())) {
+      this.notify.error(null, 'Who can read this message changed. Review it and tap Send again.');
       return;
     }
     const picked = this.picked();
@@ -3743,8 +3921,13 @@ export class ChannelPage {
         pending: true,
         draftCiphertext,
       };
-      if (active() && !this.canPost()) {
+      if (active() && (!this.canPost() || !this.sameAudience(status, this.status()))) {
         this.secure.releaseUploads(draft);
+        if (this.canPost())
+          this.notify.error(
+            null,
+            'Who can read this message changed. Review it and tap Send again.',
+          );
         return;
       }
       // Reserve the flags so blocking a queued row cannot increase its
@@ -3798,6 +3981,15 @@ export class ChannelPage {
         await this.secure.clearSubmittedDraft(me, channel.id, draftCiphertext);
       if (reviewed && !stored) this.forgetLocal(reviewed, active());
       if (!active()) return;
+      if (
+        remember &&
+        result === 'sent' &&
+        revision === this.secure.revision() &&
+        this.canPost() &&
+        this.sameAudience(status, this.status())
+      )
+        this.acknowledged = status;
+      this.draftAudience = null;
       if (reviewed) this.timer.set(this.previousTimer);
       this.reviewed.set(null);
       // A disappearing photo carries no caption. Preserve any text for the next send.
@@ -3811,17 +4003,20 @@ export class ChannelPage {
       afterNextRender(() => this.autosize(), { injector: this.injector });
     } catch (e) {
       const code = (e as { code?: string })?.code;
-      if (active() && (code === 'P7502' || code === 'P7505')) void this.refreshKeys();
+      if (active() && (code === 'P7502' || code === 'P7505')) {
+        this.acknowledged = null;
+        void this.refreshKeys();
+      }
       if (active())
         this.notify.error(
           null,
           code === 'P7502'
-            ? 'Recipients changed. Check chat keys before sending again.'
+            ? 'Who can read this message changed. Review it before sending again.'
             : code === 'P7505'
-              ? 'A member needs to reopen GG on a device with chat keys. Your message is still here.'
+              ? 'A member needs to reopen GangGang. Your draft is still here.'
               : code === 'P7507'
                 ? 'Too many unfinished sends. Your message is still here. Try again later.'
-                : 'Message not sent. Check your connection and chat keys.',
+                : 'Message not sent. Check your connection and try again.',
         );
     } finally {
       if (active()) this.sealing.set(false);
@@ -3952,11 +4147,14 @@ export class ChannelPage {
         if (!(await stillQueued()) && !unreadable) return 'rejected';
       }
       if (active()) {
-        if (recipientsChanged) void this.refreshKeys();
+        if (recipientsChanged) {
+          this.acknowledged = null;
+          void this.refreshKeys();
+        }
         this.notify.error(
           null,
           recipientsChanged
-            ? 'Recipients changed. Check chat keys before sending again.'
+            ? 'Who can read this message changed. Review it before sending again.'
             : expired
               ? firstAttempt
                 ? 'Message not sent. The send window expired.'
@@ -5591,7 +5789,7 @@ export class ChannelPage {
     if (!saved) return;
     this.channel.set(saved);
     void this.loadReaders(saved);
-    await this.chat.refresh();
+    await Promise.all([this.chat.refresh(), this.refreshKeys(true)]);
   }
 
   async toggleArchive(): Promise<void> {

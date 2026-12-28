@@ -1,4 +1,4 @@
-import { ChatHistoryData, HistoryUnavailable } from './history.data';
+import { ChatHistoryData, HistoryUnavailable, MessageNotShared } from './history.data';
 import type { HistoryBackup, PasskeyResult } from './history.crypto';
 import type { HistoryAccess } from './delivery.crypto';
 import { DeliveryService } from './delivery.service';
@@ -1589,6 +1589,7 @@ export class SealedChatService {
           };
           break verification;
         } catch (error) {
+          if (error instanceof MessageNotShared) throw error;
           if (error instanceof HistoryUnavailable) pendingHistory = true;
           /* Try the next locally verified historical key. */
         }

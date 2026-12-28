@@ -22,31 +22,28 @@ import { NotificationService } from '../notifications/notification.service';
           Restore backed-up chats with your passkey or saved recovery code. Wait for earlier
           messages to finish backing up before signing out.
         </p>
-      } @else {
+      } @else if (!data.recoveryPending && !data.setupPending) {
+        <p>You’ll need a linked passkey or saved recovery code to reopen chats on this browser.</p>
+      }
+      @if (data.recoveryPending || data.setupPending) {
         <p>
-          You’ll need your linked passkey or saved recovery code to reopen encrypted chats on this
-          browser.
+          Your recovery code is still unsaved here. If no other device has your chat key, signing
+          out without saving could permanently lock you out of your encrypted chats.
         </p>
       }
       <p>Messages without a backup may become unreadable.</p>
       @if (data.earlierKeys) {
         <p>Restoring your current key cannot restore earlier keys or the messages they protect.</p>
       }
-      @if (data.recoveryPending || data.setupPending) {
-        <p>
-          Your recovery code is still unsaved here. If you remove this copy and have no other device
-          with the key, you could permanently lose access to your encrypted chats.
-        </p>
-      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
       @if (data.recoveryPending || data.setupPending) {
-        <button mat-button [mat-dialog-close]="'save-code'">Save recovery code</button>
+        <button mat-button [mat-dialog-close]="true">Sign out without saving</button>
+        <button mat-flat-button [mat-dialog-close]="'save-code'">Back up chats</button>
+      } @else {
+        <button mat-flat-button [mat-dialog-close]="true">Sign out</button>
       }
-      <button mat-flat-button [mat-dialog-close]="true">
-        {{ data.recoveryPending || data.setupPending ? 'Sign out without saving' : 'Sign out' }}
-      </button>
     </mat-dialog-actions>
   `,
 })

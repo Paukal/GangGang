@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import { Subscription, debounceTime } from 'rxjs';
+import { Subject, Subscription, debounceTime } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ClubService } from '../../core/club.service';
 import { ChatData, type ChannelOverview } from './chat.data';
@@ -27,6 +27,7 @@ export class ChatService {
   readonly error = computed(() => this.currentOverview()?.error ?? false);
   /** Channel the user is looking at: its new messages don't count as unread. */
   readonly openChannelId = signal<string | null>(null);
+  readonly settingsChanges = new Subject<string>();
   readonly unreadTotal = computed(() =>
     (this.channels() ?? [])
       .filter(
@@ -50,7 +51,14 @@ export class ChatService {
       this.openChannelId.set(null);
       if (!clubId) return;
       this.sub = this.data
-        .clubChanges(clubId)
+        .clubChanges(clubId, (id) => {
+          if (
+            generation === this.auth.generation() &&
+            clubId === this.club.clubId() &&
+            this.club.hasAccess()
+          )
+            this.settingsChanges.next(id);
+        })
         .pipe(debounceTime(500))
         .subscribe(() => {
           if (generation === this.auth.generation()) void this.refresh();

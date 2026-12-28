@@ -29,7 +29,12 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { hasLegacyOutbox } from './chat-storage';
-import { RecoveryKeyChanged, SealedChatService, type KeyStatus } from './sealed-chat.service';
+import {
+  canReceive,
+  RecoveryKeyChanged,
+  SealedChatService,
+  type KeyStatus,
+} from './sealed-chat.service';
 
 export interface ChatKeysData {
   user: string;
@@ -52,11 +57,7 @@ export interface ChatKeysData {
   template: `
     <h2 mat-dialog-title>
       {{
-        data.channel
-          ? 'Chat keys'
-          : status()?.registered && !status()?.unlocked
-            ? 'Restore chats'
-            : 'Chat backup'
+        needsRestore() ? 'Restore chats' : data.channel ? 'Encrypted chat backup' : 'Chat backup'
       }}
     </h2>
     <mat-dialog-content translate="no">
@@ -86,14 +87,27 @@ export interface ChatKeysData {
           </button>
         </div>
       } @else if (status(); as keys) {
+        @if (keys.unlocked && changedKeys()) {
+          <p role="alert">
+            A member’s chat key changed. Compare fingerprints below before sending again.
+          </p>
+        }
+        @if (keys.unlocked && unavailable().length) {
+          <p>
+            @if (unavailable().length > 3) {
+              <strong>{{ unavailable().length }} members can’t read new messages.</strong>
+            } @else {
+              <strong>{{ unavailableNames() }}</strong>
+              can’t read new messages.
+            }
+            Ask them to open GangGang on a device with access to their chats.
+          </p>
+        }
         @if (keys.registered && !keys.setupPending) {
-          @if (data.channel) {
-            <h3>Encrypted chat backup</h3>
-          }
           @if (backup() === undefined) {
             <p>Backup status unavailable. Refresh to try again.</p>
           } @else if (backup() && keys.archiveUnlocked) {
-            <p>Passkey backup is on. Use your passkey or saved code to restore chats.</p>
+            <p>Passkey backup is on. Restore chats with your passkey or saved recovery code.</p>
             @if (progress(); as state) {
               @switch (state) {
                 @case ('saving') {
@@ -119,8 +133,8 @@ export interface ChatKeysData {
               </button>
             }
           } @else if (backup()) {
-            <p>Unlock eligible history with the passkey you used for GangGang.</p>
             @if (supported) {
+              <p>Use your GangGang passkey to restore backed-up messages on this device.</p>
               <button mat-flat-button type="button" [disabled]="busy()" (click)="passkey()">
                 Restore with a passkey
               </button>
@@ -129,9 +143,8 @@ export interface ChatKeysData {
             }
           } @else if (keys.unlocked) {
             <p>
-              Use a passkey to restore chats on another device. This makes eligible messages
-              recoverable with your passkey or saved code. Timed messages, locations and
-              disappearing photos stay out.
+              Back up chats so you can restore them on another device with your passkey or saved
+              recovery code. Timed messages, locations and disappearing photos stay out.
             </p>
             @if (supported) {
               @if (!keys.recoveryPending) {
@@ -168,54 +181,37 @@ export interface ChatKeysData {
             }
           }
         }
-        @if (keys.unlocked) {
-          @if (keys.recoveryPending) {
+        @if (keys.unlocked && keys.recoveryPending) {
+          @if (revealedCode(); as code) {
             <h3>Recovery code</h3>
             <p>
-              Keep a private copy in a password manager in case you lose access to your passkey or
-              this browser.
+              Save this code in a password manager in case you lose access to your passkey or this
+              browser. Never share it.
             </p>
-            @if (revealedCode(); as code) {
-              <p>Keep your recovery code private.</p>
-              <code>{{ code }}</code>
-              <mat-checkbox
-                [checked]="recoverySaved()"
-                (change)="recoverySaved.set($event.checked)"
-                [disabled]="busy()"
-              >
-                I saved my recovery code
-              </mat-checkbox>
-              <div class="actions">
-                <button mat-button type="button" (click)="hideRecovery()" [disabled]="busy()">
-                  Hide code
-                </button>
-                <button
-                  mat-flat-button
-                  type="button"
-                  (click)="finishRecovery()"
-                  [disabled]="busy() || !recoverySaved()"
-                >
-                  Done
-                </button>
-              </div>
-            } @else {
-              <button mat-button type="button" (click)="showRecovery()" [disabled]="busy()">
-                Show recovery code
-              </button>
-            }
-          }
-          @if (data.channel) {
-            @if (keys.fingerprint; as fingerprint) {
-              <h3>Your fingerprint</h3>
-              <code>{{ fingerprint }}</code>
-            }
-            <button
-              mat-button
-              type="button"
-              (click)="prepareKey(true)"
-              [disabled]="busy() || !!revealedCode()"
+            <code>{{ code }}</code>
+            <mat-checkbox
+              [checked]="recoverySaved()"
+              (change)="recoverySaved.set($event.checked)"
+              [disabled]="busy()"
             >
-              Replace chat key
+              I saved my recovery code
+            </mat-checkbox>
+            <div class="actions">
+              <button mat-button type="button" (click)="hideRecovery()" [disabled]="busy()">
+                Hide code
+              </button>
+              <button
+                mat-flat-button
+                type="button"
+                (click)="finishRecovery()"
+                [disabled]="busy() || !recoverySaved()"
+              >
+                Done
+              </button>
+            </div>
+          } @else {
+            <button mat-button type="button" (click)="showRecovery()" [disabled]="busy()">
+              Show recovery code
             </button>
           }
         }
@@ -225,41 +221,43 @@ export interface ChatKeysData {
             Your key is saved on this browser. Refresh when you’re online to confirm setup and save
             your recovery code.
           </p>
-        } @else if (keys.registered && (!keys.unlocked || (backup() && !keys.archiveUnlocked))) {
-          <h3>
-            {{ backup() ? 'Or use your recovery code' : 'Restore your chat key on this device' }}
-          </h3>
-          <p>
-            Enter the code you saved when you set up your chat key. Messages without a backup stay
-            on the devices that received them.
-          </p>
-          <form [formGroup]="restoreForm" (ngSubmit)="restoreKey()">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>Recovery code</mat-label>
-              <input
-                matInput
-                type="password"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                formControlName="code"
-                [readonly]="busy()"
-              />
-            </mat-form-field>
-            <div class="actions">
-              <button
-                mat-flat-button
-                type="submit"
-                [disabled]="busy() || !recoveryCode.value.trim()"
-              >
-                Restore chat key
-              </button>
-            </div>
-          </form>
-          <p>
-            Lost your code? Replace the key on a device that still has it. Signing in alone cannot
-            replace a key.
-          </p>
+        } @else if (needsRestore()) {
+          <details [open]="!backup() || !supported">
+            <summary>
+              {{ backup() && supported ? 'Use recovery code instead' : 'Use your recovery code' }}
+            </summary>
+            <p>
+              Enter the code you saved when you set up your chat key. Messages without a backup stay
+              on the devices that received them.
+            </p>
+            <form [formGroup]="restoreForm" (ngSubmit)="restoreKey()">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Recovery code</mat-label>
+                <input
+                  matInput
+                  type="password"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  formControlName="code"
+                  [readonly]="busy()"
+                />
+              </mat-form-field>
+              <div class="actions">
+                <button
+                  mat-flat-button
+                  type="submit"
+                  [disabled]="busy() || !recoveryCode.value.trim()"
+                >
+                  Restore chat key
+                </button>
+              </div>
+            </form>
+            <p>
+              Lost your code? Replace the key on a device that still has it. Signing in alone cannot
+              replace a key.
+            </p>
+          </details>
         } @else if (!keys.registered && data.channel) {
           <p>Set up a chat key for your account.</p>
           <button mat-flat-button type="button" (click)="prepareKey(false)" [disabled]="busy()">
@@ -269,33 +267,35 @@ export interface ChatKeysData {
           <p>Chat setup runs automatically. Stay online and refresh in a moment.</p>
         }
 
-        @if (keys.peers.length) {
-          <h3>Chat members</h3>
-          @if (keys.unlocked) {
+        @if (data.channel && keys.unlocked && (keys.fingerprint || keys.peers.length)) {
+          <details [open]="changedKeys()">
+            <summary>Verify chat members</summary>
             <p>
-              You can send before verifying. Compare fingerprints outside GangGang to confirm who
-              owns each key. Verification covers all chats on this browser. Check any changed key
-              before sending again.
+              Compare fingerprints outside GangGang to confirm who owns each key. Verification
+              covers all chats on this browser.
+              @if (!changedKeys()) {
+                You can send without verifying unless a key changes.
+              }
             </p>
-          }
-          <ul class="peers">
-            @for (peer of keys.peers; track peer.user) {
-              <li>
-                <strong>{{ data.nameOf?.(peer.user) }}</strong>
-                @if (peer.needsDevice) {
-                  <p class="peer-state">
-                    Needs to reopen GG with chat keys · Can’t read new messages
-                  </p>
-                }
-                @if (peer.fingerprint; as fingerprint) {
-                  <code>{{ fingerprint }}</code>
-                  @if (peer.verified && !peer.changed) {
-                    <p class="peer-state">Verified</p>
-                  } @else {
-                    <p class="peer-state">
-                      {{ peer.changed ? 'Key changed · Verify before sending' : 'Unverified' }}
-                    </p>
-                    @if (keys.unlocked) {
+            @if (keys.fingerprint; as fingerprint) {
+              <h3>Your fingerprint</h3>
+              <code>{{ fingerprint }}</code>
+            }
+            <ul class="peers">
+              @for (peer of members(); track peer.user) {
+                <li>
+                  <strong>{{ data.nameOf?.(peer.user) }}</strong>
+                  @if (peer.needsDevice) {
+                    <p class="peer-state">Needs to reopen GangGang · Can’t read new messages</p>
+                  }
+                  @if (peer.fingerprint; as fingerprint) {
+                    <code>{{ fingerprint }}</code>
+                    @if (peer.verified && !peer.changed) {
+                      <p class="peer-state">Verified</p>
+                    } @else {
+                      <p class="peer-state">
+                        {{ peer.changed ? 'Key changed · Verify before sending' : 'Unverified' }}
+                      </p>
                       @if (checking() === peer) {
                         <div class="actions">
                           <button
@@ -326,26 +326,41 @@ export interface ChatKeysData {
                         </button>
                       }
                     }
+                  } @else {
+                    <p class="peer-state">No key yet · Can’t read new messages</p>
                   }
-                } @else {
-                  <p class="peer-state">No key yet · Can’t read new messages</p>
-                }
-              </li>
-            }
-          </ul>
+                </li>
+              }
+            </ul>
+          </details>
         }
       } @else if (busy()) {
-        <p role="status">Loading chat keys…</p>
+        <p role="status">Loading…</p>
       }
-      @if (hasLocalKeys() && !prepared()) {
-        <button
-          mat-button
-          type="button"
-          (click)="forgetKey()"
-          [disabled]="busy() || !!revealedCode()"
-        >
-          Forget keys on this device
-        </button>
+      @if (data.channel && !prepared() && (hasLocalKeys() || status()?.unlocked)) {
+        <details>
+          <summary>Manage chat keys</summary>
+          @if (status()?.unlocked) {
+            <button
+              mat-button
+              type="button"
+              (click)="prepareKey(true)"
+              [disabled]="busy() || !!revealedCode()"
+            >
+              Replace chat key
+            </button>
+          }
+          @if (hasLocalKeys()) {
+            <button
+              mat-button
+              type="button"
+              (click)="forgetKey()"
+              [disabled]="busy() || !!revealedCode()"
+            >
+              Forget keys on this device
+            </button>
+          }
+        </details>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -361,6 +376,7 @@ export interface ChatKeysData {
       font: var(--mat-sys-title-small);
     }
     p {
+      overflow-wrap: anywhere;
       margin-block: 8px;
     }
     mat-form-field {
@@ -376,6 +392,16 @@ export interface ChatKeysData {
       color: var(--mat-sys-on-surface);
       overflow-wrap: anywhere;
       user-select: all;
+    }
+    details {
+      margin-block-start: 12px;
+      border-block-start: 1px solid var(--mat-sys-outline-variant);
+    }
+    summary {
+      cursor: pointer;
+      padding-block: 12px;
+      color: var(--mat-sys-primary);
+      font: var(--mat-sys-label-large);
     }
     .actions {
       display: flex;
@@ -464,6 +490,30 @@ export class ChatKeysDialog {
   }
 
   protected readonly status = signal<KeyStatus | null>(null);
+  protected readonly needsRestore = computed(() => {
+    const keys = this.status();
+    return (
+      !!keys?.registered &&
+      !keys.setupPending &&
+      (!keys.unlocked || (!!this.backup() && !keys.archiveUnlocked))
+    );
+  });
+  protected readonly changedKeys = computed(
+    () => !!this.status()?.peers.some((peer) => peer.changed),
+  );
+  protected readonly unavailable = computed(
+    () => this.status()?.peers.filter((peer) => !canReceive(peer)) ?? [],
+  );
+  protected readonly unavailableNames = computed(() =>
+    this.unavailable()
+      .map((peer) => this.data.nameOf?.(peer.user))
+      .join(', '),
+  );
+  protected readonly members = computed(() => {
+    const peers = this.status()?.peers ?? [];
+    if (!this.changedKeys()) return peers;
+    return [...peers.filter((peer) => peer.changed), ...peers.filter((peer) => !peer.changed)];
+  });
   protected readonly hasLocalKeys = signal(false);
   protected readonly busy = signal(false);
   protected readonly error = signal('');

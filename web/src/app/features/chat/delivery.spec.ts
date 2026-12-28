@@ -1,3 +1,4 @@
+import { MessageNotShared } from './history.data';
 // @vitest-environment node
 import { Injector, type DestroyableInjector } from '@angular/core';
 import { decodeProtectedHeader } from 'jose';
@@ -628,3 +629,17 @@ it.each(['account', 'forget', 'dialog'])(
     expect((await service.inspectRecovery(user)).archiveUnlocked).toBe(false);
   },
 );
+
+it('recognizes an omitted recipient only after validating the sender signature', async () => {
+  const { a, b, recipients, open } = await pair();
+  const omitted = await sealDelivery(
+    a,
+    recipients.filter((r) => r.user === user),
+    binding,
+    content,
+  );
+  await expect(open(omitted)).rejects.toBeInstanceOf(MessageNotShared);
+  await expect(
+    openDelivery(b.identity, peer, b.identity.keys, binding, omitted, deliveryVault),
+  ).rejects.not.toBeInstanceOf(MessageNotShared);
+});
