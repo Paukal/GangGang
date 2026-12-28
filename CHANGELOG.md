@@ -7,6 +7,8 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.7.1 · 2026-12-28
+
 ## 8.7.0 · 2026-12-28
 
 - New: gamble surprises 🎲. After picking a photo, tap "🎲 Gamble", write a question with a red and a black answer, and mark the right one. Others bet 1-20 points (never more than they have) before the photo opens: guess right and win your bet, guess wrong and lose it. You get +1 for every wrong guess and −1 for every right one. Tap "see bets" on your gamble to see who bet what.

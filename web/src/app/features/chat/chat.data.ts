@@ -612,10 +612,11 @@ export class ChatData {
     channelId: string,
     limit: number,
     before?: string,
+    me?: string,
   ): Promise<{ created_at: string; photos: ChatPhoto[] }[]> {
     let q = this.supabase
       .from('chat_messages')
-      .select('created_at, photos')
+      .select('id, sender_id, gift, created_at, photos')
       .eq('channel_id', channelId)
       .is('deleted_at', null)
       .eq('view_once', false)
@@ -625,7 +626,27 @@ export class ChatData {
     if (before) q = q.lt('created_at', before);
     const { data, error } = await q;
     if (error) throw error;
-    return (data ?? []).map((m) => ({ created_at: m.created_at, photos: photosOf(m) }));
+    const rows = data ?? [];
+    // Gamble surprises stay out until you've bet on them (or opened them for free).
+    const giftIds = rows.filter((m) => m.gift && m.sender_id !== me).map((m) => m.id);
+    let locked = new Set<string>();
+    if (giftIds.length && me) {
+      const [gambles, bets, opens] = await Promise.all([
+        this.gambles(giftIds),
+        this.myBets(giftIds, me),
+        this.myFreeOpens(giftIds, me),
+      ]);
+      locked = new Set(
+        [...gambles.values()]
+          .filter((g) => g.created_by !== me && !bets.has(g.message_id) && !opens.has(g.message_id))
+          .map((g) => g.message_id),
+      );
+    }
+    // Locked rows stay (empty) so paging by created_at still works.
+    return rows.map((m) => ({
+      created_at: m.created_at,
+      photos: locked.has(m.id) ? [] : photosOf(m),
+    }));
   }
 
   private readonly photoUrls = new Map<string, { url: Promise<string | null>; expires: number }>();
@@ -720,6 +741,24 @@ export class ChatData {
     if (error) throw error;
     for (const b of data) out.set(b.message_id, b);
     return out;
+  }
+
+  /** Gambles I opened for free (with 0 points to bet). */
+  async myFreeOpens(ids: string[], me: string): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const { data, error } = await this.supabase
+      .from('chat_gamble_opens')
+      .select('message_id')
+      .in('message_id', ids)
+      .eq('user_id', me);
+    if (error) throw error;
+    return new Set(data.map((o) => o.message_id));
+  }
+
+  /** Opens a gamble without betting; the server allows it only with 0 points. */
+  async openGambleFree(id: string): Promise<void> {
+    const { error } = await this.supabase.rpc('open_gamble_free', { p_message_id: id });
+    if (error) throw error;
   }
 
   /** Everyone's bets on a gamble (only works for whoever set it). */

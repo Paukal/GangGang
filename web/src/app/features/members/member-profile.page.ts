@@ -38,16 +38,16 @@ import { openOutViewer } from '../out/out-viewer.dialog';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { EmojiText } from '../emoji/emoji-text';
 import { MemberTitles } from '../scores/member-titles';
+import { TopEmojis } from './top-emojis';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatMenuModule,
     MatSlideToggleModule,
     MatCheckboxModule,
-    EmojiText,
     MemberTitles,
+    TopEmojis,
     PhotoStats,
     FormsModule,
     RouterLink,
@@ -122,17 +122,7 @@ import { MemberTitles } from '../scores/member-titles';
               [version]="photoVersion()"
               (opened)="openPhoto(true)"
             />
-            @if (topEmojis().length) {
-              <p class="top-emojis" aria-label="Most used emojis">
-                <span class="muted">Most used</span>
-                @for (e of topEmojis(); track e.emoji) {
-                  <span class="top-emoji">
-                    <app-emoji-text [value]="e.emoji" />
-                    <span class="muted">{{ e.uses }}</span>
-                  </span>
-                }
-              </p>
-            }
+            <app-top-emojis [userId]="m.user_id" />
             <p class="badges">
               @if (m.role === 'admin') {
                 <span class="badge">Administrator</span>
@@ -345,22 +335,6 @@ import { MemberTitles } from '../scores/member-titles';
     .gamble-rule button {
       align-self: flex-start;
     }
-    .top-emojis {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      margin: 4px 0 0;
-    }
-    .top-emoji {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      font-size: 1.25rem;
-    }
-    .top-emoji .muted {
-      font: var(--mat-sys-label-medium);
-    }
     .back {
       align-self: flex-start;
       margin-inline-start: -12px;
@@ -479,7 +453,6 @@ export class MemberProfilePage {
   protected readonly gambleValid = computed(
     () => !!this.gambleQuestion().trim() && !!this.gambleA().trim() && !!this.gambleB().trim(),
   );
-  protected readonly topEmojis = signal<{ emoji: string; uses: number }[]>([]);
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
 
@@ -684,12 +657,6 @@ export class MemberProfilePage {
         void this.data.giftPhotos(clubId, m.user_id).then(
           (rule) => this.applyRule(rule),
           (e) => console.warn('Could not load the surprises setting', e),
-        );
-      this.topEmojis.set([]);
-      if (m)
-        void this.data.topEmojis(clubId, m.user_id).then(
-          (list) => this.topEmojis.set(list),
-          (e) => console.warn('Could not load top emojis', e),
         );
       this.notFound.set(!m);
       const photo = untracked(() => this.photo());

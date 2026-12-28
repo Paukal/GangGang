@@ -13,6 +13,7 @@ import { CallService } from '../calls/call.service';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 import { MembersData } from '../members/members.data';
 import { PollsData } from '../polls/polls.data';
+import { ScoresData } from '../scores/scores.data';
 import { ChannelPage } from './channel.page';
 import { ChatData, ChatRetryExpired } from './chat.data';
 import { ChatService } from './chat.service';
@@ -56,6 +57,7 @@ async function setup() {
   TestBed.configureTestingModule({
     providers: [
       { provide: RotationData, useValue: {} },
+      { provide: ScoresData, useValue: { forClub: async () => [] } },
       { provide: NotifyService, useValue: { success: vi.fn(), error: vi.fn() } },
       { provide: LiveLocationService, useValue: { start } },
       { provide: AuthService, useValue: { user } },

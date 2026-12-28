@@ -686,7 +686,11 @@ import { RotationData } from '../rotation/rotation.data';
                               </span>
                             </div>
                           } @else if (
-                            m.view_once || (m.gift && !unwrapped().has(m.id) && !myBets().has(m.id))
+                            m.view_once ||
+                            (m.gift &&
+                              !unwrapped().has(m.id) &&
+                              !myBets().has(m.id) &&
+                              !freeOpened().has(m.id))
                           ) {
                             <!-- Disappearing photos look just like surprises until opened. -->
                             <button
@@ -1700,6 +1704,8 @@ export class ChannelPage {
   /** Gamble surprises in this chat, and my bets on them. */
   protected readonly gambles = signal<ReadonlyMap<string, Gamble>>(new Map());
   protected readonly myBets = signal<ReadonlyMap<string, GambleBet>>(new Map());
+  /** Gambles I opened for free (0 points to bet). */
+  protected readonly freeOpened = signal<ReadonlySet<string>>(new Set());
   /** Gamble questions for photos still being sent (by client id). */
   private readonly pendingGambles = new Map<string, GambleSetup>();
   protected readonly hiddenSeconds = HIDDEN_SECONDS;
@@ -2451,6 +2457,7 @@ export class ChannelPage {
     this.unwrapped.set(new Set());
     this.gambles.set(new Map());
     this.myBets.set(new Map());
+    this.freeOpened.set(new Set());
     this.othersEdits.set(new Map());
     this.wrapMode.set('none');
     this.polls.set([]);
@@ -3184,9 +3191,14 @@ export class ChannelPage {
     const me = this.myId();
     if (!ids.length || !me) return;
     try {
-      const [found, bets] = await Promise.all([this.data.gambles(ids), this.data.myBets(ids, me)]);
+      const [found, bets, opens] = await Promise.all([
+        this.data.gambles(ids),
+        this.data.myBets(ids, me),
+        this.data.myFreeOpens(ids, me),
+      ]);
       if (found.size) this.gambles.update((prev) => new Map([...prev, ...found]));
       if (bets.size) this.myBets.update((prev) => new Map([...prev, ...bets]));
+      if (opens.size) this.freeOpened.update((prev) => new Set([...prev, ...opens]));
     } catch (e) {
       console.warn('Could not load gambles', e);
     }
@@ -3315,7 +3327,13 @@ export class ChannelPage {
       mine: this.myReaction(m),
       canReact: !this.channel()?.is_archived,
       canCopy: !locked && !!m.body,
-      canForward: !locked && user && !this.channel()?.is_archived && !m.expires_at && !m.view_once,
+      canForward:
+        !locked &&
+        user &&
+        !this.channel()?.is_archived &&
+        !m.expires_at &&
+        !m.view_once &&
+        !this.gambleLocked(m),
       canReply:
         !locked && user && !m.deleted_at && !m.pending && !m.failed && !this.channel()?.is_archived,
       canEdit:
@@ -3853,10 +3871,30 @@ export class ChannelPage {
     });
   }
 
+  /** A gamble photo I can't see yet (haven't bet, didn't send it or set the question). */
+  private gambleLocked(m: Row): boolean {
+    const g = this.gambles().get(m.id);
+    const me = this.myId();
+    return (
+      !!g &&
+      m.sender_id !== me &&
+      g.created_by !== me &&
+      !this.myBets().has(m.id) &&
+      !this.freeOpened().has(m.id)
+    );
+  }
+
   protected unwrap(m: Row): void {
     const g = this.gambles().get(m.id);
     const me = this.myId();
-    if (g && me && m.sender_id !== me && g.created_by !== me && !this.myBets().has(m.id)) {
+    if (
+      g &&
+      me &&
+      m.sender_id !== me &&
+      g.created_by !== me &&
+      !this.myBets().has(m.id) &&
+      !this.freeOpened().has(m.id)
+    ) {
       void this.bet(m, g);
       return;
     }
@@ -3883,8 +3921,15 @@ export class ChannelPage {
       .afterClosed()
       .subscribe((r) => {
         if (!r || this.destroyRef.destroyed) return;
-        if (r === 'free') this.unwrapped.update((set) => new Set(set).add(m.id));
-        else this.myBets.update((prev) => new Map(prev).set(m.id, r));
+        if (r !== 'free') {
+          this.myBets.update((prev) => new Map(prev).set(m.id, r));
+          return;
+        }
+        // Recorded on the server: that unlocks the photo, and you can't bet on it later.
+        this.data.openGambleFree(m.id).then(
+          () => this.freeOpened.update((set) => new Set(set).add(m.id)),
+          (e) => this.notify.error(e, 'Could not open the surprise.'),
+        );
       });
   }
 

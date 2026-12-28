@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { openPhotoViewer, type ViewerItem } from '../../shared/ui/photo-viewer';
+import { AuthService } from '../../core/auth.service';
 import { ChatData, type ChatPhoto } from './chat.data';
 
 export interface ChannelMediaData {
@@ -109,6 +110,7 @@ const PAGE = 30;
 export class ChannelMediaDialog {
   protected readonly data = inject<ChannelMediaData>(MAT_DIALOG_DATA);
   private readonly chat = inject(ChatData);
+  private readonly auth = inject(AuthService);
   private readonly dialog = inject(MatDialog);
 
   protected readonly photos = signal<ChatPhoto[]>([]);
@@ -126,7 +128,12 @@ export class ChannelMediaDialog {
     this.loading.set(true);
     this.failed.set(false);
     try {
-      const page = await this.chat.channelPhotos(this.data.channelId, PAGE, this.before);
+      const page = await this.chat.channelPhotos(
+        this.data.channelId,
+        PAGE,
+        this.before,
+        this.auth.user()?.id,
+      );
       this.more.set(page.length === PAGE);
       this.before = page.at(-1)?.created_at ?? this.before;
       // Voice messages aren't media to look at.

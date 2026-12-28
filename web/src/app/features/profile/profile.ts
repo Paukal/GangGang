@@ -32,11 +32,13 @@ import { resizeImage } from './resize-image';
 import { ScoreCard } from '../scores/score-card';
 
 import { MemberTitles } from '../scores/member-titles';
+import { TopEmojis } from '../members/top-emojis';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     PhotoStats,
     MemberTitles,
+    TopEmojis,
     ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
