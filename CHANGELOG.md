@@ -8,6 +8,7 @@ minor for new features, major for big changes people must notice. New lines go u
 ## Unreleased
 
 - Fund saves can be retried after a connection problem without recording the same payment twice. Totals include the full ledger, and receipts follow the entries they belong to.
+- Fund history stays consistent when you refresh while loading older entries.
 - Fund uploads stop when you leave the form or change accounts. Bank details refresh before copying or showing a payment QR code.
 - The lock-screen notification test checks only the device that started it.
 - New chat messages, photos, videos, voice notes and locations are encrypted on your device.

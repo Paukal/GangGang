@@ -214,6 +214,49 @@ it('does not publish an in-flight fund read after the account changes', async ()
   expect(page['loaded']()).toBe(false);
 });
 
+it('pages from the latest completed refresh after overlapping requests', async () => {
+  const { page, entries } = setupPage();
+  const original = Array.from({ length: 50 }, (_, i) => ({ id: 'expense-' + i }));
+  const updated = [{ id: 'inserted' }, ...original.slice(0, -1)];
+  entries.mockResolvedValueOnce(original);
+  await page.load();
+
+  let finishEarlier!: (value: typeof original) => void;
+  let finishLatest!: (value: typeof updated) => void;
+  entries
+    .mockReturnValueOnce(new Promise((resolve) => (finishEarlier = resolve)))
+    .mockReturnValueOnce(new Promise((resolve) => (finishLatest = resolve)));
+  const firstRefresh = page.load();
+  const recentRefresh = page.load();
+  finishEarlier(original);
+  await firstRefresh;
+
+  expect(page['canLoadMore']()).toBe(false);
+  await page['loadMore']();
+  expect(entries).toHaveBeenCalledTimes(3);
+
+  finishLatest(updated);
+  await recentRefresh;
+  expect(page['canLoadMore']()).toBe(true);
+  entries.mockResolvedValueOnce(original.slice(-1));
+  await page['loadMore']();
+  expect(entries).toHaveBeenLastCalledWith('club', expect.anything(), updated.at(-1));
+  expect(page['entries']()).toEqual([{ id: 'inserted' }, ...original]);
+});
+
+it('blocks pagination from a stale first page after refresh fails', async () => {
+  const { page, entries } = setupPage();
+  const original = Array.from({ length: 50 }, (_, i) => ({ id: 'expense-' + i }));
+  entries.mockResolvedValueOnce(original).mockRejectedValueOnce(new Error('offline'));
+  await page.load();
+  await page.load();
+
+  expect(page['error']()).toBe(true);
+  expect(page['canLoadMore']()).toBe(false);
+  await page['loadMore']();
+  expect(entries).toHaveBeenCalledTimes(2);
+});
+
 it('refreshes the account number immediately before copying it', async () => {
   const { page, settings } = setupPage();
   page['settings'].set({

@@ -374,7 +374,7 @@ interface Line {
             </ul>
           </mat-card>
           @if (hasMore()) {
-            <button mat-button type="button" [disabled]="loadingMore()" (click)="loadMore()">
+            <button mat-button type="button" [disabled]="!canLoadMore()" (click)="loadMore()">
               Load older entries
             </button>
           }
@@ -567,11 +567,15 @@ export class FundPage {
   protected readonly entries = signal<FundEntry[]>([]);
   protected readonly hasMore = signal(false);
   protected readonly loadingMore = signal(false);
+  private readonly refreshing = signal(false);
   private readonly snapshot = signal<FundSnapshot | null>(null);
   private readonly selectedMonth = signal<{ period: string; entries: FundEntry[] } | null>(null);
   protected readonly members = signal<MemberRow[]>([]);
   protected readonly loaded = signal(false);
   protected readonly error = signal(false);
+  protected readonly canLoadMore = computed(
+    () => this.hasMore() && !this.refreshing() && !this.loadingMore() && !this.error(),
+  );
   protected readonly busy = signal(false);
 
   private readonly thisMonth = localDate().slice(0, 7) + '-01';
@@ -710,6 +714,7 @@ export class FundPage {
     const current = () =>
       this.session.current() && clubId === this.club.clubId() && revision === this.loadRevision;
     this.qrVisible.set(false);
+    this.refreshing.set(true);
     this.loadingMore.set(false);
     try {
       const snapshot = this.api.snapshot(clubId, this.thisMonth, this.session);
@@ -730,14 +735,17 @@ export class FundPage {
     } catch {
       if (current()) this.error.set(true);
     } finally {
-      if (current()) this.loaded.set(true);
+      if (current()) {
+        this.loaded.set(true);
+        this.refreshing.set(false);
+      }
     }
   }
 
   protected async loadMore(): Promise<void> {
     const clubId = this.club.clubId();
     const before = this.entries().at(-1);
-    if (!clubId || !before || this.loadingMore() || !this.session.current()) return;
+    if (!clubId || !before || !this.canLoadMore() || !this.session.current()) return;
     const revision = this.loadRevision;
     const current = () =>
       this.session.current() && clubId === this.club.clubId() && revision === this.loadRevision;
