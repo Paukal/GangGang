@@ -54,11 +54,17 @@ create trigger chat_messages_sealed_gamble after insert on public.chat_messages
 create policy "games require a visible message" on public.chat_gambles
   as restrictive for select to authenticated using (exists (
     select 1 from public.chat_messages m where m.id = chat_gambles.message_id
-      and m.deleted_at is null and (m.expires_at is null or m.expires_at > statement_timestamp())
+      and m.deleted_at is null
+      and chat_private.can_read_sealed(m.channel_id, m.created_at, m.expires_at)
   ));
 create policy "bets require a visible game" on public.chat_gamble_bets
   as restrictive for select to authenticated using (exists (
     select 1 from public.chat_gambles g where g.message_id = chat_gamble_bets.message_id
+  ));
+
+create policy "free opens require a visible game" on public.chat_gamble_opens
+  as restrictive for select to authenticated using (exists (
+    select 1 from public.chat_gambles g where g.message_id = chat_gamble_opens.message_id
   ));
 
 -- Admins: turn any photo (or surprise) into a gamble (they pick the right answer).
@@ -118,6 +124,59 @@ as $$
      and g.created_by = (select auth.uid());
 $$;
 
+create function chat_private.check_gamble_delivery(v_msg public.chat_messages, v_uid uuid)
+returns void language plpgsql stable set search_path = '' as $$
+begin
+  -- Current membership alone cannot make an earlier delivery readable. The
+  -- client also checks it can open the envelope before offering the bet.
+  if v_msg.payload ? 'sealed' then
+    begin
+      if not coalesce((convert_from(chat_private.history_payload(v_msg.payload->>'sealed'), 'UTF8')::jsonb
+            #> '{boxes,recipients}') @> jsonb_build_array(
+              jsonb_build_object('header', jsonb_build_object('user', v_uid))), false) then
+        raise exception 'This surprise was not shared with you' using errcode = 'P0001';
+      end if;
+    exception when data_exception or program_limit_exceeded then
+      raise exception 'This surprise is unavailable' using errcode = 'P0001';
+    end;
+  end if;
+end;
+$$;
+revoke all on function chat_private.check_gamble_delivery(public.chat_messages,uuid)
+  from public, anon, authenticated;
+
+-- Free opening and betting use the same lock before checking previous
+-- decisions and the available balance, including simultaneous browser tabs.
+create or replace function public.open_gamble_free(p_message_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_uid uuid := auth.uid();
+  v_g public.chat_gambles;
+  v_msg public.chat_messages;
+  v_points integer;
+begin
+  select * into v_msg from public.chat_messages where id = p_message_id for share;
+  select * into v_g from public.chat_gambles where message_id = p_message_id;
+  if v_uid is null or v_g.message_id is null or v_msg.id is null or v_msg.deleted_at is not null
+     or not chat_private.can_read_sealed(v_msg.channel_id, v_msg.created_at, v_msg.expires_at)
+     or not coalesce(public.can_see_channel(v_g.channel_id), false) then
+    raise exception 'This surprise is gone' using errcode = 'P0001';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('points-spend:' || v_uid, 0));
+  if chat_private.can_open_gamble(v_msg.id, v_msg.sender_id, v_g.created_by) then
+    return;
+  end if;
+  perform chat_private.check_gamble_delivery(v_msg, v_uid);
+  select s.points into v_points from public.club_scores_internal(v_g.club_id) s where s.user_id = v_uid;
+  if coalesce(v_points, 0) > 0 then
+    raise exception 'You have points: place a bet to open it' using errcode = 'P0001';
+  end if;
+  insert into public.chat_gamble_opens (message_id, user_id, club_id)
+    values (p_message_id, v_uid, v_g.club_id)
+    on conflict do nothing;
+end;
+$$;
+
 create or replace function public.place_gamble_bet(p_message_id uuid, p_choice smallint, p_stake integer)
 returns public.chat_gamble_bets
 language plpgsql
@@ -143,19 +202,7 @@ begin
   if v_msg.sender_id = v_uid or v_g.created_by = v_uid then
     raise exception 'You can''t bet on your own surprise' using errcode = 'P0001';
   end if;
-  -- Current membership alone cannot make an earlier delivery readable. The
-  -- client also checks it can open the media before offering the bet.
-  if v_msg.payload ? 'sealed' then
-    begin
-      if not coalesce((convert_from(chat_private.history_payload(v_msg.payload->>'sealed'), 'UTF8')::jsonb
-            #> '{boxes,recipients}') @> jsonb_build_array(
-              jsonb_build_object('header', jsonb_build_object('user', v_uid))), false) then
-        raise exception 'This surprise was not shared with you' using errcode = 'P0001';
-      end if;
-    exception when data_exception or program_limit_exceeded then
-      raise exception 'This surprise is unavailable' using errcode = 'P0001';
-    end;
-  end if;
+  perform chat_private.check_gamble_delivery(v_msg, v_uid);
   if p_choice is null or p_choice not in (1, 2) then
     raise exception 'Pick red or black' using errcode = 'P0001';
   end if;
@@ -166,6 +213,9 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('points-spend:' || v_uid, 0));
   if exists (select 1 from public.chat_gamble_bets b where b.message_id = v_g.message_id and b.user_id = v_uid) then
     raise exception 'You already bet on this one' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.chat_gamble_opens o where o.message_id = v_g.message_id and o.user_id = v_uid) then
+    raise exception 'You already opened this one for free' using errcode = 'P0001';
   end if;
   select s.points into v_points from public.club_scores_internal(v_g.club_id) s where s.user_id = v_uid;
   if coalesce(v_points, 0) < p_stake then
@@ -197,6 +247,6 @@ end;
 $$;
 
 revoke all on function public.set_message_gamble(uuid,text,text,text,smallint),
-  public.gamble_answer(uuid), public.place_gamble_bet(uuid,smallint,integer) from public, anon;
+  public.open_gamble_free(uuid), public.gamble_answer(uuid), public.place_gamble_bet(uuid,smallint,integer) from public, anon;
 grant execute on function public.set_message_gamble(uuid,text,text,text,smallint),
-  public.gamble_answer(uuid), public.place_gamble_bet(uuid,smallint,integer) to authenticated;
+  public.open_gamble_free(uuid), public.gamble_answer(uuid), public.place_gamble_bet(uuid,smallint,integer) to authenticated;

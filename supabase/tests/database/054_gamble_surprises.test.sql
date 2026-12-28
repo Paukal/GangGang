@@ -7,7 +7,7 @@ grant execute on function public.send_gamble(uuid,jsonb,text,text,text,smallint,
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(35);
+select plan(43);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000054a1', 'a@gamble.test', '{"given_name":"Ann"}'),
@@ -30,6 +30,9 @@ create function pg_temp.login(p_user uuid) returns void language sql as $$
 $$;
 create function pg_temp.general() returns uuid language sql as $$
   select id from public.chat_channels where club_id = '00000000-0000-4000-8000-0000000054f1' and slug = 'general'
+$$;
+create function pg_temp.file(p_user uuid, p_file text) returns text language sql as $$
+  select '00000000-0000-4000-8000-0000000054f1/' || pg_temp.general() || '/' || p_user || '/' || p_file
 $$;
 grant execute on function pg_temp.general() to authenticated;
 create function pg_temp.photo(p_user text, p_file text) returns jsonb language sql as $$
@@ -86,6 +89,17 @@ select pg_temp.login('00000000-0000-4000-8000-0000000054a1');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You only have 0 points', 'no points, no bet');
 select is((select count(*)::int from public.chat_gamble_bets), 0, 'others'' bets stay hidden from an admin who didn''t set it');
+-- The photo file is locked until you bet (or open it for free with 0 points).
+select ok(not public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054b1', 'g1.webp'), false),
+  'an admin who didn''t bet can''t load the photo');
+select lives_ok($$ select public.open_gamble_free((select id from t where k = 'g')) $$, 'with 0 points it opens for free');
+select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054b1', 'g1.webp'), false),
+  'then the photo loads');
+select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
+  'P0001', 'You already opened this one for free', 'and no betting after seeing it');
+select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
+select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054b1', 'g1.webp'), false),
+  'someone who bet can load it');
 select pg_temp.login('00000000-0000-4000-8000-0000000054b1');
 select is((select count(*)::int from public.chat_gamble_bets), 1, 'the poster sees every bet');
 select is((select count(*)::int from public.notifications
@@ -104,7 +118,13 @@ select lives_ok($$ select public.set_message_gamble((select id from t where k = 
 select ok((select gift from public.chat_messages where id = (select id from t where k = 'c')), 'now wrapped');
 select is(public.gamble_answer((select id from t where k = 'c')), 1::smallint, 'the admin who set it sees the answer');
 select pg_temp.login('00000000-0000-4000-8000-0000000054b1');
+select ok(not public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054c1', 'c1.webp'), false),
+  'before betting Bob can''t load the photo');
+select throws_ok($$ select public.open_gamble_free((select id from t where k = 'c')) $$,
+  'P0001', 'You have points: place a bet to open it', 'with points there''s no free open');
 select ok((public.place_gamble_bet((select id from t where k = 'c'), 1::smallint, 5)).won, 'Bob guesses right');
+select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054c1', 'c1.webp'), false),
+  'after betting it loads');
 select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 11, 'Bob wins +5');
 select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 5, 'Cat (the poster) gets −1');
 select pg_temp.login('00000000-0000-4000-8000-0000000054a1');

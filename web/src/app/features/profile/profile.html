@@ -24,6 +24,7 @@
         <div class="muted">{{ profile()?.email }}</div>
         @if (profile(); as p) {
           <app-member-titles [userId]="p.id" />
+          <app-top-emojis [userId]="p.id" />
           <app-photo-stats
             [ownerId]="p.id"
             [path]="p.avatar_path"

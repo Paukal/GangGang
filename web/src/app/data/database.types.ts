@@ -305,6 +305,53 @@ export type Database = {
           },
         ];
       };
+      chat_gamble_opens: {
+        Row: {
+          club_id: string;
+          created_at: string;
+          message_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          club_id: string;
+          created_at?: string;
+          message_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          club_id?: string;
+          created_at?: string;
+          message_id?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'chat_gamble_opens_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gamble_opens_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'chat_messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'chat_gamble_opens_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       chat_gambles: {
         Row: {
           channel_id: string;
@@ -4034,6 +4081,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      open_gamble_free: { Args: { p_message_id: string }; Returns: undefined };
       open_hidden_photo: { Args: { p_message_id: string }; Returns: Json };
       organizer_excused: { Args: { p_week_id: string }; Returns: boolean };
       override_organizer: {

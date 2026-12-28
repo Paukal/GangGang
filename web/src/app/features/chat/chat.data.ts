@@ -602,6 +602,27 @@ export class ChatData {
     return out;
   }
 
+  /** Gambles I opened for free (with 0 points to bet). */
+  async myFreeOpens(ids: string[], me: string): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const { data, error } = await this.supabase
+      .from('chat_gamble_opens')
+      .select('message_id')
+      .in('message_id', ids)
+      .eq('user_id', me);
+    if (error) throw error;
+    return new Set(data.map((o) => o.message_id));
+  }
+
+  /** Opens a gamble without betting; the server allows it only with 0 points. */
+  async openGambleFree(id: string, user: string): Promise<void> {
+    const authorization = await this.senderAuthorization(user);
+    const { error } = await this.supabase
+      .rpc('open_gamble_free', { p_message_id: id })
+      .setHeader('Authorization', authorization);
+    if (error) throw error;
+  }
+
   /** Everyone's bets on a gamble (only works for whoever set it). */
   async allBets(id: string): Promise<GambleBet[]> {
     const { data, error } = await this.supabase

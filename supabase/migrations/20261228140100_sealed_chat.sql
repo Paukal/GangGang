@@ -210,6 +210,19 @@ $$;
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('chat-sealed', 'chat-sealed', false, 25165824, array['application/octet-stream']);
 
+-- The same storage gate applies to both the legacy photo bucket and new
+-- encrypted files. Only call this after the file's normal access checks.
+create function chat_private.can_open_gamble(p_message uuid, p_sender uuid, p_setter uuid)
+returns boolean language sql stable set search_path = '' as $$
+  select auth.uid() is not null and (
+    p_sender is not distinct from auth.uid() or p_setter is not distinct from auth.uid()
+    or exists (select 1 from public.chat_gamble_bets b
+               where b.message_id = p_message and b.user_id = auth.uid())
+    or exists (select 1 from public.chat_gamble_opens o
+               where o.message_id = p_message and o.user_id = auth.uid())
+  );
+$$;
+
 create function public.can_access_chat_sealed(p_name text, p_write boolean)
 returns boolean language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -234,6 +247,10 @@ begin
     select 1 from public.chat_messages m join public.chat_channels c on c.id = m.channel_id
     where m.client_id = v_client and m.channel_id = v_channel and m.deleted_at is null
       and m.payload ? 'sealed' and (m.payload->'paths') ? p_name
+      and not exists (
+        select 1 from public.chat_gambles g where g.message_id = m.id
+          and not chat_private.can_open_gamble(m.id, m.sender_id, g.created_by)
+      )
       and (not m.view_once or m.sender_id = auth.uid() or exists (
         select 1 from public.chat_hidden_views v where v.message_id = m.id
           and v.user_id = auth.uid() and v.opened_at > statement_timestamp() - interval '2 minutes'

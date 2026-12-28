@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(34);
+select plan(52);
 
 create function pg_temp.ident(suffix text) returns uuid language sql immutable as $$
   select ('00000000-0000-4000-8000-0000000066' || suffix)::uuid
@@ -83,22 +83,47 @@ select throws_ok($$ select pg_temp.photo('04',pg_temp.game(),true,true) $$,'2202
 select throws_ok($$ select pg_temp.photo('04',pg_temp.game(),true,false,60) $$,'22023',null,'timer cannot become a game');
 select pg_temp.photo('04',null,false,true);
 select pg_temp.photo('05',null,false);
+select ok(public.can_access_chat_sealed(pg_temp.path('03'),false),'the sender can read their encrypted gamble');
+select pg_temp.login('e1');
+select ok(not public.can_access_chat_sealed(pg_temp.path('03'),false),'an admin with no bet cannot fetch the encrypted gamble');
+select is((select count(*) from storage.objects where bucket_id='chat-sealed' and name=pg_temp.path('03')),
+  0::bigint,'storage hides the file before a free open');
+select lives_ok($$ select public.open_gamble_free(pg_temp.message('03')) $$,'a zero-point member can open an encrypted gamble');
+select is((select count(*) from storage.objects where bucket_id='chat-sealed' and name=pg_temp.path('03')),
+  1::bigint,'storage permits the recorded free open');
+reset role;
+insert into public.points_ledger (club_id,user_id,kind,delta,points,source,reason)
+  values (pg_temp.ident('c1'),pg_temp.ident('e1'),'attended',1,10,'admin','later points');
+select pg_temp.login('e1');
+select lives_ok($$ select public.open_gamble_free(pg_temp.message('03')) $$,'reopening after gaining points is idempotent');
+select throws_ok($$ select public.place_gamble_bet(pg_temp.message('03'),1::smallint,5) $$,
+  'P0001','You already opened this one for free','earning points cannot convert a free open to a bet');
+select is((select count(*) from public.chat_gamble_opens where message_id=pg_temp.message('03')),
+  1::bigint,'a retry preserves exactly one free-open record');
 select pg_temp.login('d1');
+select throws_ok($$ select public.open_gamble_free(pg_temp.message('03')) $$,
+  'P0001','This surprise was not shared with you','membership alone cannot unlock an undelivered game');
 select throws_ok($$ select public.place_gamble_bet(pg_temp.message('03'),1::smallint,5) $$,
   'P0001','This surprise was not shared with you','cannot charge someone outside the original delivery');
 select pg_temp.login('a1');
 select is((select gamble_count from public.gift_photo_members where user_id=pg_temp.ident('b1')),2,
   'only two qualifying still photos were counted');
 select is(public.gamble_answer(pg_temp.message('03')),null::smallint,'the admin cannot read a preset answer');
+select ok(not public.can_access_chat_sealed(pg_temp.path('03'),false),'points do not unlock an unplayed game');
+select throws_ok($$ select public.open_gamble_free(pg_temp.message('03')) $$,
+  'P0001','You have points: place a bet to open it','the server checks points for a free open');
 select ok((public.place_gamble_bet(pg_temp.message('03'),1::smallint,5)).won,'a recipient can bet');
+select ok(public.can_access_chat_sealed(pg_temp.path('03'),false),'a bet unlocks the encrypted file');
 select lives_ok($$ select public.set_message_gamble(pg_temp.message('01'),'Question','Red','Black',2::smallint) $$,
   'admin can turn an encrypted photo into a game');
+select ok(public.can_access_chat_sealed(pg_temp.path('01'),false),'the question setter can read an encrypted gamble');
 select throws_ok($$ select public.place_gamble_bet(pg_temp.message('01'),1::smallint,5) $$,
   'P0001',null,'the admin cannot bet after setting the answer');
 
 -- Another admin opened the same photo before the first admin submitted.
 -- A player has already seen the choices, even though no bet exists yet.
 select pg_temp.login('f1');
+select ok(not public.can_access_chat_sealed(pg_temp.path('01'),false),'conversion locks the previously ordinary file');
 select is((select question from public.chat_gambles where message_id=pg_temp.message('01')),
   'Question','the player sees the first question');
 select pg_temp.login('e1');
@@ -139,6 +164,13 @@ select is((select count(*) from public.chat_gamble_bets where message_id=current
   0::bigint,'the earlier bet is hidden with the photo');
 select throws_ok($$ select public.place_gamble_bet(current_setting('test.won')::uuid,1::smallint,5) $$,
   'P0001','This surprise is gone','no new points can be spent on expired encrypted media');
+select ok(not public.can_access_chat_sealed(pg_temp.path('03'),false),'expiry closes access after betting');
+select pg_temp.login('e1');
+select ok(not public.can_access_chat_sealed(pg_temp.path('03'),false),'expiry closes access after opening for free');
+select is((select count(*) from public.chat_gamble_opens where message_id=current_setting('test.won')::uuid),
+  0::bigint,'the free open is hidden at expiry');
+select throws_ok($$ select public.open_gamble_free(current_setting('test.won')::uuid) $$,
+  'P0001','This surprise is gone','free retries cannot revive an expired game');
 select pg_temp.login('b1');
 select is(public.gamble_answer(current_setting('test.won')::uuid),null::smallint,'even the setter loses access at expiry');
 select set_config('test.deleted',pg_temp.message('02')::text,true);

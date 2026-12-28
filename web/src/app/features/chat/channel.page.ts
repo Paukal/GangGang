@@ -683,9 +683,7 @@ interface BodyPart {
                               <span>{{ hiddenLabel(m) }}</span>
                             </span>
                           </div>
-                        } @else if (
-                          m.view_once || (m.gift && !unwrapped().has(m.id) && !myBets().has(m.id))
-                        ) {
+                        } @else if (m.view_once || (m.gift && !giftOpened(m))) {
                           <!-- Disappearing photos look just like surprises until opened. -->
                           <button
                             type="button"
@@ -708,7 +706,6 @@ interface BodyPart {
                             [openingChat]="!status() && !checkFailed()"
                             [needsRestore]="!!status() && !status()?.unlocked"
                             [class.chat-unwrapped]="m.gift"
-                            [takeGiftFiles]="takeGiftFiles"
                             (keys)="chatKeys()"
                             [rich]="richMessage"
                             [unplayed]="voiceUnplayed(m)"
@@ -776,9 +773,7 @@ interface BodyPart {
                           }
                         }
                       }
-                      @if (
-                        m.gift && !m.deleted_at && (unwrapped().has(m.id) || myBets().has(m.id))
-                      ) {
+                      @if (m.gift && !m.deleted_at && giftOpened(m)) {
                         @if (gambles().get(m.id); as g) {
                           @if (myBets().get(m.id); as b) {
                             <span class="chat-gamble-result" [class.won]="b.won">
@@ -1906,6 +1901,7 @@ export class ChannelPage {
   protected readonly wrapMode = signal<'none' | 'hidden' | 'gift' | 'gamble'>('none');
   protected readonly gambles = signal<ReadonlyMap<string, Gamble>>(new Map());
   protected readonly myBets = signal<ReadonlyMap<string, GambleBet>>(new Map());
+  private readonly freeOpened = signal<ReadonlySet<string>>(new Set());
   protected readonly openingGift = signal<string | null>(null);
   private readonly checkedGifts = new Set<string>();
   protected readonly hiddenSeconds = HIDDEN_SECONDS;
@@ -3145,6 +3141,7 @@ export class ChannelPage {
     this.unwrapped.set(new Set());
     this.gambles.set(new Map());
     this.myBets.set(new Map());
+    this.freeOpened.set(new Set());
     this.checkedGifts.clear();
     this.openingGift.set(null);
     this.othersEdits.set(new Map());
@@ -4693,7 +4690,7 @@ export class ChannelPage {
       user &&
       !locked &&
       !m.view_once &&
-      (!m.gift || this.unwrapped().has(m.id) || this.myBets().has(m.id)) &&
+      (!m.gift || this.giftOpened(m)) &&
       (!isSealed(m) || !!opened);
     const byUser = this.reactions().get(m.id);
     const data: MessageActionsData = {
@@ -5050,7 +5047,13 @@ export class ChannelPage {
     const channel = this.channel(),
       clubId = this.club.clubId(),
       me = this.composerOwner();
-    const active = this.messageGuard(m);
+    const current = this.messageGuard(m);
+    const active = () =>
+      current() &&
+      this.messages().some(
+        (row) =>
+          row.id === m.id && row.updated_at === m.updated_at && (!row.gift || this.giftOpened(row)),
+      );
     if (
       !channel ||
       !clubId ||
@@ -5473,7 +5476,11 @@ export class ChannelPage {
     const session = this.chatSession(),
       revision = this.historyRevision;
     try {
-      const [found, bets] = await Promise.all([this.data.gambles(ids), this.data.myBets(ids, me)]);
+      const [found, bets, opens] = await Promise.all([
+        this.data.gambles(ids),
+        this.data.myBets(ids, me),
+        this.data.myFreeOpens(ids, me),
+      ]);
       if (
         this.destroyRef.destroyed ||
         session !== this.chatSession() ||
@@ -5505,20 +5512,23 @@ export class ChannelPage {
       }
       this.gambles.set(games);
       if (bets.size) this.myBets.update((prev) => new Map([...prev, ...bets]));
+      if (opens.size) this.freeOpened.update((prev) => new Set([...prev, ...opens]));
       return true;
     } catch {
       return false;
     }
   }
 
-  // Verify access before anyone stakes points. Hand the same verified files to
-  // the bubble once, so a second download cannot fail after a successful bet.
-  private readonly verifiedGifts = new WeakMap<Message, { active: () => boolean; blobs: Blob[] }>();
-  protected readonly takeGiftFiles = (row: Message) => {
-    const verified = this.verifiedGifts.get(row);
-    this.verifiedGifts.delete(row);
-    return verified?.active() ? verified.blobs : undefined;
-  };
+  // Ordinary wrapping lasts for this visit. A gamble stays locked until a bet
+  // or a free opening is confirmed by the service, including on other devices.
+  protected giftOpened(m: Row): boolean {
+    if (this.myBets().has(m.id) || this.freeOpened().has(m.id)) return true;
+    const game = this.gambles().get(m.id);
+    return (
+      this.unwrapped().has(m.id) &&
+      (!game || m.sender_id === this.myId() || game.created_by === this.myId())
+    );
+  }
 
   protected async unwrap(m: Row): Promise<void> {
     const me = this.composerOwner();
@@ -5547,19 +5557,25 @@ export class ChannelPage {
       }
       if (!active()) return;
       const gamble = this.gambles().get(m.id);
-      if (gamble && m.sender_id !== me && gamble.created_by !== me && !this.myBets().has(m.id)) {
-        let blobs: Blob[] | undefined;
+      if (gamble && m.sender_id !== me && gamble.created_by !== me && !this.giftOpened(m)) {
         try {
           if (isSealed(m)) {
             const content = await this.secure.open(me, m);
             if (!active()) return;
-            if (!content.files.length) throw new Error('Missing media');
-            blobs = await Promise.all(content.files.map((file) => this.secure.download(me, file)));
-          } else {
-            const urls = await Promise.all(
-              photosOf(m).map((photo) => this.data.photoUrl(photo.path)),
-            );
-            if (!urls.length || urls.some((url) => !url)) throw new Error('Missing media');
+            // The file itself stays locked until the points transaction.
+            // Verify the signed message and the references without fetching it.
+            const paths = (m.payload as unknown as SealedPayload).paths;
+            if (
+              !content.files.length ||
+              !Array.isArray(paths) ||
+              paths.length !== content.files.length ||
+              content.files.some(
+                (file, i) => !file.path || file.path !== paths[i] || file.mime.startsWith('audio/'),
+              )
+            )
+              throw new Error('Missing media');
+          } else if (!photosOf(m).some((photo) => photo.path && photo.kind !== 'audio')) {
+            throw new Error('Missing media');
           }
         } catch {
           if (active())
@@ -5582,8 +5598,11 @@ export class ChannelPage {
         this.guardGame(ref, valid);
         const result = await firstValueFrom(ref.afterClosed());
         if (!result || !valid()) return;
-        if (blobs) this.verifiedGifts.set(m, { active, blobs });
-        if (result !== 'free') this.myBets.update((prev) => new Map(prev).set(m.id, result));
+        if (result === 'free') {
+          await this.data.openGambleFree(m.id, me);
+          if (!valid()) return;
+          this.freeOpened.update((prev) => new Set(prev).add(m.id));
+        } else this.myBets.update((prev) => new Map(prev).set(m.id, result));
       }
       this.unwrapped.update((set) => new Set(set).add(m.id));
     } catch {

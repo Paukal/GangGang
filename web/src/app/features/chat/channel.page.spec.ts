@@ -89,6 +89,8 @@ async function setup(shared = false, overlay = false) {
     myGambleTurn: vi.fn().mockResolvedValue(null),
     gambles: vi.fn().mockResolvedValue(new Map()),
     myBets: vi.fn().mockResolvedValue(new Map()),
+    myFreeOpens: vi.fn().mockResolvedValue(new Set()),
+    openGambleFree: vi.fn().mockResolvedValue(undefined),
     reactions: empty,
     othersEdits: async () => new Map(),
     readStates: empty,
@@ -1680,7 +1682,7 @@ describe('encrypted chat composer', () => {
     expect(page['form'].controls.body.value).toBe('still here');
   });
 
-  it('checks encrypted media before offering a stake and passes verified files to the bubble once', async () => {
+  it('checks the envelope without fetching a gamble until a free opening is authorized', async () => {
     const { page, chat, secure } = await setup();
     const row = {
       id: 'gift',
@@ -1690,7 +1692,7 @@ describe('encrypted chat composer', () => {
       sender_id: 'bob',
       created_at: new Date().toISOString(),
       gift: true,
-      payload: { sealed: 'sealed' },
+      payload: { sealed: 'sealed', paths: ['secret'] },
     } as unknown as Message;
     page['messages'].set([row]);
     chat.gambles.mockResolvedValue(
@@ -1704,18 +1706,56 @@ describe('encrypted chat composer', () => {
     const bet = vi
       .spyOn(page['dialog'], 'open')
       .mockReturnValue({ afterClosed: () => of('free') } as never);
-    secure.open.mockResolvedValue({ text: '', files: [{ path: 'secret' }] });
-    secure.download.mockRejectedValueOnce(new Error('unavailable'));
+    secure.open
+      .mockRejectedValueOnce(new Error('not shared'))
+      .mockResolvedValueOnce({ text: '', files: [{ path: 'wrong', mime: 'image/jpeg' }] });
+    await page['unwrap'](row);
     await page['unwrap'](row);
     expect(bet).not.toHaveBeenCalled();
-    expect(page['unwrapped']().size).toBe(0);
-    const blob = new Blob(['verified']);
-    secure.download.mockResolvedValueOnce(blob);
+    expect(page['giftOpened'](row)).toBe(false);
+    secure.open.mockResolvedValue({ text: '', files: [{ path: 'secret', mime: 'image/jpeg' }] });
+    chat.openGambleFree.mockRejectedValueOnce(new Error('not allowed'));
     await page['unwrap'](row);
     expect(bet).toHaveBeenCalledOnce();
-    expect(page['unwrapped']().has(row.id)).toBe(true);
-    expect(page['takeGiftFiles'](row)).toEqual([blob]);
-    expect(page['takeGiftFiles'](row)).toBeUndefined();
+    expect(page['giftOpened'](row)).toBe(false);
+    expect(chat.openGambleFree).toHaveBeenCalledWith(row.id, 'alice');
+    await page['unwrap'](row);
+    expect(page['giftOpened'](row)).toBe(true);
+    expect(secure.download).not.toHaveBeenCalled();
+  });
+
+  it('keeps unpaid photos locked after conversion and recognizes previously recorded free openings', async () => {
+    const { page, chat, secure } = await setup();
+    const row = {
+      id: 'gift',
+      channel_id: 'room',
+      client_id: 'client',
+      kind: 'user',
+      sender_id: 'bob',
+      created_at: new Date().toISOString(),
+      gift: true,
+      payload: { sealed: 'sealed' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    page['unwrapped'].set(new Set([row.id]));
+    chat.gambles.mockResolvedValue(
+      new Map([
+        [
+          row.id,
+          { message_id: row.id, created_by: 'bob', question: 'Pick', option_a: 'A', option_b: 'B' },
+        ],
+      ]),
+    );
+    await page['loadGambles']([row.id]);
+    expect(page['giftOpened'](row)).toBe(false);
+    const dialog = vi.spyOn(page['dialog'], 'open');
+    await page['forward'](row);
+    expect(dialog).not.toHaveBeenCalled();
+    chat.myFreeOpens.mockResolvedValue(new Set([row.id]));
+    await page['loadGambles']([row.id]);
+    expect(page['giftOpened'](row)).toBe(true);
+    expect(secure.download).not.toHaveBeenCalled();
+    expect(chat.openGambleFree).not.toHaveBeenCalled();
   });
 
   it('preserves the photo, caption and timer when a view-once send conflicts with the timer', async () => {

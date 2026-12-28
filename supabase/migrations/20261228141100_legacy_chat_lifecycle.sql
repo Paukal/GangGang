@@ -187,6 +187,15 @@ begin
   if p_write then
     return v_parts[3] = auth.uid()::text and not v_channel.is_archived and not v_channel.sealed_only;
   end if;
+  -- A legacy file can be referenced by multiple posts. A second ordinary
+  -- reference cannot grant access to a locked gamble on the same path.
+  if exists (
+    select 1 from public.chat_messages m join public.chat_gambles g on g.message_id = m.id
+     where m.channel_id = v_channel.id and m.photos <> '[]'
+       and m.photos @> jsonb_build_array(jsonb_build_object('path', p_name))
+       and (not exists (select 1 from chat_private.recipients(v_channel.id) where user_id = auth.uid())
+            or not chat_private.can_open_gamble(m.id, m.sender_id, g.created_by))
+  ) then return false; end if;
   return exists (
     select 1 from public.chat_messages m
      where m.channel_id = v_channel.id and m.deleted_at is null and m.photos <> '[]'
