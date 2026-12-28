@@ -6,6 +6,8 @@ export interface ChangelogEntry {
   version: string;
   date: string | null;
   items: string[];
+  /** Listed in What's new, but doesn't open the pop-up after updating. */
+  quiet?: boolean;
 }
 
 interface VersionInfo {
@@ -60,9 +62,14 @@ export class VersionService {
     // An offline launch or stale deployment manifest should retry on the next open.
     if (!info?.changelog?.some((entry) => entry.version === this.version)) return;
     const entries = info.changelog.filter(
-      (e) => e.items.length && isNewer(e.version, seen) && !isNewer(e.version, this.version),
+      (e) =>
+        e.items.length && !e.quiet && isNewer(e.version, seen) && !isNewer(e.version, this.version),
     );
-    if (!entries.length) return;
+    if (!entries.length) {
+      // Nothing to announce (e.g. only quiet versions): remember this build was seen.
+      localStorage.setItem(SEEN_KEY, this.version);
+      return;
+    }
     await this.showWhatsNew(entries, seen);
   }
 

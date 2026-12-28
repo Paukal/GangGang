@@ -74,6 +74,8 @@ table up to date). Setup and deploy: `README.md`.
 - `MAJOR.MINOR.PATCH`; the version lives in `web/package.json`, changes in `CHANGELOG.md`.
 - When finishing a user-visible change, add a line under `## Unreleased` in plain words for
   members (it shows in the app's "What's new" pop-up and the GitHub release).
+- A version heading ending in ` · quiet` (`## 8.7.1 · 2026-12-28 · quiet`) keeps its lines in
+  Profile → What's new and the GitHub release, but doesn't open the pop-up after updating.
 - "Bump the version": run `npm run release patch|minor|major` (fixes → patch, new features →
   minor; never major without asking), then report the new version, its changelog lines and
   the commit message (`version X.Y.Z`). The user commits; CI tags and publishes the release.
