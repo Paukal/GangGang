@@ -685,13 +685,7 @@ import { RotationData } from '../rotation/rotation.data';
                                 <span>{{ hiddenLabel(m) }}</span>
                               </span>
                             </div>
-                          } @else if (
-                            m.view_once ||
-                            (m.gift &&
-                              !unwrapped().has(m.id) &&
-                              !myBets().has(m.id) &&
-                              !freeOpened().has(m.id))
-                          ) {
+                          } @else if (m.view_once || (m.gift && !unwrapped().has(m.id))) {
                             <!-- Disappearing photos look just like surprises until opened. -->
                             <button
                               type="button"
@@ -3950,11 +3944,15 @@ export class ChannelPage {
         if (!r || this.destroyRef.destroyed) return;
         if (r !== 'free') {
           this.myBets.update((prev) => new Map(prev).set(m.id, r));
+          this.unwrapped.update((set) => new Set(set).add(m.id));
           return;
         }
         // Recorded on the server: that unlocks the photo, and you can't bet on it later.
         this.data.openGambleFree(m.id).then(
-          () => this.freeOpened.update((set) => new Set(set).add(m.id)),
+          () => {
+            this.freeOpened.update((set) => new Set(set).add(m.id));
+            this.unwrapped.update((set) => new Set(set).add(m.id));
+          },
           (e) => this.notify.error(e, 'Could not open the surprise.'),
         );
       });

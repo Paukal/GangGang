@@ -7,6 +7,10 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.8.1 · 2026-12-28
+
+- Gamble surprises are wrapped again each time you open the chat, like other surprises. If you already bet on one, tapping it just opens the photo (you can't bet twice).
+
 ## 8.8.0 · 2026-12-28
 
 - New: Split the bill on events (upcoming and past). Open an event, tap "Add expense", enter what it was for, how much and who paid, then pick who shares it, equally or in exact amounts. The card shows how much you owe or are owed, and the fewest payments to settle up. Tap "Paid" when someone pays back. People who owe get a notification with their share.
