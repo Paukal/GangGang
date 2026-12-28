@@ -198,7 +198,9 @@ it('clears expired local history and never returns timed content after the deadl
 });
 
 async function integration() {
-  const { identity: a } = await createIdentity(user);
+  const { identity: a, code, backup } = await createIdentity(user);
+  let generation = 1;
+  let saved: Record<string, unknown> | null = null;
   const { identity: b } = await createIdentity(peer);
   const directory: Roster = { [user]: a.keys, [peer]: b.keys };
   const packages: DeliveryPackage[] = [];
@@ -210,6 +212,21 @@ async function integration() {
   const request = vi.fn((op: string, args: Record<string, unknown>) => {
     const success = (data: unknown) => ({ data, error: null });
     if (op === 'chat_key_roster') return success(directory);
+    if (op === 'chat_key_backup') return success({ keys: a.keys, backup });
+    if (op === 'chat_history_enable') {
+      if (saved || args['p_rotation_secret'] !== a.rotationSecret)
+        throw new Error('Already enabled');
+      saved = {
+        version: 1,
+        credential: args['p_credential'],
+        wrapped: args['p_wrapped'],
+        recovery: args['p_recovery'],
+        consent: args['p_consent'],
+      };
+      return success(null);
+    }
+    if (op === 'chat_history_status') return success(saved);
+    if (op === 'chat_history_missing') return success([]);
     if (op === 'chat_delivery_status') return success({ [user]: true, [peer]: !exhausted });
     if (op === 'chat_device_keys') {
       packages.push(
@@ -269,7 +286,11 @@ async function integration() {
       { provide: SUPABASE, useValue: db },
       {
         provide: AuthService,
-        useValue: { user: () => ({ id: user }), chatSessionId: async () => 'sid' },
+        useValue: {
+          user: () => ({ id: user }),
+          generation: () => generation,
+          chatSessionId: async () => 'sid',
+        },
       },
     ],
   });
@@ -285,6 +306,8 @@ async function integration() {
     a,
     b,
     service,
+    code,
+    changeSession: () => generation++,
     delivery: injector.get(DeliveryService),
     store,
     send,
@@ -471,3 +494,137 @@ it('retries a lost claim response with one ID and signs it into this envelope on
   expect(claims[2]['p_request_id']).not.toBe(claims[0]['p_request_id']);
   expect(decodeProtectedHeader(second.sealed)['request_id']).toBe(claims[2]['p_request_id']);
 });
+
+it('includes an offline recipient archive only after a valid signed opt-in and excludes temporary content', async () => {
+  const { archivePrivate, createHistoryBackup } = await import('./history.crypto');
+  const { a, b, claims, roster } = await pair();
+  const record = await createHistoryBackup(peer, b.identity, b.code, {
+    credential: 'a',
+    key: new Uint8Array(32),
+  });
+  const recipients = await checkDeliveryKeys(
+    claims.map((p) => ({ ...p, consent: record.consent })),
+    roster,
+  );
+  expect(recipients[0].archive).toBeUndefined();
+  expect(recipients[1].archive).toBeDefined();
+  const envelope = await sealDelivery(a, recipients, binding, content);
+  const excluded = await Promise.all([
+    sealDelivery(a, recipients, binding, { ...content, viewOnce: true }),
+    sealDelivery(a, recipients, binding, { ...content, location: { lat: 1 } }),
+    sealDelivery(a, recipients, binding, content, crypto.randomUUID(), true),
+  ]);
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const identity = await restoreIdentity(peer, b.identity.keys, b.backup, b.code);
+  const fetch = vi.fn().mockResolvedValue(null);
+  const open = (token: string) =>
+    openDelivery(identity, peer, a.keys, binding, token, deliveryVault, undefined, { fetch });
+  await expect(open(envelope)).rejects.toThrow('unavailable');
+  identity.archivePrivate = await archivePrivate(peer, identity.keys, record, b.code);
+  await expect(open(envelope)).resolves.toEqual(content);
+  expect(fetch).not.toHaveBeenCalled();
+  for (const token of excluded) await expect(open(token)).rejects.toThrow('unavailable');
+  await expect(
+    openDelivery(
+      identity,
+      peer,
+      a.keys,
+      { ...binding, client_id: 'different' },
+      envelope,
+      deliveryVault,
+      undefined,
+      { fetch },
+    ),
+  ).rejects.toThrow();
+});
+
+it('rewraps a previously received message for a different browser and rejects replay to another message', async () => {
+  const { archivePrivate, archiveConsent, createHistoryBackup } = await import('./history.crypto');
+  const { a, b, open, envelope, recipients } = await pair();
+  await open();
+  const record = await createHistoryBackup(peer, b.identity, b.code, {
+    credential: 'a',
+    key: new Uint8Array(32),
+  });
+  const key = await archiveConsent(peer, b.identity.keys, record.consent);
+  const save = vi.fn();
+  await openDelivery(b.identity, peer, a.keys, binding, envelope, deliveryVault, undefined, {
+    archive: { key, save },
+  });
+  const [digest, wrapped] = save.mock.calls[0];
+  expect(JSON.stringify(wrapped)).not.toContain(content.text);
+  const another = await sealDelivery(a, recipients, binding, { ...content, text: 'different' });
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const identity = await restoreIdentity(peer, b.identity.keys, b.backup, b.code);
+  identity.archivePrivate = await archivePrivate(peer, identity.keys, record, b.code);
+  const fetch = vi.fn().mockResolvedValue(wrapped);
+  await expect(
+    openDelivery(identity, peer, a.keys, binding, envelope, deliveryVault, undefined, { fetch }),
+  ).resolves.toEqual(content);
+  expect(fetch).toHaveBeenCalledWith(digest);
+  await expect(
+    openDelivery(identity, peer, a.keys, binding, another, deliveryVault, undefined, { fetch }),
+  ).rejects.toThrow();
+  await expect(
+    openDelivery(identity, peer, a.keys, binding, envelope, deliveryVault, Date.now() - 1, {
+      fetch,
+    }),
+  ).rejects.toThrow('Expired');
+});
+
+it('links an existing nonexportable identity using a saved code, then restores it after Forget by passkey or fallback', async () => {
+  const { service, code, a, request, store } = await integration();
+  const print = await fingerprint(user, a.keys);
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const credential = vi.fn(async () => ({ credential: 'Y3JlZA', key: key.slice() }));
+  const active = () => true;
+  const link = async (value: string) =>
+    service.enableHistory(
+      user,
+      print,
+      await service.validateHistoryCode(user, print, value),
+      credential,
+      active,
+    );
+  await expect(link('wrong')).rejects.toThrow();
+  expect(credential).not.toHaveBeenCalled();
+  expect(await service.history.status(user)).toBeNull();
+  await link(code);
+  const record = (await service.history.status(user))!;
+  expect(JSON.stringify(request.mock.calls)).not.toContain(code);
+  expect((await service.localKeyState(user)).backedUp).toBe(true);
+  expect((await service.inspectRecovery(user)).archiveUnlocked).toBe(true);
+  await service.forget(user);
+  await service.restorePasskey(user, print, record, credential, active);
+  expect((await store.current<Identity>(['identity', user]))?.archivePrivate?.extractable).toBe(
+    false,
+  );
+  await service.forget(user);
+  await service.restore(user, code, record);
+  expect((await service.inspectRecovery(user)).archiveUnlocked).toBe(true);
+});
+
+it.each(['account', 'forget', 'dialog'])(
+  'does not enroll a late credential after a change to the %s',
+  async (change) => {
+    const { service, code, a, changeSession } = await integration();
+    const print = await fingerprint(user, a.keys);
+    let active = true;
+    await expect(
+      service.enableHistory(
+        user,
+        print,
+        await service.validateHistoryCode(user, print, code),
+        async () => {
+          if (change === 'account') changeSession();
+          else if (change === 'forget') await service.forget(user);
+          else active = false;
+          return { credential: 'Y3JlZA', key: new Uint8Array(32) };
+        },
+        () => active,
+      ),
+    ).rejects.toThrow();
+    expect(await service.history.status(user)).toBeNull();
+    expect((await service.inspectRecovery(user)).archiveUnlocked).toBe(false);
+  },
+);

@@ -3247,6 +3247,24 @@ export type Database = {
         Args: { p_device: string; p_keys: Json; p_packages: Json };
         Returns: Json;
       };
+      chat_history_enable: {
+        Args: {
+          p_consent: string;
+          p_credential: string;
+          p_keys: Json;
+          p_recovery: string;
+          p_rotation_secret: string;
+          p_wrapped: string;
+        };
+        Returns: undefined;
+      };
+      chat_history_get: { Args: { p_digest: string; p_message_id: string }; Returns: string };
+      chat_history_missing: { Args: { p_before?: string; p_limit?: number }; Returns: Json };
+      chat_history_put: {
+        Args: { p_items: Json; p_keys: Json; p_proof: string };
+        Returns: string[];
+      };
+      chat_history_status: { Args: Record<PropertyKey, never>; Returns: Json };
       chat_key_backup: { Args: Record<PropertyKey, never>; Returns: Json };
       chat_key_roster: { Args: { p_channel_id: string }; Returns: Json };
       chat_key_set: {

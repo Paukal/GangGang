@@ -59,6 +59,7 @@ import { MembersData, type MemberRow } from '../members/members.data';
 import { EventsData } from '../events/events.data';
 import { checkInOpen, type EventView, type RsvpState } from '../events/events.model';
 import { OutService } from '../out/out.service';
+import { SealedChatService } from '../chat/sealed-chat.service';
 import { OnlineNow } from '../chat/online-now';
 import { StoryTap } from '../out/story-tap';
 import { openOutViewer } from '../out/out-viewer.dialog';
@@ -267,6 +268,22 @@ export class Dashboard {
   // ------------------------------------------------------------- I'm out / I'm free
   protected readonly outs = inject(OutService);
   private readonly dialog = inject(MatDialog);
+  private readonly sealed = inject(SealedChatService);
+  protected readonly restoreChats = signal(false);
+  protected async chatBackup() {
+    const user = this.auth.user()?.id;
+    const generation = this.auth.generation();
+    const active = () => this.auth.generation() === generation && this.auth.user()?.id === user;
+    if (!user) return;
+    const { ChatKeysDialog } = await import('../chat/chat-keys.dialog');
+    if (active())
+      this.dialog.open(ChatKeysDialog, {
+        data: { user, active, channel: null },
+        autoFocus: 'dialog',
+        width: '440px',
+        maxWidth: '95vw',
+      });
+  }
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly notify = inject(NotifyService);
@@ -298,6 +315,25 @@ export class Dashboard {
 
   constructor() {
     void this.load();
+    effect((onCleanup) => {
+      const user = this.auth.user()?.id;
+      this.sealed.revision();
+      this.restoreChats.set(false);
+      if (!user) return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      void this.sealed
+        .inspectRecovery(user)
+        .then((status) => {
+          if (active)
+            this.restoreChats.set(status.registered && !status.unlocked && !status.setupPending);
+        })
+        .catch(() => {
+          /* The backup panel can retry when back online. */
+        });
+    });
     // Wait for the member list so names and pictures show.
     effect(() => {
       const id = this.route.snapshot.queryParamMap.get('out');

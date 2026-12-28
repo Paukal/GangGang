@@ -18,7 +18,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { PresenceService } from '../presence.service';
 import { AuthService } from '../auth.service';
-import type { ChatKeysData } from '../../features/chat/chat-keys.dialog';
 import { SealedChatService } from '../../features/chat/sealed-chat.service';
 import { LiveLocationService } from '../../features/chat/live-location.service';
 import { ClubEmojiService } from '../../features/emoji/club-emoji.service';
@@ -93,23 +92,6 @@ export class Shell {
       ? user
       : null;
   });
-  private readonly reminderFor = signal<string | null>(null);
-  protected readonly recoveryAvailable = computed(
-    () => !!this.member() && this.reminderFor() === this.member(),
-  );
-  protected async saveRecovery() {
-    const user = this.member();
-    if (!user || !this.recoveryAvailable()) return;
-    const { ChatKeysDialog } = await import('../../features/chat/chat-keys.dialog');
-    const active = () => user === this.member() && this.recoveryAvailable();
-    if (!active()) return;
-    this.dialog.open<InstanceType<typeof ChatKeysDialog>, ChatKeysData>(ChatKeysDialog, {
-      data: { user, active, channel: null },
-      autoFocus: 'dialog',
-      width: '440px',
-      maxWidth: '95vw',
-    });
-  }
   private readonly theme = inject(ThemeService);
   protected readonly chat = inject(ChatService);
   protected readonly notifications = inject(NotificationService);
@@ -190,33 +172,18 @@ export class Shell {
     // A live location share still running (from before the app closed) keeps moving.
     const live = inject(LiveLocationService);
     watchChatEnrollment(this.member, (user) => this.secure.ensureChatKey(user));
-    effect((onCleanup) => {
-      const user = this.member();
-      this.secure.revision();
-      this.secure.recoveryRevision();
-      this.reminderFor.set(null);
-      if (!user) return;
-      let active = true;
-      onCleanup(() => {
-        active = false;
-      });
-      void this.secure
-        .localRecoveryPrint(user)
-        .then((print) => {
-          if (active && print && this.member() === user) this.reminderFor.set(user);
-        })
-        .catch(() => {});
-    });
     const delivery = inject(DeliveryService);
     effect((onCleanup) => {
       const user = this.member();
       this.secure.revision();
       if (!user) return;
       const refresh = () => {
-        if (this.member() === user && document.visibilityState === 'visible')
+        if (this.member() === user && document.visibilityState === 'visible') {
+          void this.secure.maintainHistory(user);
           void delivery.maintain(user).catch(() => {
             /* The composer retries before sending. */
           });
+        }
       };
       untracked(refresh);
       const interval = setInterval(refresh, 60000);

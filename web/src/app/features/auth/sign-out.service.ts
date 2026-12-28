@@ -17,8 +17,18 @@ import { NotificationService } from '../notifications/notification.service';
   template: `
     <h2 mat-dialog-title>Sign out and remove chat keys?</h2>
     <mat-dialog-content>
-      <p>You’ll need your saved recovery code to reopen encrypted chats on this browser.</p>
-      <p>Unread encrypted messages on this device could become unreadable.</p>
+      @if (data.backedUp) {
+        <p>
+          Restore backed-up chats with your passkey or saved recovery code. Wait for earlier
+          messages to finish backing up before signing out.
+        </p>
+      } @else {
+        <p>
+          You’ll need your linked passkey or saved recovery code to reopen encrypted chats on this
+          browser.
+        </p>
+      }
+      <p>Messages without a backup may become unreadable.</p>
       @if (data.earlierKeys) {
         <p>Restoring your current key cannot restore earlier keys or the messages they protect.</p>
       }

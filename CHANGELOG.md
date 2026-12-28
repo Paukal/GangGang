@@ -11,8 +11,8 @@ minor for new features, major for big changes people must notice. New lines go u
 - Fund uploads stop when you leave the form or change accounts. Bank details refresh before copying or showing a payment QR code.
 - The lock-screen notification test checks only the device that started it.
 - New chat messages, photos, videos, voice notes and locations are encrypted on your device.
-- Your first chat key is set up automatically. Save your recovery code from Home or Chat keys before signing out. Signing out removes private keys and can make unread messages unavailable.
-- New messages use one-time keys. Your recovery code lets you send on a new phone. Earlier messages stay on the devices that received them. Keep the original browser data to keep that history.
+- Chat encryption starts automatically. Type and send as usual. The key icon opens backup and contact verification.
+- Choose Chat backup on Home to protect eligible messages with a passkey. Save a private recovery code as a fallback. Wait for earlier messages to finish backing up before signing out or changing phones.
 - Direct chats need both keys. Group members without keys can’t read messages sent before they set up.
 - You can edit, forward, search, mention people and schedule messages. Check scheduled messages if the group or its keys change.
 - Reload GangGang on each device after updating so notifications can resume. If alerts stay paused, open Notification settings and tap “Try again”.

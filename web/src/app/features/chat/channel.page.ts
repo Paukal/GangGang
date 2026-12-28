@@ -249,8 +249,11 @@ interface BodyPart {
           <h1>
             @if (peer(); as p) {
               <span class="name">{{ p.name }}</span>
-            } @else if (!c.photo_path) {
-              <mat-icon [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : null">
+            }
+            @if (!peer() && !c.photo_path) {
+              <mat-icon
+                [attr.aria-label]="c.visibility === 'members' ? 'Private channel' : 'Club channel'"
+              >
                 {{
                   c.kind === 'announcements'
                     ? 'campaign'
@@ -302,6 +305,17 @@ interface BodyPart {
             </p>
           }
         </div>
+        <button
+          mat-icon-button
+          type="button"
+          class="chat-keys-button"
+          (click)="chatKeys()"
+          [disabled]="sealing() || startingKeys()"
+          aria-label="Chat backup and key verification"
+          [title]="keyLabel()"
+        >
+          <mat-icon>key</mat-icon>
+        </button>
         @if (onlinePeople().length && c.kind !== 'direct') {
           <app-people-row
             [people]="onlinePeople()"
@@ -916,19 +930,14 @@ interface BodyPart {
         </section>
       }
 
-      <button
-        mat-button
-        type="button"
-        (click)="chatKeys()"
-        class="chat-keys-button"
-        [disabled]="sealing() || startingKeys()"
-      >
-        <mat-icon>lock</mat-icon>
-        {{ keyLabel() }}
-      </button>
-      @if (status()?.recoveryPending) {
-        <button type="button" class="chat-scheduled" [disabled]="sealing()" (click)="chatKeys()">
-          Save your recovery code for a new phone
+      @if (showKeyWarning()) {
+        <button
+          mat-button
+          type="button"
+          (click)="chatKeys()"
+          [disabled]="sealing() || startingKeys()"
+        >
+          {{ keyLabel() }}
         </button>
       }
       @if (scheduledCount(); as n) {
@@ -1217,7 +1226,7 @@ interface BodyPart {
             rows="1"
             maxlength="4000"
             [attr.aria-label]="'Encrypted message to ' + c.name"
-            placeholder="Encrypted message"
+            placeholder="Message"
             [readonly]="sealing() || restoringLegacyDraft()"
             autocomplete="off"
             spellcheck="false"
@@ -1295,6 +1304,11 @@ interface BodyPart {
       gap: 4px;
       padding-block-end: 8px;
       border-block-end: 1px solid var(--mat-sys-outline-variant);
+    }
+    @media (max-width: 540px) {
+      .head {
+        gap: 0;
+      }
     }
     .title {
       flex: 1;
@@ -1742,23 +1756,23 @@ export class ChannelPage {
     );
   });
   protected readonly startingKeys = signal(false);
+  protected readonly showKeyWarning = computed(
+    () => !this.keysReady() || this.status()?.peers.some((p) => !canReceive(p)),
+  );
   protected readonly keyLabel = computed(() => {
     if (this.startingKeys()) return 'Setting up chat encryption…';
     const status = this.status();
     if (!status) return 'Check chat keys';
     if (status.setupPending) return 'Finish chat setup · Retry';
     if (!status.registered) return 'Chat setup incomplete · Check keys';
-    if (!status.unlocked) return 'Restore your chat key';
+    if (!status.unlocked) return 'Restore chats with a passkey or code';
     if (status.peers.some((p) => p.changed)) return 'Key changed · Verify again';
     if (this.channel()?.kind === 'direct' && !this.keysReady()) return 'Waiting for their chat key';
     const missing = status.peers.filter((p) => !canReceive(p)).length;
-    const unverified = status.peers.filter((p) => canReceive(p) && !p.verified).length;
     if (missing && missing === status.peers.length)
       return 'Only you can read new messages · Chat keys';
-    if (missing && unverified) return missing + ' can’t read · ' + unverified + ' unverified';
     if (missing) return missing + ' can’t read new messages · Chat keys';
-    if (unverified) return 'Encrypted · ' + unverified + ' unverified';
-    return 'Messages encrypted · Chat keys';
+    return 'End-to-end encrypted · Chat backup and key verification';
   });
   /** The message the next one replies to. */
   protected readonly replyingTo = signal<Row | null>(null);
@@ -2082,6 +2096,11 @@ export class ChannelPage {
     await firstValueFrom(ref.afterClosed());
     unregister();
     if (active()) await this.refreshKeys();
+    if (active()) this.retryHistory();
+  }
+
+  private retryHistory() {
+    for (const bubble of this.sealedMessages()) bubble.retryHistory();
   }
 
   protected async encryptedText(message: Message): Promise<void> {
@@ -2466,9 +2485,34 @@ export class ChannelPage {
   protected readonly now = signal(Date.now());
   /** Ticks every second while a self-destructing message is on screen (its countdown). */
   protected readonly tick = signal(chatNow());
-  private readonly hasTimed = computed(() =>
-    this.messages().some((m) => !!m.expires_at && !m.deleted_at),
+  private readonly hasTimed = computed(
+    () =>
+      this.channel()?.kind === 'direct' ||
+      !!this.channel()?.expires_at ||
+      this.messages().some((m) => !!m.expires_at && !m.deleted_at),
   );
+
+  // Quotes and pins can outlive the page containing their original message.
+  // Apply the same deadlines before opening, caching and showing any excerpt.
+  private retained(row: Row) {
+    const channel = this.channel();
+    if (!channel || row.channel_id !== channel.id) return false;
+    const now = Math.max(chatNow(), this.tick());
+    if (
+      (row.expires_at && Date.parse(row.expires_at) <= now) ||
+      (channel.expires_at && Date.parse(channel.expires_at) <= now)
+    )
+      return false;
+    if (row.pending || row.failed) return true;
+    if (channel.kind === 'direct' && Date.parse(row.created_at) + 86400000 <= now) return false;
+    if (
+      channel.visibility === 'members' &&
+      isSealed(row) &&
+      this.pickedIds()?.has(this.myId() ?? '') === false
+    )
+      return false;
+    return !this.clearedMessages.has(row.id);
+  }
 
   // ------------------------------------------------------------- self-destructing messages
   protected readonly timers = [
@@ -2520,10 +2564,8 @@ export class ChannelPage {
     const out: Item[] = [];
     let day = '';
     let prev: Row | null = null;
-    const cutoff = this.channel()?.kind === 'direct' ? this.now() - 24 * 3_600_000 : null;
     for (const m of this.messages()) {
-      if (cutoff !== null && !m.pending && !m.failed && Date.parse(m.created_at) < cutoff) continue;
-      if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) continue;
+      if (!this.retained(m)) continue;
       const d = localDate(new Date(m.created_at));
       if (d !== day) {
         day = d;
@@ -2585,7 +2627,7 @@ export class ChannelPage {
           !row.gift &&
           !row.view_once &&
           isSealed(row) &&
-          (!row.expires_at || Date.parse(row.expires_at) > this.tick())
+          this.retained(row)
         )
           rows.set(row.id, row);
       }
@@ -2617,6 +2659,7 @@ export class ChannelPage {
                 cancelled ||
                 session !== this.chatSession() ||
                 revision !== this.secure.revision() ||
+                !this.retained(row) ||
                 !this.status()?.unlocked
               )
                 return;
@@ -2760,6 +2803,7 @@ export class ChannelPage {
           void this.data.refreshClock().then(() => this.tick.set(chatNow()));
           void this.backfill(id);
           this.refreshMissingKeys();
+          this.retryHistory();
         }
         this.readRequests.next();
         this.resendWaiting();
@@ -2794,6 +2838,7 @@ export class ChannelPage {
     });
     const onOnline = () => {
       this.refreshMissingKeys();
+      this.retryHistory();
       this.scheduleResend(1500);
     };
     window.addEventListener('online', onOnline);
@@ -3014,12 +3059,20 @@ export class ChannelPage {
     if (
       !user ||
       channel?.id !== channelId ||
-      !(channel.clears_each_turn || channel.kind === 'announcements')
+      !(
+        channel.clears_each_turn ||
+        channel.kind === 'announcements' ||
+        channel.visibility === 'members'
+      )
     )
       return;
     const session = this.chatSession();
     if (!afterClear && this.clearCheck?.session === session) return;
-    const persisted = this.loadedPosts();
+    const checkMembershipOnly =
+      channel.visibility === 'members' &&
+      !channel.clears_each_turn &&
+      channel.kind !== 'announcements';
+    const persisted = this.loadedPosts().filter((row) => !checkMembershipOnly || isSealed(row));
     if (!persisted.length) return;
     const ids = Array.from(new Set(persisted.map((row) => row.id)));
 
@@ -3027,7 +3080,13 @@ export class ChannelPage {
     const active = () =>
       this.clearCheck === check && !this.destroyRef.destroyed && session === this.chatSession();
     try {
-      if (!afterClear && ids.length > PAGE_SIZE) {
+      // An administrator may retain access to channel metadata after losing
+      // membership. Probe one current sealed row through recipient-aware RLS.
+      if (checkMembershipOnly && ids.length > 1) {
+        const newest = persisted.reduce((a, b) => (a.created_at > b.created_at ? a : b));
+        const probe = await this.data.messageLifetimes(channelId, user, [newest.id]);
+        if (!active() || probe.length) return;
+      } else if (!afterClear && ids.length > PAGE_SIZE) {
         // The bulk delete removes everything before a cutoff. Avoid checking
         // every loaded page while the oldest known row still exists.
         const oldest = persisted.reduce((a, b) => (a.created_at < b.created_at ? a : b));
@@ -4112,7 +4171,7 @@ export class ChannelPage {
       session === this.chatSession() &&
       revision === this.secure.revision() &&
       !!this.composerOwner() &&
-      (!m.expires_at || Date.parse(m.expires_at) > Math.max(chatNow(), this.tick())) &&
+      this.retained(m) &&
       this.messages().some((row) => row.id === m.id && !row.deleted_at);
   }
 
@@ -5110,7 +5169,7 @@ export class ChannelPage {
     if (isEncryptedText(m.body)) return 'Encrypted text';
     if (m.view_once || m.gift) return '🎁 Surprise';
     if (isSealed(m)) {
-      if (m.expires_at && Date.parse(m.expires_at) <= this.tick()) return 'Message expired';
+      if (!this.retained(m)) return 'Message expired';
       if (!this.status()?.unlocked) return 'Encrypted message';
       const cached = this.excerpts().get(m.id);
       if (

@@ -23,6 +23,7 @@ export interface Identity {
   encPrivate: CryptoKey;
   sigPrivate: CryptoKey;
   rotationSecret: string;
+  archivePrivate?: CryptoKey;
 }
 
 export interface Binding {

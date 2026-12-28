@@ -16,6 +16,11 @@ async function setup(
   const save = vi.fn().mockResolvedValue(undefined);
   const service = {
     revision: signal(0),
+    history: { status: vi.fn().mockResolvedValue(null) },
+    validateHistoryCode: vi.fn().mockResolvedValue(() => 'saved-code'),
+    enableHistory: vi.fn(),
+    progress: signal(null),
+    inspectRecovery: vi.fn().mockResolvedValue(status),
     localRecoveryPrint: vi.fn().mockResolvedValue('current'),
     ensureChatKey: vi.fn().mockResolvedValue(undefined),
     recoveryRevision: signal(0),
@@ -265,4 +270,24 @@ it('offers a retry instead of asking for a code before first registration is con
   await dialog['refresh']();
   expect(service.ensureChatKey).toHaveBeenCalledWith('alice');
   expect(dialog['status']()?.recoveryPending).toBe(true);
+});
+
+it('requires valid saved-code confirmation before showing passkey creation and invalidates it on edits', async () => {
+  const { dialog, fixture, service } = await setup({ ...pendingRecovery, recoveryPending: false });
+  Object.defineProperty(dialog, 'supported', { value: true });
+  const code = dialog['recoveryCode'];
+  code.setValue('wrong');
+  service.validateHistoryCode.mockRejectedValueOnce(new Error('Invalid code'));
+  await dialog['validateCode']();
+  await dialog['passkey']();
+  expect(service.enableHistory).not.toHaveBeenCalled();
+  code.setValue('saved-code');
+  await dialog['validateCode']();
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).toContain('Back up with a passkey');
+  code.setValue('changed');
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).not.toContain('Back up with a passkey');
+  await dialog['passkey']();
+  expect(service.enableHistory).not.toHaveBeenCalled();
 });

@@ -204,7 +204,14 @@ export class DeliveryService {
     const recipients = await checkDeliveryKeys(data as unknown as DeliveryPackage[], roster);
     if (!recipients.some((r) => r.user === user && r.device === device))
       throw new Error('Missing local device');
-    const envelope = await sealDelivery(identity, recipients, binding, content, requestId);
+    const envelope = await sealDelivery(
+      identity,
+      recipients,
+      binding,
+      content,
+      requestId,
+      timer !== null,
+    );
     const { deliveryVault } = await import('./delivery-vault');
     // Also archive the sender's key before handing the ciphertext to an
     // outbox, schedule or edit. Failure must leave the composer intact.

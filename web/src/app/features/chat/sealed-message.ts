@@ -1,3 +1,4 @@
+import { HistoryUnavailable } from './history.data';
 import { chatNow } from './chat-clock';
 import {
   ChangeDetectionStrategy,
@@ -33,8 +34,8 @@ import { linkParts } from './chat-text';
       @if (item.earlierKey) {
         <small>Opened with an earlier key</small>
       }
-      @if (item.unverified) {
-        <small>Unverified sender key</small>
+      @if (item.historicalSender) {
+        <small>Unverified former member</small>
       }
       @if (item.forwarded) {
         <small>Forwarded</small>
@@ -102,10 +103,10 @@ import { linkParts } from './chat-text';
         type="button"
         class="chat-mention"
         (pointerdown)="$event.stopPropagation()"
-        (click)="keys.emit()"
+        (click)="pendingHistory() ? retryHistory() : keys.emit()"
       >
         <mat-icon inline>lock</mat-icon>
-        Can't open · Check keys
+        {{ pendingHistory() ? 'Retry history' : "Can't open · Check keys" }}
       </button>
     } @else {
       <span>Opening…</span>
@@ -179,6 +180,11 @@ export class SealedMessage {
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
   protected readonly locked = signal(false);
+  protected readonly pendingHistory = signal(false);
+  private resume?: () => void;
+  retryHistory() {
+    this.resume?.();
+  }
   private generation = 0;
 
   private resetContent() {
@@ -189,6 +195,7 @@ export class SealedMessage {
     this.loading.set(false);
     this.failed.set(false);
     this.locked.set(false);
+    this.pendingHistory.set(false);
   }
 
   constructor() {
@@ -234,19 +241,49 @@ export class SealedMessage {
       )
         return;
       let active = true;
-      onCleanup(() => (active = false));
-      void this.service
-        .open(user, row)
-        .then((value) => {
-          if (!active) return;
-          this.locked.set(false);
-          this.opened.set({ content: value, user, row, revision, verification });
-        })
-        .catch(() => {
-          if (!active) return;
-          this.resetContent();
-          this.locked.set(true);
-        });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const delays = [2000, 8000, 30000];
+      const valid = () =>
+        active &&
+        user === this.userId() &&
+        revision === this.service.revision() &&
+        row === this.row() &&
+        !row.deleted_at &&
+        (!row.expires_at || Date.parse(row.expires_at) > chatNow());
+      const clear = () => {
+        clearTimeout(timer);
+        this.resume = undefined;
+      };
+      onCleanup(() => {
+        active = false;
+        clear();
+      });
+      const attempt = () => {
+        clear();
+        if (!valid()) return;
+        void this.service
+          .open(user, row)
+          .then((value) => {
+            if (!valid()) return;
+            this.locked.set(false);
+            this.pendingHistory.set(false);
+            this.opened.set({ content: value, user, row, revision, verification });
+          })
+          .catch((error) => {
+            if (!valid()) return;
+            this.resetContent();
+            this.locked.set(true);
+            if (!(error instanceof HistoryUnavailable) || row.view_once || row.expires_at) return;
+            this.pendingHistory.set(true);
+            this.resume = attempt;
+            const delay = delays.shift();
+            if (delay)
+              timer = setTimeout(() => {
+                if (navigator.onLine && document.visibilityState === 'visible') attempt();
+              }, delay);
+          });
+      };
+      untracked(attempt);
     });
   }
 

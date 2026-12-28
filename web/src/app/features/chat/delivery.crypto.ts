@@ -1,3 +1,4 @@
+import { archiveConsent, wrapHistory, unwrapHistory, type ArchiveKey } from './history.crypto';
 import { chatNow } from './chat-clock';
 import {
   CompactEncrypt,
@@ -41,6 +42,7 @@ export interface DeliveryPackage {
   device: string;
   id: string;
   signed: string;
+  consent?: string;
 }
 export interface PrivateDelivery {
   id: string;
@@ -97,7 +99,7 @@ export async function checkDeliveryKeys(packages: DeliveryPackage[], roster: Ros
   const devices = new Set<string>();
   const ids = new Set<string>();
   const recipients = await Promise.all(
-    packages.map(async ({ user, device, id, signed }) => {
+    packages.map(async ({ user, device, id, signed, consent }) => {
       if (
         !Object.hasOwn(roster, user) ||
         !device ||
@@ -130,7 +132,12 @@ export async function checkDeliveryKeys(packages: DeliveryPackage[], roster: Ros
         throw new Error('Invalid delivery key');
       const key = { kty: 'EC', crv: 'P-256', x: data.x, y: data.y };
       if (data.x === keys.enc.x && data.y === keys.enc.y) throw new Error('Expected a one-use key');
-      return { user, device, id, key };
+      // Only the recipient's signature can opt them into recoverable history.
+      // An unsupported or damaged optional backup must not stop ordinary delivery.
+      const archive = consent
+        ? await archiveConsent(user, keys, consent).catch(() => undefined)
+        : undefined;
+      return { user, device, id, key, archive };
     }),
   );
   if (!recipients.length || users.size !== Object.keys(roster).length)
@@ -142,14 +149,21 @@ export function usesDeliveryKeys(envelope: string) {
   return decodeProtectedHeader(envelope).typ === messageType;
 }
 
-// The server receives only this signed envelope. No recipient entry uses an
-// account's recoverable encryption key, including for the sender's own copy.
+async function hash(bytes: Uint8Array) {
+  return base64url.encode(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))),
+  );
+}
+
+// All devices keep one-use delivery. Only a signed opt-in adds a separate
+// archive box, encrypted to a key independent of the recoverable identity.
 export async function sealDelivery(
   identity: Identity,
   recipients: Awaited<ReturnType<typeof checkDeliveryKeys>>,
   binding: Binding,
   content: unknown,
   requestId: string = crypto.randomUUID(),
+  timed = false,
 ) {
   const secret = crypto.getRandomValues(new Uint8Array(32));
   const { channel_id, client_id, sender_id, reply_to } = binding;
@@ -173,7 +187,24 @@ export async function sealDelivery(
     for (const { user, device, id, key } of recipients) {
       boxes.addRecipient(key).setUnprotectedHeader({ kid: id, user, device });
     }
-    const bytes = utf8.encode(JSON.stringify({ body, boxes: await boxes.encrypt() }));
+    const delivery = { body, boxes: await boxes.encrypt() };
+    const options = content as { viewOnce?: boolean; location?: unknown };
+    const recipientsByUser = new Map<string, ArchiveKey>();
+    if (!timed && !options?.viewOnce && !options?.location) {
+      for (const { user, archive } of recipients) if (archive) recipientsByUser.set(user, archive);
+    }
+    const history: Record<string, string> = Object.create(null);
+    if (recipientsByUser.size) {
+      const digest = await hash(utf8.encode(JSON.stringify(delivery)));
+      await Promise.all(
+        [...recipientsByUser].map(async ([user, key]) => {
+          history[user] = await wrapHistory(user, digest, secret, key);
+        }),
+      );
+    }
+    const bytes = utf8.encode(
+      JSON.stringify(recipientsByUser.size ? { ...delivery, history } : delivery),
+    );
     return await new CompactSign(bytes)
       .setProtectedHeader({ alg: sign, typ: messageType, request_id: requestId })
       .sign(identity.sigPrivate);
@@ -199,9 +230,13 @@ export interface DeliveryVault {
   ): Promise<void>;
 }
 
-// Reopening history requires BOTH this browser's locally wrapped message key
-// and the matching account identity. Only the exact authenticated row can use
-// it. Consume the one-use key and store its replacement in one transaction.
+// An explicit backup supplements the local vault. Callers must opt in to
+// archive access only for eligible server messages, never notification previews.
+export interface HistoryAccess {
+  fetch?: (digest: string) => Promise<string | null>;
+  archive?: { key: ArchiveKey; save: (digest: string, wrapped: string) => void };
+}
+
 export async function openDelivery(
   identity: Identity,
   user: string,
@@ -210,6 +245,7 @@ export async function openDelivery(
   envelope: string,
   vault: DeliveryVault,
   expires?: number,
+  access?: HistoryAccess,
 ) {
   const checkDeadline = (at?: number) => {
     if (at !== undefined && !(at > chatNow())) throw new Error('Expired history');
@@ -220,7 +256,15 @@ export async function openDelivery(
   });
   if (protectedHeader.typ !== messageType || protectedHeader.b64 !== undefined)
     throw new Error('Invalid delivery signature');
-  const { body, boxes } = JSON.parse(decode.decode(payload)) as { body: string; boxes: GeneralJWE };
+  const {
+    body,
+    boxes,
+    history: archiveBoxes,
+  } = JSON.parse(decode.decode(payload)) as {
+    body: string;
+    boxes: GeneralJWE;
+    history?: Record<string, string>;
+  };
   if (!Array.isArray(boxes?.recipients) || typeof body !== 'string')
     throw new Error('Invalid delivery');
   const recipients = boxes.recipients.filter((r) => r?.header?.['user'] === user);
@@ -233,11 +277,10 @@ export async function openDelivery(
   )
     throw new Error('Invalid delivery recipients');
   const print = await fingerprint(user, identity.keys);
-  const digest = base64url.encode(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(payload))),
-  );
+  const digest = await hash(payload);
   const { history, delivery } = await vault.load(user, print, digest, ids);
   let secret: Uint8Array;
+  let fromArchive = false;
   if (history) {
     checkDeadline(history.expires);
     const entry = await compactDecrypt(history.wrapped, identity.encPrivate, wrapped);
@@ -249,6 +292,18 @@ export async function openDelivery(
     )
       throw new Error('Invalid history');
     secret = entry.plaintext;
+  } else if (
+    (!delivery || delivery.expires <= Date.now()) &&
+    identity.archivePrivate &&
+    !expires &&
+    access?.fetch
+  ) {
+    const inline = archiveBoxes?.[user];
+    const archived = inline ?? (await access.fetch(digest));
+    if (!archived) throw new Error('Message unavailable on this device');
+    const context = inline ? await hash(utf8.encode(JSON.stringify({ body, boxes }))) : digest;
+    secret = await unwrapHistory(user, context, archived, identity.archivePrivate);
+    fromArchive = true;
   } else {
     if (!delivery || delivery.print !== print || delivery.expires <= Date.now())
       throw new Error('Message unavailable on this device');
@@ -275,7 +330,13 @@ export async function openDelivery(
     if (history && expires !== undefined && (history.expires ?? Infinity) > expires) {
       await vault.shorten(user, print, digest, expires);
     }
-    if (!history && delivery) {
+    const options = value as { viewOnce?: boolean; location?: unknown };
+    const eligible = !expires && !options?.location && !options?.viewOnce;
+    if (fromArchive && !eligible) throw new Error('Ineligible message');
+    if (eligible && access?.archive && !archiveBoxes?.[user]) {
+      access.archive.save(digest, await wrapHistory(user, digest, secret, access.archive.key));
+    }
+    if (!fromArchive && !history && delivery) {
       const wrapped = await new CompactEncrypt(secret)
         .setProtectedHeader({ alg: wrap, enc, typ: historyType, digest, sub: user, print })
         .encrypt(identity.keys.enc);

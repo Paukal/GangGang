@@ -1,4 +1,10 @@
 import {
+  usePasskey,
+  passkeySupported,
+  UnsupportedPasskey,
+  type HistoryBackup,
+} from './history.crypto';
+import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -27,7 +33,7 @@ import { RecoveryKeyChanged, SealedChatService, type KeyStatus } from './sealed-
 
 export interface ChatKeysData {
   user: string;
-  /** Outside a chat, only show the recovery reminder for this browser. */
+  /** Home and sign-out show only account backup and recovery controls. */
   channel: string | null;
   nameOf?: (user: string) => string;
   active: () => boolean;
@@ -44,8 +50,19 @@ export interface ChatKeysData {
     ReactiveFormsModule,
   ],
   template: `
-    <h2 mat-dialog-title>Chat keys</h2>
+    <h2 mat-dialog-title>
+      {{
+        data.channel
+          ? 'Chat keys'
+          : status()?.registered && !status()?.unlocked
+            ? 'Restore chats'
+            : 'Chat backup'
+      }}
+    </h2>
     <mat-dialog-content translate="no">
+      @if (error(); as message) {
+        <p role="alert">{{ message }}</p>
+      }
       @if (prepared(); as key) {
         <p>Save this recovery code somewhere safe before continuing. Never share it with anyone.</p>
         <p>Use it to restore your chat key on another device or after clearing browser data.</p>
@@ -69,13 +86,94 @@ export interface ChatKeysData {
           </button>
         </div>
       } @else if (status(); as keys) {
+        @if (keys.registered && !keys.setupPending) {
+          @if (data.channel) {
+            <h3>Encrypted chat backup</h3>
+          }
+          @if (backup() === undefined) {
+            <p>Backup status unavailable. Refresh to try again.</p>
+          } @else if (backup() && keys.archiveUnlocked) {
+            <p>Passkey backup is on. Use your passkey or saved code to restore chats.</p>
+            @if (progress(); as state) {
+              @switch (state) {
+                @case ('saving') {
+                  <p role="status">Saving earlier messages… Keep GangGang open.</p>
+                }
+                @case ('saved') {
+                  <p role="status">Earlier eligible messages backed up.</p>
+                }
+                @case ('partial') {
+                  <p>
+                    Some messages couldn’t be opened here. Try again on the device that received
+                    them.
+                  </p>
+                }
+                @case ('failed') {
+                  <p>Couldn’t finish saving earlier messages. Try again online.</p>
+                }
+              }
+            }
+            @if (progress() === 'failed' || progress() === 'partial') {
+              <button mat-button type="button" [disabled]="busy()" (click)="sync()">
+                Back up earlier messages
+              </button>
+            }
+          } @else if (backup()) {
+            <p>Unlock eligible history with the passkey you used for GangGang.</p>
+            @if (supported) {
+              <button mat-flat-button type="button" [disabled]="busy()" (click)="passkey()">
+                Restore with a passkey
+              </button>
+            } @else {
+              <p>Passkeys aren’t available here. Use your recovery code.</p>
+            }
+          } @else if (keys.unlocked) {
+            <p>
+              Use a passkey to restore chats on another device. This makes eligible messages
+              recoverable with your passkey or saved code. Timed messages, locations and
+              disappearing photos stay out.
+            </p>
+            @if (supported) {
+              @if (!keys.recoveryPending) {
+                <p>Enter your saved recovery code once to link this key.</p>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <mat-label>Saved recovery code</mat-label>
+                  <input
+                    matInput
+                    type="password"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    [formControl]="recoveryCode"
+                    [readonly]="busy()"
+                  />
+                </mat-form-field>
+              }
+              @if (!keys.recoveryPending && !validatedCode()) {
+                <button
+                  mat-flat-button
+                  type="button"
+                  [disabled]="busy() || !recoveryCode.value.trim()"
+                  (click)="validateCode()"
+                >
+                  Continue
+                </button>
+              } @else {
+                <button mat-flat-button type="button" [disabled]="busy()" (click)="passkey()">
+                  Back up with a passkey
+                </button>
+              }
+            } @else {
+              <p>Passkeys aren’t available here. Keep a copy of your recovery code.</p>
+            }
+          }
+        }
         @if (keys.unlocked) {
           @if (keys.recoveryPending) {
-            <h3>Save your recovery code</h3>
+            <h3>Recovery code</h3>
             <p>
-              Save the code in a password manager before you change phones or clear this browser.
-              Without it, you could lose access to your chats. New devices won’t have your earlier
-              forward-secret messages.
+              Keep a private copy in a password manager in case you lose access to your passkey or
+              this browser.
             </p>
             @if (revealedCode(); as code) {
               <p>Keep your recovery code private.</p>
@@ -120,17 +218,20 @@ export interface ChatKeysData {
               Replace chat key
             </button>
           }
-        } @else if (keys.setupPending) {
+        }
+        @if (keys.setupPending) {
           <h3>Finish setting up chat</h3>
           <p>
             Your key is saved on this browser. Refresh when you’re online to confirm setup and save
             your recovery code.
           </p>
-        } @else if (keys.registered) {
-          <h3>Restore your chat key on this device</h3>
+        } @else if (keys.registered && (!keys.unlocked || (backup() && !keys.archiveUnlocked))) {
+          <h3>
+            {{ backup() ? 'Or use your recovery code' : 'Restore your chat key on this device' }}
+          </h3>
           <p>
-            Enter the recovery code you saved when you set up your chat key. Messages protected by
-            one-use keys stay on the devices that received them.
+            Enter the code you saved when you set up your chat key. Messages without a backup stay
+            on the devices that received them.
           </p>
           <form [formGroup]="restoreForm" (ngSubmit)="restoreKey()">
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -159,11 +260,13 @@ export interface ChatKeysData {
             Lost your code? Replace the key on a device that still has it. Signing in alone cannot
             replace a key.
           </p>
-        } @else {
+        } @else if (!keys.registered && data.channel) {
           <p>Set up a chat key for your account.</p>
           <button mat-flat-button type="button" (click)="prepareKey(false)" [disabled]="busy()">
             Create chat key
           </button>
+        } @else if (!keys.registered) {
+          <p>Chat setup runs automatically. Stay online and refresh in a moment.</p>
         }
 
         @if (keys.peers.length) {
@@ -244,12 +347,9 @@ export interface ChatKeysData {
           Forget keys on this device
         </button>
       }
-      @if (error(); as message) {
-        <p role="alert">{{ message }}</p>
-      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      @if (data.channel && !prepared()) {
+      @if (!prepared()) {
         <button mat-button type="button" (click)="refresh()" [disabled]="busy()">Refresh</button>
       }
       <button mat-button type="button" mat-dialog-close [disabled]="busy()">Close</button>
@@ -308,6 +408,61 @@ export class ChatKeysDialog {
   private readonly sealed = inject(SealedChatService);
   private readonly destroy = inject(DestroyRef);
 
+  protected readonly supported = passkeySupported();
+  protected readonly backup = signal<HistoryBackup | null | undefined>(undefined);
+  protected readonly progress = computed(() => {
+    const progress = this.sealed.progress();
+    return progress?.user === this.data.user ? progress.state : null;
+  });
+
+  protected sync() {
+    if (this.active()) void this.sealed.maintainHistory(this.data.user, true);
+  }
+
+  protected readonly validatedCode = signal<(() => string) | null>(null);
+  protected async validateCode() {
+    const keys = this.status();
+    const print = keys?.expected;
+    const code = this.recoveryCode.value;
+    if (!print || !keys.unlocked || !code.trim() || this.backup() !== null) return;
+    await this.perform(async () => {
+      const validated = await this.sealed.validateHistoryCode(this.data.user, print, code);
+      if (this.active() && this.status() === keys && this.recoveryCode.value === code)
+        this.validatedCode.set(validated);
+    }, 'Could not verify this recovery code. Check it and your connection, then try again.');
+  }
+
+  protected async passkey() {
+    const keys = this.status();
+    const backup = this.backup();
+    if (!keys?.expected || !this.supported || backup === undefined || keys.archiveUnlocked) return;
+    const user = this.data.user;
+    const print = keys.expected;
+    const prompt = () => usePasskey(user, print, backup?.credential);
+    const active = () => this.active() && this.status() === keys;
+    await this.perform(
+      async () => {
+        if (backup) {
+          await this.sealed.restorePasskey(user, print, backup, prompt, active);
+        } else if (keys.unlocked) {
+          if (!keys.recoveryPending && !this.validatedCode()) return;
+          await this.sealed.enableHistory(
+            user,
+            print,
+            keys.recoveryPending ? null : this.validatedCode(),
+            prompt,
+            active,
+          );
+        }
+        this.recoveryCode.reset();
+        if (this.active()) await this.loadStatus();
+      },
+      backup
+        ? 'Could not restore this backup. Try again or use your saved recovery code.'
+        : 'Could not confirm backup. Check your code and connection, then refresh.',
+    );
+  }
+
   protected readonly status = signal<KeyStatus | null>(null);
   protected readonly hasLocalKeys = signal(false);
   protected readonly busy = signal(false);
@@ -338,6 +493,9 @@ export class ChatKeysDialog {
   });
 
   constructor() {
+    this.recoveryCode.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.validatedCode.set(null));
     this.ref
       .beforeClosed()
       .pipe(takeUntilDestroyed())
@@ -395,7 +553,7 @@ export class ChatKeysDialog {
         const confirmed = await confirmAction(this.dialog, {
           title: 'Replace your chat key?',
           message:
-            'Your old key will stop working for future messages. Only devices that still have the previous key can read earlier messages. Members will need to verify your new fingerprint.' +
+            'Your old key will stop working for future messages. This permanently removes the passkey backup and saved history for the previous key. Only devices with the old keys can read earlier messages. Members will need to verify your new fingerprint.' +
             (status.recoveryPending
               ? ' This also removes the unsaved recovery code for your old key.'
               : ''),
@@ -434,9 +592,17 @@ export class ChatKeysDialog {
   protected async restoreKey(): Promise<void> {
     const code = this.recoveryCode.value.trim();
     const status = this.status();
-    if (!code || !status?.registered || status.unlocked || this.prepared()) return;
+    if (
+      !code ||
+      !status?.registered ||
+      (status.unlocked && (!this.backup() || status.archiveUnlocked)) ||
+      this.prepared()
+    )
+      return;
     await this.perform(async () => {
-      await this.sealed.restore(this.data.user, code);
+      await this.sealed.restore(this.data.user, code, this.backup(), () => {
+        if (!this.active()) throw new Error('Chat closed');
+      });
       if (!this.active()) return;
       this.recoveryCode.reset();
       await this.loadStatus();
@@ -463,7 +629,7 @@ export class ChatKeysDialog {
       const confirmed = await confirmAction(this.dialog, {
         title: 'Forget chat keys on this device?',
         message:
-          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You may lose access to unread messages on this device. You’ll need your saved recovery code to restore your current key here. If you lose both the code and your last device key, you cannot restore or replace the key.' +
+          'This erases your chat keys and earlier unencrypted drafts on this browser. Older keys cannot be recovered. You may lose access to unread messages on this device. You’ll need your linked passkey or saved recovery code to restore your current key. Messages without a backup may be lost.' +
           (hasLegacyOutbox(this.data.user)
             ? ' Unsent messages from older versions stay unencrypted on this browser until you send or discard them.'
             : '') +
@@ -483,24 +649,18 @@ export class ChatKeysDialog {
   }
 
   private async loadStatus(): Promise<void> {
+    this.validatedCode.set(null);
     this.hideRecovery();
     this.checking.set(null);
     this.status.set(null);
+    this.backup.set(undefined);
+    const backup = this.sealed.history.status(this.data.user).catch(() => undefined);
     if (!this.data.channel) {
-      const fingerprint = await this.sealed.localRecoveryPrint(this.data.user);
+      const status = await this.sealed.inspectRecovery(this.data.user);
+      const record = await backup;
       if (!this.active()) return;
-      if (!fingerprint) {
-        this.ref.close();
-        return;
-      }
-      this.status.set({
-        registered: true,
-        unlocked: true,
-        expected: fingerprint,
-        fingerprint,
-        peers: [],
-        recoveryPending: true,
-      });
+      this.backup.set(record);
+      this.status.set(status);
       return;
     }
     // Local erasure remains available if the published identity changed or the server is offline.
@@ -509,7 +669,11 @@ export class ChatKeysDialog {
     this.hasLocalKeys.set(hasLocalKeys);
     try {
       const status = await this.sealed.inspect(this.data.user, this.data.channel);
-      if (this.active()) this.status.set(status);
+      const record = await backup;
+      if (this.active()) {
+        this.backup.set(record);
+        this.status.set(status);
+      }
     } catch {
       if (this.active()) this.error.set('Could not load chat keys. Try refreshing.');
     }
@@ -565,9 +729,14 @@ export class ChatKeysDialog {
     } catch (e) {
       if (this.active())
         this.error.set(
-          e instanceof RecoveryKeyChanged
-            ? 'Your chat key changed. Use the recovery code from the device where you replaced it.'
-            : error,
+          e instanceof UnsupportedPasskey ||
+            (e instanceof DOMException && e.name === 'NotSupportedError')
+            ? 'This passkey doesn’t support encrypted backups. Try a different provider or use your recovery code.'
+            : e instanceof DOMException && e.name === 'NotAllowedError'
+              ? 'Passkey request canceled or unavailable. You can try again.'
+              : e instanceof RecoveryKeyChanged
+                ? 'Your chat key changed. Use the recovery code from the device where you replaced it.'
+                : error,
         );
     } finally {
       this.busy.set(false);

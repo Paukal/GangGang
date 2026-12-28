@@ -1,3 +1,6 @@
+import { ChatHistoryData, HistoryUnavailable } from './history.data';
+import type { HistoryBackup, PasskeyResult } from './history.crypto';
+import type { HistoryAccess } from './delivery.crypto';
 import { DeliveryService } from './delivery.service';
 import { deliveryVault } from './delivery-vault';
 import { closeOtherPreviews } from '../../core/preview-settings';
@@ -21,6 +24,7 @@ import {
 export class RecoveryKeyChanged extends Error {}
 
 export interface KeyStatus {
+  archiveUnlocked?: boolean;
   recoveryPending?: boolean;
   setupPending?: boolean;
   registered: boolean;
@@ -108,6 +112,7 @@ export interface LocalChatKeyState {
   recoveryPending: boolean;
   setupPending: boolean;
   earlierKeys: boolean;
+  backedUp?: boolean;
 }
 type SignedOutSession = { id: string; mayEnroll: boolean };
 
@@ -121,7 +126,8 @@ function readLocalKeyState(store: IDBObjectStore, user: string) {
     result: (): LocalChatKeyState => ({
       generation: generation.result ?? 0,
       hasKeys: !!identities.result?.length || !!setup.result,
-      recoveryPending: !!recovery.result,
+      recoveryPending: !!recovery.result && !identities.result?.[0]?.value?.archivePrivate,
+      ...(identities.result?.[0]?.value?.archivePrivate ? { backedUp: true } : {}),
       setupPending: !!setup.result,
       earlierKeys: (identities.result?.length ?? 0) > 1,
     }),
@@ -238,6 +244,23 @@ export class ChatKeyStore {
       };
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  async attachArchive(user: string, print: string, generation: number, archive: CryptoKey) {
+    await this.request('readwrite', (store) => {
+      const version = store.get(['generation', user]);
+      const key = ['identity', user];
+      const row = store.get(key);
+      row.onsuccess = () => {
+        const own = row.result?.[0];
+        if ((version.result ?? 0) !== generation || own?.print !== print)
+          return store.transaction.abort();
+        own.value.archivePrivate = archive;
+        store.put(row.result, key);
+        store.put(generation + 1, ['generation', user]);
+      };
+      return row;
     });
   }
 
@@ -701,15 +724,203 @@ export class SealedChatService {
     };
   }
 
-  async restore(user: string, code: string) {
+  readonly history = new ChatHistoryData(this.db, (user) => this.authorization(user));
+  readonly progress = signal<{
+    user: string;
+    state: 'saving' | 'saved' | 'partial' | 'failed';
+  } | null>(null);
+  private historyTask?: { user: string; revision: number; at: number };
+
+  async inspectRecovery(user: string): Promise<KeyStatus> {
+    const own = await this.identity(user);
+    const saved = await this.backup(user);
+    const { fingerprint } = await import('./sealed.crypto');
+    const expected = saved ? await fingerprint(user, saved.keys) : null;
+    const unlocked = !!own && (await fingerprint(user, own.keys)) === expected;
+    const pending = await this.store.get<FirstKey>(['enrollment', user]);
+    const recoveryPending = unlocked && !!(await this.localRecoveryPrint(user));
+    this.check(user);
+    return {
+      unlocked,
+      registered: !!saved,
+      expected,
+      fingerprint: unlocked ? expected : null,
+      peers: [],
+      recoveryPending,
+      setupPending: !own && !!pending,
+      archiveUnlocked: unlocked && !!own?.archivePrivate,
+    };
+  }
+
+  // Validate a manually supplied code before the user creates a credential.
+  // The returned proof lives only in this dialog and expires with the identity.
+  async validateHistoryCode(user: string, print: string, supplied: string) {
+    const session = this.auth.generation();
+    const guard = await this.identityGuard(user);
+    const saved = await this.backup(user);
+    const own = await this.identity(user);
+    const { fingerprint, restoreIdentity } = await import('./sealed.crypto');
+    if (
+      !own ||
+      !saved ||
+      (await fingerprint(user, saved.keys)) !== print ||
+      (await fingerprint(user, own.keys)) !== print
+    )
+      throw new RecoveryKeyChanged();
+    const code = supplied.trim();
+    const restored = await restoreIdentity(user, saved.keys, saved.backup, code);
+    if (restored.rotationSecret !== own.rotationSecret) throw new RecoveryKeyChanged();
+    guard.checkCurrent();
+    return () => {
+      guard.checkCurrent();
+      if (session !== this.auth.generation()) throw new ChatSessionChanged();
+      return code;
+    };
+  }
+
+  async enableHistory(
+    user: string,
+    print: string,
+    validated: (() => string) | null,
+    credential: () => Promise<PasskeyResult>,
+    active: () => boolean,
+  ) {
+    if (!active()) throw new ChatSessionChanged();
+    const suppliedCode = validated?.();
+    const guard = this.identityGuard(user);
+    // Start the authenticator in the click's user activation. A changed
+    // account, explicit Forget or concurrent registration invalidates this work.
+    const session = this.auth.generation();
+    const [context, passkey] = await Promise.all([guard, credential()]);
+    const check = () => {
+      if (!active() || this.auth.generation() !== session) throw new ChatSessionChanged();
+      context.checkCurrent();
+    };
+    try {
+      check();
+      const own = await this.identity(user);
+      const saved = await this.backup(user);
+      const { fingerprint, restoreIdentity } = await import('./sealed.crypto');
+      if (
+        !own ||
+        !saved ||
+        (await fingerprint(user, saved.keys)) !== print ||
+        (await fingerprint(user, own.keys)) !== print
+      )
+        throw new RecoveryKeyChanged();
+      const code = suppliedCode ?? (await this.revealRecovery(user, print));
+      const { createHistoryBackup, archivePrivate, passkeyCode } = await import('./history.crypto');
+      const backup = await createHistoryBackup(user, own, code, passkey);
+      const recovered = await passkeyCode(user, print, backup, passkey);
+      const restored = await restoreIdentity(user, saved.keys, saved.backup, recovered);
+      if (restored.rotationSecret !== own.rotationSecret) throw new RecoveryKeyChanged();
+      const archive = await archivePrivate(user, saved.keys, backup, recovered);
+      check();
+      await this.history.enable(user, own, backup, check);
+      check();
+      await this.store.attachArchive(user, print, context.generation, archive);
+      this.changed();
+      void this.maintainHistory(user, true);
+    } finally {
+      passkey.key.fill(0);
+    }
+  }
+
+  async restorePasskey(
+    user: string,
+    print: string,
+    backup: HistoryBackup,
+    credential: () => Promise<PasskeyResult>,
+    active: () => boolean,
+  ) {
+    const session = this.auth.generation();
+    const [guard, passkey] = await Promise.all([this.identityGuard(user), credential()]);
+    try {
+      const { passkeyCode } = await import('./history.crypto');
+      const code = await passkeyCode(user, print, backup, passkey);
+      const check = () => {
+        if (!active() || this.auth.generation() !== session) throw new ChatSessionChanged();
+        guard.checkCurrent();
+      };
+      check();
+      await this.restore(user, code, backup, check);
+    } finally {
+      passkey.key.fill(0);
+    }
+  }
+
+  async maintainHistory(user: string, force = false) {
+    const revision = this.revision();
+    const last = this.historyTask;
+    if (
+      last?.user === user &&
+      last.revision === revision &&
+      (last.at === Infinity || (!force && Date.now() - last.at < 3600000))
+    )
+      return;
+    const task = { user, revision, at: Infinity };
+    this.historyTask = task;
+    const current = () =>
+      this.auth.user()?.id === user && revision === this.revision() && this.historyTask === task;
+    const check = () => {
+      if (!current()) throw new ChatSessionChanged();
+    };
+    try {
+      const identity = await this.identity(user);
+      if (!identity) return;
+      const backup = await this.history.status(user);
+      check();
+      if (!backup) return;
+      this.progress.set({ user, state: 'saving' });
+      const channels = new Set<string>();
+      const missed = await this.history.backfill(
+        user,
+        identity,
+        backup,
+        check,
+        async (row, access) => {
+          if (row.sender_id !== user && !channels.has(row.channel_id)) {
+            await this.inspect(user, row.channel_id);
+            channels.add(row.channel_id);
+          }
+          check();
+          const opened = await this.open(user, row, access);
+          if (opened.earlierKey) throw new Error('Previous key');
+        },
+      );
+      check();
+      this.progress.set({ user, state: missed ? 'partial' : 'saved' });
+    } catch {
+      if (current()) this.progress.set({ user, state: 'failed' });
+      task.at = Date.now() - 3500000;
+    } finally {
+      if (task.at === Infinity) task.at = Date.now();
+    }
+  }
+
+  async restore(user: string, code: string, history?: HistoryBackup | null, active?: () => void) {
     const { generation, checkCurrent } = await this.identityGuard(user);
     const saved = await this.backup(user);
     if (!saved) throw new Error('No recovery available.');
     const { restoreIdentity, fingerprint } = await import('./sealed.crypto');
     const identity = await restoreIdentity(user, saved.keys, saved.backup, code.trim());
     const print = await fingerprint(user, identity.keys);
+    if (history) {
+      const { archivePrivate } = await import('./history.crypto');
+      identity.archivePrivate = await archivePrivate(user, saved.keys, history, code);
+    }
+    const current = await this.identity(user);
+    active?.();
     checkCurrent();
-    await this.store.remember(['identity', user], identity, print, generation);
+    if (current && (await fingerprint(user, current.keys)) === print && identity.archivePrivate) {
+      active?.();
+      checkCurrent();
+      await this.store.attachArchive(user, print, generation, identity.archivePrivate);
+    } else {
+      active?.();
+      checkCurrent();
+      await this.store.remember(['identity', user], identity, print, generation);
+    }
     this.changed();
   }
 
@@ -818,6 +1029,7 @@ export class SealedChatService {
       unlocked && (await this.store.get<LocalRecovery>(['recovery', user]))?.print === local;
     this.check(user);
     const status = {
+      ...(unlocked && own?.archivePrivate ? { archiveUnlocked: true } : {}),
       recoveryPending,
       setupPending,
       registered: !!registered,
@@ -1300,7 +1512,7 @@ export class SealedChatService {
     return data as Message;
   }
 
-  async open(user: string, row: Message): Promise<Opened> {
+  async open(user: string, row: Message, backfill?: HistoryAccess): Promise<Opened> {
     const { sender_id, client_id, channel_id, reply_to } = row;
     if (!sender_id || !client_id || row.deleted_at || !isSealed(row))
       throw new Error('Unavailable');
@@ -1335,6 +1547,8 @@ export class SealedChatService {
     // created_at is server metadata. The previous-key warning is essential.
     const created = Date.parse(row.created_at);
     let content: Opened | undefined;
+    let pendingHistory = false;
+    const revision = this.revision();
     verification: for (const own of identities) {
       if (own.retired && !(created <= own.retired)) continue;
       const senders = historical
@@ -1352,6 +1566,11 @@ export class SealedChatService {
                 sealed,
                 deliveryVault,
                 row.expires_at && row.id !== client_id ? Date.parse(row.expires_at) : undefined,
+                !row.view_once && !row.expires_at && !row.sealed_live_until && !own.retired
+                  ? (backfill ?? {
+                      fetch: (digest: string) => this.history.get(user, row, revision, digest),
+                    })
+                  : undefined,
               )
             : openMessage(
                 own.value,
@@ -1369,11 +1588,13 @@ export class SealedChatService {
               (!!pins && (!verifiedPrint || !('print' in pin) || pin.print !== verifiedPrint)),
           };
           break verification;
-        } catch {
+        } catch (error) {
+          if (error instanceof HistoryUnavailable) pendingHistory = true;
           /* Try the next locally verified historical key. */
         }
       }
     }
+    if (!content && pendingHistory) throw new HistoryUnavailable();
     if (!content) throw new Error('Cannot open this message');
     if ((content.version ?? 0) !== ((row.payload as { version?: number }).version ?? 0))
       throw new Error('Wrong message version');

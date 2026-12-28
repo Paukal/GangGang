@@ -2,7 +2,7 @@
 // PostgREST. The database treats the backup and envelope as opaque fixtures.
 // Web tests cover opening real messages and recovering the signing keys.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { registration } from './sealed-fixtures.mjs';
 import { createClient } from '@supabase/supabase-js';
 
@@ -57,11 +57,11 @@ const { data: dm } = await sender
   .throwOnError();
 const roster = async (room) =>
   (await sender.rpc('chat_key_roster', { p_channel_id: room.id }).throwOnError()).data;
-const send = (room, audience) =>
+const send = (room, audience, envelope = 'header.envelope.signature') =>
   sender.rpc('send_sealed_message', {
     p_channel_id: room.id,
     p_client_id: randomUUID(),
-    p_envelope: 'header.envelope.signature',
+    p_envelope: envelope,
     p_roster: audience,
     p_deadline: new Date(Date.now() + 60000).toISOString(),
   });
@@ -89,6 +89,87 @@ await peer.rpc('chat_key_set', registration().args).throwOnError();
 assert.equal((await send(group, before)).error?.code, 'P7502');
 await send(dm, await roster(dm)).throwOnError();
 console.log('ok   Partial group, stale roster and direct chat registration');
+
+// Backfill a pre-enrollment message. Compact wrappers are opaque to PostgREST.
+const payload = JSON.stringify({
+  body: 'opaque',
+  boxes: { recipients: [id, peerId].map((user) => ({ header: { user } })) },
+});
+const digest = createHash('sha256').update(payload).digest('base64url');
+const { data: old } = await send(
+  dm,
+  await roster(dm),
+  'header.' + Buffer.from(payload).toString('base64url') + '.signature',
+).throwOnError();
+const historyStatus = async (client) =>
+  (await client.rpc('chat_history_status').throwOnError()).data;
+assert.equal(await historyStatus(sender), null);
+const setup = {
+  p_keys: first.args.p_keys,
+  p_credential: randomUUID(),
+  p_consent: 'signed.consent.' + 'a'.repeat(86),
+  p_wrapped: first.args.p_backup,
+  p_recovery: first.args.p_backup,
+  p_rotation_secret: first.secret,
+};
+const enable = (request) => sender.rpc('chat_history_enable', request);
+assert.equal((await enable({ ...setup, p_recovery: 'plain' })).error?.code, '22023');
+const candidates = [setup, { ...setup, p_credential: randomUUID() }];
+const competing = await Promise.all(candidates.map(enable));
+const winner = candidates[competing.findIndex((response) => !response.error)];
+assert.ok(winner);
+assert.deepEqual(
+  competing.filter((response) => response.error).map((response) => response.error.code),
+  ['P7503'],
+);
+await enable(winner).throwOnError();
+assert.deepEqual(await historyStatus(sender), {
+  version: 1,
+  credential: winner.p_credential,
+  wrapped: setup.p_wrapped,
+  recovery: setup.p_recovery,
+  consent: setup.p_consent,
+});
+assert.equal(await historyStatus(peer), null);
+const missing = async () =>
+  (await sender.rpc('chat_history_missing', { p_limit: 25 }).throwOnError()).data;
+const rows = await missing();
+assert.equal(rows.length, 1);
+assert.equal(rows[0].digest, digest);
+assert.deepEqual(rows[0].payload, old.payload);
+assert.equal(rows[0].id, old.id);
+const proof = createHash('sha256')
+  .update('ganggang-history-write-v1:' + first.secret)
+  .digest('hex');
+const put = (wrapped) =>
+  sender.rpc('chat_history_put', {
+    p_items: [{ id: old.id, digest, wrapped }],
+    p_keys: first.args.p_keys,
+    p_proof: proof,
+  });
+const get = async (client) =>
+  (
+    await client
+      .rpc('chat_history_get', {
+        p_message_id: old.id,
+        p_digest: digest,
+      })
+      .throwOnError()
+  ).data;
+const wraps = ['first', 'second'].map(
+  (value) => 'header.key.abcdefghijklmnop.' + value + '.abcdefghijklmnopqrstuv',
+);
+assert.equal((await put('plain')).error?.code, '22023');
+for (const result of await Promise.all(wraps.map((wrap) => put(wrap).throwOnError()))) {
+  assert.deepEqual(result.data, [digest]);
+}
+const stored = await get(sender);
+assert.ok(wraps.includes(stored));
+await put(wraps.find((wrap) => wrap !== stored)).throwOnError();
+assert.equal(await get(sender), stored);
+assert.equal(await get(peer), null);
+assert.deepEqual(await missing(), []);
+console.log('ok   Concurrent recovery setup, owner-only backfill and immutable retries');
 
 // Exercise the exact client RPC arguments against the local PostgREST schema.
 // Public-package signature verification is covered by the browser tests.
@@ -126,6 +207,7 @@ for (const [user, request] of [[id, phone], [peerId, tablet]]) {
     user,
     device: request.p_device,
     ...request.p_packages[0],
+    ...(user === id ? { consent: setup.p_consent } : {}),
   });
 }
 assert.equal((await claim()).error?.code, 'P7505');
@@ -137,7 +219,11 @@ const next = { ...registration().args, p_expected: first.args.p_keys };
 assert.equal((await sender.rpc('chat_key_set', next)).error?.code, '42501');
 await sender.rpc('chat_key_set', { ...next, p_rotation_secret: first.secret }).throwOnError();
 assert.deepEqual((await roster(group))[id], next.p_keys);
-console.log('ok   Key replacement needs proof from the previous registration');
+assert.equal(await historyStatus(sender), null);
+assert.equal(await get(sender), null);
+assert.equal((await enable(winner)).error?.code, 'P7503');
+assert.equal((await put(stored)).error?.code, '42501');
+console.log('ok   Key replacement needs proof and retires recovery credentials and stale writes');
 
 assert.equal((await mode(sender, false)).error?.code, 'PGRST202');
 const { data: current } = await admin

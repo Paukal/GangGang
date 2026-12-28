@@ -5,6 +5,7 @@ import { AuthService } from '../../core/auth.service';
 import { ClubEmojiService } from '../emoji/club-emoji.service';
 import { ChatData, type Message } from './chat.data';
 import { SealedChatService, type Opened } from './sealed-chat.service';
+import { HistoryUnavailable } from './history.data';
 import { SealedMessage } from './sealed-message';
 
 async function setup(content: Opened) {
@@ -46,7 +47,10 @@ async function setup(content: Opened) {
   };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it('keeps opened media when the same account receives a refreshed session', async () => {
   const content = {
@@ -135,4 +139,56 @@ it('rechecks a departed sender’s history when the roster gains a key', async (
   fixture.detectChanges();
   await vi.waitFor(() => expect(component['locked']()).toBe(true));
   expect(component.copyableText()).toBeNull();
+});
+
+it('retries only the locked archive entry on transient failure and stops on success', async () => {
+  const content = { text: 'older message', size: null, files: [] };
+  const { fixture, component, open } = await setup(content);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  open.mockClear().mockRejectedValueOnce(new HistoryUnavailable());
+  fixture.componentRef.setInput('row', { id: 'older' } as Message);
+  fixture.detectChanges();
+  await vi.advanceTimersByTimeAsync(1999);
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).toContain('Retry history');
+  expect(open).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(component.copyableText()).toBe(content.text);
+  component.retryHistory();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it('bounds retries while another browser backs up, then lets the user retry without refreshing the roster', async () => {
+  const content = { text: 'recovered', size: null, files: [] };
+  const { fixture, component, open } = await setup(content);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  open.mockClear().mockRejectedValue(new HistoryUnavailable());
+  fixture.componentRef.setInput('row', { id: 'older' } as Message);
+  fixture.detectChanges();
+  await vi.advanceTimersByTimeAsync(100000);
+  expect(open).toHaveBeenCalledTimes(4);
+  open.mockResolvedValue(content);
+  component.retryHistory();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(component.copyableText()).toBe(content.text);
+});
+
+it('does not retry after identity invalidation or teardown', async () => {
+  const { fixture, open, revision } = await setup({ text: 'protected', size: null, files: [] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  open.mockClear().mockRejectedValue(new HistoryUnavailable());
+  fixture.componentRef.setInput('row', { id: 'older' } as Message);
+  fixture.detectChanges();
+  await vi.advanceTimersByTimeAsync(10);
+  revision.update((v) => v + 1);
+  open.mockRejectedValue(new Error('Forgot keys'));
+  fixture.detectChanges();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(open).toHaveBeenCalledTimes(2);
+  fixture.destroy();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(open).toHaveBeenCalledTimes(2);
 });

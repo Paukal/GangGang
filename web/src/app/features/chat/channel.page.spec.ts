@@ -150,6 +150,61 @@ async function setup(shared = false, overlay = false) {
 }
 
 describe('encrypted chat composer', () => {
+  it('expires already opened direct messages, pinned snippets and reply excerpts at 24 hours', async () => {
+    const { fixture, page, secure } = await setup();
+    page['channel'].update((c) => ({ ...c!, kind: 'direct' }));
+    const now = Date.now();
+    const row = {
+      id: 'pin',
+      kind: 'user',
+      body: 'Encrypted message',
+      sender_id: 'alice',
+      client_id: 'client',
+      channel_id: 'room',
+      created_at: new Date(now - 86390000).toISOString(),
+      payload: { sealed: 'old' },
+    } as unknown as Message;
+    page['messages'].set([row]);
+    page['pins'].set([row]);
+    page['extraQuoted'].set(new Map([[row.id, row]]));
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['quoteText'](row)).toBe('original'));
+    const reads = secure.open.mock.calls.length;
+    page['tick'].set(now + 10000);
+    fixture.detectChanges();
+    expect(page['quoteText'](row)).toBe('Message expired');
+    expect(page['pinText'](row)).not.toContain('original');
+    expect(page['items']()).toEqual([]);
+    expect(secure.open.mock.calls).toHaveLength(reads);
+  });
+
+  it('drops cached private history and detached excerpts when a member loses recipient access', async () => {
+    const { fixture, page, chat } = await setup();
+    page['channel'].update((c) => ({ ...c!, visibility: 'members' }));
+    const row = {
+      id: 'private',
+      kind: 'user',
+      body: 'Encrypted message',
+      sender_id: 'alice',
+      client_id: 'client',
+      channel_id: 'room',
+      created_at: new Date().toISOString(),
+      payload: { sealed: 'old' },
+    } as unknown as Message;
+    chat.messageLifetimes.mockResolvedValue([row]);
+    page['messages'].set([row]);
+    page['pins'].set([row]);
+    page['extraQuoted'].set(new Map([[row.id, row]]));
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(page['quoteText'](row)).toBe('original'));
+    chat.messageLifetimes.mockResolvedValue([]);
+    await page['checkForClearedMessages']('room');
+    fixture.detectChanges();
+    expect(page['items']()).toEqual([]);
+    expect(page['pins']()).toEqual([]);
+    expect(page['extraQuoted']().size).toBe(0);
+    expect(page['quoteText'](row)).not.toContain('original');
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it('reads detached pins and quotes, drops stale previews on edits, deletion and key changes', async () => {
@@ -888,7 +943,7 @@ describe('encrypted chat composer', () => {
     expect(await outboxFor('alice', 'room')).toEqual([]);
   });
 
-  it('warns about missing and unverified members without disabling a group', async () => {
+  it('only shows a warning when a group member cannot receive', async () => {
     const { page, send } = await setup();
     const status = page['status']()!;
     const peers = [
@@ -898,7 +953,8 @@ describe('encrypted chat composer', () => {
     page['status'].set({ ...status, peers });
     expect(page['keysReady']()).toBe(true);
     expect(page['keyLabel']()).toContain('1 can’t read');
-    expect(page['keyLabel']()).toContain('1 unverified');
+    expect(page['keyLabel']()).not.toContain('unverified');
+    expect(page['showKeyWarning']()).toBe(true);
     page['form'].controls.body.setValue('group');
     await page.submit();
     expect(send).toHaveBeenCalledOnce();
@@ -1005,7 +1061,7 @@ describe('encrypted chat composer', () => {
       peers: [{ ...missing, fingerprint: 'new' }],
     } as unknown as Awaited<ReturnType<typeof secure.inspect>>);
     window.dispatchEvent(new Event('online'));
-    await vi.waitFor(() => expect(page['keyLabel']()).toContain('Encrypted'));
+    await vi.waitFor(() => expect(page['showKeyWarning']()).toBe(false));
     expect(page['form'].controls.body.value).toBe('still typing');
   });
 

@@ -6,6 +6,10 @@
     <h1>Hi, {{ firstName() }}</h1>
     <p class="muted">{{ weekLabel }}</p>
   </div>
+  <button mat-button type="button" class="backup" (click)="chatBackup()">
+    <mat-icon aria-hidden="true">key</mat-icon>
+    {{ restoreChats() ? 'Restore chats' : 'Chat backup' }}
+  </button>
   <a
     mat-icon-button
     class="bell"
