@@ -17,6 +17,8 @@ const LABEL: Record<PointsEntry['kind'], string> = {
   failed: 'Failed to organize',
   photo: 'Event photos',
   edit: "Edited someone's message",
+  nickname: 'Nickname change',
+  gamble: 'Gamble surprise',
 };
 const ICON: Record<PointsEntry['kind'], string> = {
   attended: 'how_to_reg',
@@ -24,6 +26,8 @@ const ICON: Record<PointsEntry['kind'], string> = {
   failed: 'event_busy',
   photo: 'photo_camera',
   edit: 'edit',
+  nickname: 'badge',
+  gamble: 'casino',
 };
 
 /** Every change to a member's points, with the reason. */

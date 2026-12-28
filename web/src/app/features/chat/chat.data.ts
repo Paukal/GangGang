@@ -6,6 +6,23 @@ import { Observable, Subject } from 'rxjs';
 import { SUPABASE } from '../../core/supabase';
 import type { Json, Tables } from '../../data/database.types';
 
+export interface GambleQuestion {
+  question: string;
+  option_a: string;
+  option_b: string;
+}
+export interface Gamble extends GambleQuestion {
+  message_id: string;
+  created_by: string | null;
+}
+export interface GambleBet {
+  message_id: string;
+  user_id: string;
+  choice: number;
+  stake: number;
+  won: boolean;
+}
+
 /** A suspended tab may still show the previous account after another tab signs in. */
 export class ChatSessionChanged extends Error {
   constructor() {
@@ -676,6 +693,105 @@ export class ChatData {
     const { data, error } = await this.supabase.rpc('open_hidden_photo', { p_message_id: id });
     if (error) throw error;
     return (data ?? []) as unknown as ChatPhoto[];
+  }
+
+  /** Gamble surprises (question + red/black options) for these messages. */
+  async gambles(ids: string[]): Promise<Map<string, Gamble>> {
+    const out = new Map<string, Gamble>();
+    if (!ids.length) return out;
+    const { data, error } = await this.supabase
+      .from('chat_gambles')
+      .select('message_id, question, option_a, option_b, created_by')
+      .in('message_id', ids);
+    if (error) throw error;
+    for (const g of data) out.set(g.message_id, g);
+    return out;
+  }
+
+  /** My bets on these gambles (the poster also gets everyone's; we keep just mine). */
+  async myBets(ids: string[], me: string): Promise<Map<string, GambleBet>> {
+    const out = new Map<string, GambleBet>();
+    if (!ids.length) return out;
+    const { data, error } = await this.supabase
+      .from('chat_gamble_bets')
+      .select('message_id, user_id, choice, stake, won')
+      .in('message_id', ids)
+      .eq('user_id', me);
+    if (error) throw error;
+    for (const b of data) out.set(b.message_id, b);
+    return out;
+  }
+
+  /** Everyone's bets on a gamble (only works for whoever set it). */
+  async allBets(id: string): Promise<GambleBet[]> {
+    const { data, error } = await this.supabase
+      .from('chat_gamble_bets')
+      .select('message_id, user_id, choice, stake, won')
+      .eq('message_id', id)
+      .order('created_at');
+    if (error) throw error;
+    return data;
+  }
+
+  /** The right option (1 or 2), for whoever set the gamble; null for everyone else. */
+  async gambleAnswer(id: string): Promise<number | null> {
+    const { data, error } = await this.supabase.rpc('gamble_answer', { p_message_id: id });
+    if (error) throw error;
+    return (data as number | null) ?? null;
+  }
+
+  async placeBet(id: string, choice: 1 | 2, stake: number): Promise<GambleBet> {
+    const { data, error } = await this.supabase.rpc('place_gamble_bet', {
+      p_message_id: id,
+      p_choice: choice,
+      p_stake: stake,
+    });
+    if (error) throw error;
+    return data as unknown as GambleBet;
+  }
+
+  /** The admin's question if my next photo in this chat must be a gamble surprise. */
+  async myGambleTurn(channelId: string): Promise<GambleQuestion | null> {
+    const { data, error } = await this.supabase.rpc('my_gamble_turn', { p_channel_id: channelId });
+    if (error) throw error;
+    return (data as GambleQuestion[] | null)?.[0] ?? null;
+  }
+
+  async sendGamble(
+    senderId: string,
+    channelId: string,
+    clientId: string,
+    photos: ChatPhoto[],
+    g: GambleQuestion & { correct: 1 | 2 },
+    replyTo: string | null,
+  ): Promise<Message> {
+    const authorization = await this.senderAuthorization(senderId);
+    const { data, error } = await this.supabase
+      .rpc('send_gamble', {
+        p_channel_id: channelId,
+        p_photos: photos as unknown as Json,
+        p_question: g.question,
+        p_option_a: g.option_a,
+        p_option_b: g.option_b,
+        p_correct: g.correct,
+        p_client_id: clientId,
+        p_reply_to: replyTo ?? undefined,
+      })
+      .setHeader('Authorization', authorization);
+    if (error) throw error;
+    return data as Message;
+  }
+
+  /** Admin: turn a photo into a gamble surprise. */
+  async setGamble(id: string, g: GambleQuestion & { correct: 1 | 2 }): Promise<void> {
+    const { error } = await this.supabase.rpc('set_message_gamble', {
+      p_message_id: id,
+      p_question: g.question,
+      p_option_a: g.option_a,
+      p_option_b: g.option_b,
+      p_correct: g.correct,
+    });
+    if (error) throw error;
   }
 
   /** Admin: wrap a photo message as a present, or unwrap it. */

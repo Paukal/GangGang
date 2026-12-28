@@ -101,7 +101,8 @@ select is((select count(*)::int from public.points_ledger
               and assignment_id is not null), 1, 'a 3-week turn without a meet fails once');
 select is((select title from public.notifications
             where user_id = '00000000-0000-4000-8000-0000000045c1' and category = 'points' and title like '−20%'),
-  '−20: no meet in ' || to_char(pg_temp.ws() - 24, 'FMDD Mon') || ' – ' || to_char(pg_temp.ws() - 8, 'FMDD Mon'),
+  -- Same month: "4–20 Dec"; across months: "28 Nov – 14 Dec".
+  '−20: no meet in ' || public.turn_text(pg_temp.ws() - 24, pg_temp.ws() - 8),
   'the failure names the turn''s dates');
 
 select pg_temp.login('00000000-0000-4000-8000-0000000045b1');

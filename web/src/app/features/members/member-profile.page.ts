@@ -30,18 +30,24 @@ import { openProfilePhoto } from './profile-photo.dialog';
 import { MatDialog } from '@angular/material/dialog';
 import { PageState } from '../../shared/ui/page-state';
 import { ChatData } from '../chat/chat.data';
-import { MembersData, type MemberDetail } from './members.data';
+import { MembersData, type GiftPhotoRule, type MemberDetail } from './members.data';
 
 /** A fellow member's profile: names, nickname (editable by anyone), contact, dates. */
 import { OutService } from '../out/out.service';
 import { openOutViewer } from '../out/out-viewer.dialog';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatCheckboxModule } from '@angular/material/checkbox';
+import { EmojiText } from '../emoji/emoji-text';
+import { MemberTitles } from '../scores/member-titles';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatMenuModule,
     MatSlideToggleModule,
+    MatCheckboxModule,
+    EmojiText,
+    MemberTitles,
     PhotoStats,
     FormsModule,
     RouterLink,
@@ -108,6 +114,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
             @if (active(); as a) {
               <p class="active" [class.now]="online()">{{ a }}</p>
             }
+            <app-member-titles [userId]="m.user_id" />
             <app-photo-stats
               [ownerId]="m.user_id"
               [path]="m.profile.avatar_path"
@@ -115,6 +122,17 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
               [version]="photoVersion()"
               (opened)="openPhoto(true)"
             />
+            @if (topEmojis().length) {
+              <p class="top-emojis" aria-label="Most used emojis">
+                <span class="muted">Most used</span>
+                @for (e of topEmojis(); track e.emoji) {
+                  <span class="top-emoji">
+                    <app-emoji-text [value]="e.emoji" />
+                    <span class="muted">{{ e.uses }}</span>
+                  </span>
+                }
+              </p>
+            }
             <p class="badges">
               @if (m.role === 'admin') {
                 <span class="badge">Administrator</span>
@@ -167,6 +185,65 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
               Their new photos in channels arrive wrapped (not in private chats). Only admins see
               this.
             </p>
+            @if (giftPhotos()) {
+              <mat-checkbox [checked]="gambleOn()" (change)="toggleGamble($event.checked)">
+                🎲 Gamble surprises
+              </mat-checkbox>
+              @if (gambleOn()) {
+                <div class="gamble-rule">
+                  <label class="every">
+                    Every
+                    <select [ngModel]="gambleEvery()" (ngModelChange)="gambleEvery.set(+$event)">
+                      @for (n of [1, 2, 3, 4, 5]; track n) {
+                        <option [ngValue]="n">{{ n }}</option>
+                      }
+                    </select>
+                    {{ gambleEvery() === 1 ? 'photo' : 'photos' }}
+                  </label>
+                  <mat-form-field subscriptSizing="dynamic">
+                    <mat-label>Question</mat-label>
+                    <input
+                      matInput
+                      maxlength="200"
+                      [ngModel]="gambleQuestion()"
+                      (ngModelChange)="gambleQuestion.set($event)"
+                    />
+                  </mat-form-field>
+                  <div class="opts">
+                    <mat-form-field subscriptSizing="dynamic">
+                      <mat-label>🔴 Red</mat-label>
+                      <input
+                        matInput
+                        maxlength="40"
+                        [ngModel]="gambleA()"
+                        (ngModelChange)="gambleA.set($event)"
+                      />
+                    </mat-form-field>
+                    <mat-form-field subscriptSizing="dynamic">
+                      <mat-label>⚫ Black</mat-label>
+                      <input
+                        matInput
+                        maxlength="40"
+                        [ngModel]="gambleB()"
+                        (ngModelChange)="gambleB.set($event)"
+                      />
+                    </mat-form-field>
+                  </div>
+                  <p class="muted">
+                    When that photo comes up, they pick the right answer before sending. You won't
+                    see it.
+                  </p>
+                  <button
+                    mat-flat-button
+                    type="button"
+                    [disabled]="!gambleValid() || savingGamble()"
+                    (click)="saveGamble()"
+                  >
+                    Save
+                  </button>
+                </div>
+              }
+            }
           </mat-card-content>
         </mat-card>
       }
@@ -189,7 +266,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
                         maxlength="40"
                         cdkFocusInitial
                       />
-                      <mat-hint>Leave empty to use their name</mat-hint>
+                      <mat-hint>Cost: 2pts · leave empty to use their name</mat-hint>
                     </mat-form-field>
                     <div class="nick-actions">
                       <button mat-button type="button" (click)="editing.set(false)">Cancel</button>
@@ -249,6 +326,40 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
     }
     .gift-admin p {
       margin: 4px 0 0;
+    }
+    .gamble-rule {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .gamble-rule .every select {
+      margin-inline: 6px;
+      font: inherit;
+    }
+    .gamble-rule .opts {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 8px;
+    }
+    .gamble-rule button {
+      align-self: flex-start;
+    }
+    .top-emojis {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin: 4px 0 0;
+    }
+    .top-emoji {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 1.25rem;
+    }
+    .top-emoji .muted {
+      font: var(--mat-sys-label-medium);
     }
     .back {
       align-self: flex-start;
@@ -359,6 +470,16 @@ export class MemberProfilePage {
   protected readonly club = inject(ClubService);
   /** Admins: their channel photos arrive as presents (null = not loaded / not admin). */
   protected readonly giftPhotos = signal<boolean | null>(null);
+  protected readonly gambleOn = signal(false);
+  protected readonly gambleEvery = signal(3);
+  protected readonly gambleQuestion = signal('');
+  protected readonly gambleA = signal('');
+  protected readonly gambleB = signal('');
+  protected readonly savingGamble = signal(false);
+  protected readonly gambleValid = computed(
+    () => !!this.gambleQuestion().trim() && !!this.gambleA().trim() && !!this.gambleB().trim(),
+  );
+  protected readonly topEmojis = signal<{ emoji: string; uses: number }[]>([]);
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
 
@@ -489,6 +610,52 @@ export class MemberProfilePage {
     });
   }
 
+  private applyRule(rule: GiftPhotoRule | null): void {
+    this.giftPhotos.set(!!rule);
+    this.gambleOn.set(!!rule?.gamble_every);
+    this.gambleEvery.set(rule?.gamble_every ?? 3);
+    this.gambleQuestion.set(rule?.gamble_question ?? '');
+    this.gambleA.set(rule?.gamble_option_a ?? '');
+    this.gambleB.set(rule?.gamble_option_b ?? '');
+  }
+
+  protected async toggleGamble(on: boolean): Promise<void> {
+    this.gambleOn.set(on);
+    if (on) return;
+    const clubId = this.club.clubId();
+    const m = this.member();
+    if (!clubId || !m) return;
+    try {
+      await this.data.setGambleRule(clubId, m.user_id, null);
+      this.notify.success('Gamble surprises off');
+    } catch (e) {
+      this.gambleOn.set(true);
+      this.notify.error(e, 'Could not change it.');
+    }
+  }
+
+  protected async saveGamble(): Promise<void> {
+    const clubId = this.club.clubId();
+    const m = this.member();
+    if (!clubId || !m || !this.gambleValid()) return;
+    this.savingGamble.set(true);
+    try {
+      await this.data.setGambleRule(
+        clubId,
+        m.user_id,
+        this.gambleEvery(),
+        this.gambleQuestion().trim(),
+        this.gambleA().trim(),
+        this.gambleB().trim(),
+      );
+      this.notify.success('Saved: every ' + this.gambleEvery() + ' photos is a gamble');
+    } catch (e) {
+      this.notify.error(e, 'Could not save it.');
+    } finally {
+      this.savingGamble.set(false);
+    }
+  }
+
   protected async setGiftPhotos(on: boolean): Promise<void> {
     const clubId = this.club.clubId();
     const m = this.member();
@@ -497,6 +664,7 @@ export class MemberProfilePage {
     try {
       await this.data.setGiftPhotos(clubId, m.user_id, on);
       this.notify.success(on ? 'Their photos will arrive as surprises' : 'Surprises off');
+      if (!on) this.gambleOn.set(false);
     } catch (e) {
       this.giftPhotos.set(!on);
       this.notify.error(e, 'Could not change it.');
@@ -514,8 +682,14 @@ export class MemberProfilePage {
       this.giftPhotos.set(null);
       if (m && this.club.isAdmin() && !this.isMe())
         void this.data.giftPhotos(clubId, m.user_id).then(
-          (on) => this.giftPhotos.set(on),
+          (rule) => this.applyRule(rule),
           (e) => console.warn('Could not load the surprises setting', e),
+        );
+      this.topEmojis.set([]);
+      if (m)
+        void this.data.topEmojis(clubId, m.user_id).then(
+          (list) => this.topEmojis.set(list),
+          (e) => console.warn('Could not load top emojis', e),
         );
       this.notFound.set(!m);
       const photo = untracked(() => this.photo());

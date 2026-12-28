@@ -55,7 +55,19 @@ import {
   type Reaction,
   type ReadState,
   type TypingLink,
+  type Gamble,
+  type GambleBet,
 } from './chat.data';
+import {
+  GambleBetDialog,
+  GambleBetsDialog,
+  GambleSetupDialog,
+  type GambleBetData,
+  type GambleBetsData,
+  type GambleSetup,
+  type GambleSetupData,
+} from './gamble.dialog';
+import { ScoresData } from '../scores/scores.data';
 import { ChatPhotos } from './chat-photos';
 import { MentionPicker } from './mention-picker';
 import { LongPress } from '../../shared/ui/long-press';
@@ -673,7 +685,9 @@ import { RotationData } from '../rotation/rotation.data';
                                 <span>{{ hiddenLabel(m) }}</span>
                               </span>
                             </div>
-                          } @else if (m.view_once || (m.gift && !unwrapped().has(m.id))) {
+                          } @else if (
+                            m.view_once || (m.gift && !unwrapped().has(m.id) && !myBets().has(m.id))
+                          ) {
                             <!-- Disappearing photos look just like surprises until opened. -->
                             <button
                               type="button"
@@ -691,6 +705,22 @@ import { RotationData } from '../rotation/rotation.data';
                               [photos]="photosOf(m)"
                               [local]="m.localPhotos ?? null"
                             />
+                            @if (gambles().get(m.id); as g) {
+                              @if (myBets().get(m.id); as b) {
+                                <span class="chat-gamble-result" [class.won]="b.won">
+                                  🎲 {{ b.won ? 'You won +' + b.stake : 'You lost ' + b.stake }}
+                                </span>
+                              } @else if (g.created_by === myId()) {
+                                <button
+                                  type="button"
+                                  class="chat-gamble-result"
+                                  (pointerdown)="$event.stopPropagation()"
+                                  (click)="showBets(g)"
+                                >
+                                  🎲 Gamble · see bets
+                                </button>
+                              }
+                            }
                           }
                         }
                         @if (isEncryptedText(m.body)) {
@@ -954,7 +984,7 @@ import { RotationData } from '../rotation/rotation.data';
             <div class="chat-editing">
               <mat-icon inline>edit</mat-icon>
               @if (e.sender_id !== myId()) {
-                Editing {{ nameOf(e.sender_id ?? '') }}'s message · cost: 5pts
+                Editing {{ nameOf(e.sender_id ?? '') }}'s message · cost: 2pts
               } @else {
                 Editing message
               }
@@ -1000,6 +1030,15 @@ import { RotationData } from '../rotation/rotation.data';
                     (click)="toggleWrap('gift')"
                   >
                     🎁 Surprise
+                  </button>
+                  <button
+                    type="button"
+                    class="wrap-chip"
+                    [class.on]="wrapMode() === 'gamble'"
+                    [attr.aria-pressed]="wrapMode() === 'gamble'"
+                    (click)="toggleWrap('gamble')"
+                  >
+                    🎲 Gamble
                   </button>
                 </div>
               }
@@ -1583,6 +1622,7 @@ export class ChannelPage {
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
   private readonly dialog = inject(MatDialog);
+  private readonly scores = inject(ScoresData);
   private readonly sheet = inject(MatBottomSheet);
   private readonly clipboard = inject(Clipboard);
   private readonly destroyRef = inject(DestroyRef);
@@ -1656,7 +1696,12 @@ export class ChannelPage {
   /** Photos chosen for the next message (max 2). */
   protected readonly picked = signal<Picked[]>([]);
   /** How picked photos go: as they are, hidden (seen once for 5 s) or wrapped as a present. */
-  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift'>('none');
+  protected readonly wrapMode = signal<'none' | 'hidden' | 'gift' | 'gamble'>('none');
+  /** Gamble surprises in this chat, and my bets on them. */
+  protected readonly gambles = signal<ReadonlyMap<string, Gamble>>(new Map());
+  protected readonly myBets = signal<ReadonlyMap<string, GambleBet>>(new Map());
+  /** Gamble questions for photos still being sent (by client id). */
+  private readonly pendingGambles = new Map<string, GambleSetup>();
   protected readonly hiddenSeconds = HIDDEN_SECONDS;
   protected readonly pickedAudio = computed(() => this.picked().some((p) => !!p.audio));
   protected readonly pickedVideo = computed(() => this.picked().some((p) => !!p.video));
@@ -2404,6 +2449,8 @@ export class ChannelPage {
     this.channel.set(null);
     this.messages.set([]);
     this.unwrapped.set(new Set());
+    this.gambles.set(new Map());
+    this.myBets.set(new Map());
     this.othersEdits.set(new Map());
     this.wrapMode.set('none');
     this.polls.set([]);
@@ -2477,6 +2524,7 @@ export class ChannelPage {
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
       void this.loadOthersEdits(page.map((m) => m.id));
+      void this.loadGambles(page.filter((m) => m.gift).map((m) => m.id));
       this.trackSeen(page);
       this.loaded.set(true);
       this.scrollToBottom(false);
@@ -2507,6 +2555,7 @@ export class ChannelPage {
       this.hasOlder.set(page.length === PAGE_SIZE);
       void this.loadReactions(page.map((m) => m.id));
       void this.loadOthersEdits(page.map((m) => m.id));
+      void this.loadGambles(page.filter((m) => m.gift).map((m) => m.id));
       // Keep the view where it was after prepending.
       afterNextRender(
         () => {
@@ -2563,6 +2612,9 @@ export class ChannelPage {
     // The text changed: someone else may have edited it (shown as "edited by", not to its author).
     const before = this.messages().find((x) => x.id === m.id);
     if (before && before.body !== m.body) void this.loadOthersEdits([m.id]);
+    // A surprise arrived or was turned into a gamble: fetch its question.
+    if (m.gift && (!before || !before.gift || !this.gambles().has(m.id)))
+      void this.loadGambles([m.id]);
     // Their message arrived: they're done typing.
     if (m.sender_id) this.stopTyping(m.sender_id);
     this.trackSeen([m]);
@@ -2793,6 +2845,19 @@ export class ChannelPage {
       return;
     }
     const editing = this.editing();
+    // Gamble surprise chosen with the chip: write the question first. (The admin's "every N
+    // photos" rule is handled when the server refuses a plain send, see deliver().)
+    let gamble: GambleSetup | null = null;
+    const pickedNow = this.picked();
+    if (
+      !editing &&
+      this.wrapMode() === 'gamble' &&
+      pickedNow.length &&
+      !pickedNow.some((p) => p.audio)
+    ) {
+      gamble = await this.askGamble({ mode: 'create' });
+      if (!gamble) return;
+    }
     this.form.reset();
     afterNextRender(() => this.autosize(), { injector: this.injector });
 
@@ -2820,11 +2885,16 @@ export class ChannelPage {
     const now = new Date(chatNow()).toISOString();
     const picked = this.picked();
     this.picked.set([]);
-    const wrap = picked.length && !picked.some((p) => p.audio) ? this.wrapMode() : 'none';
+    const wrap = gamble
+      ? 'gift'
+      : picked.length && !picked.some((p) => p.audio)
+        ? this.wrapMode()
+        : 'none';
     this.wrapMode.set('none');
-    // A disappearing photo goes without text: the text stays in the box to send next.
+    if (gamble) this.pendingGambles.set(clientId, gamble);
+    // A disappearing photo or a gamble goes without text: the text stays in the box to send next.
     let text = body;
-    if (wrap === 'hidden' && text) {
+    if ((wrap === 'hidden' || gamble) && text) {
       this.form.setValue({ body: text });
       afterNextRender(() => this.autosize(), { injector: this.injector });
       text = '';
@@ -2923,8 +2993,17 @@ export class ChannelPage {
       // upload. ChatData also checks the persisted sender before dispatch.
       if (this.myId() !== sender) return;
       // Same client id on retry: the server returns the existing message, no duplicate.
-      const saved =
-        draft.emoji_size && !draft.expires_at
+      const gamble = this.pendingGambles.get(draft.client_id!);
+      const saved = gamble
+        ? await this.data.sendGamble(
+            sender,
+            draft.channel_id,
+            draft.client_id!,
+            photos,
+            gamble,
+            draft.reply_to ?? null,
+          )
+        : draft.emoji_size && !draft.expires_at
           ? await this.data.sendBigEmoji(
               sender,
               draft.channel_id,
@@ -2948,6 +3027,12 @@ export class ChannelPage {
               { viewOnce: !!draft.view_once, gift: !!draft.gift },
             );
       this.pendingPhotos.delete(draft.client_id!);
+      if (gamble) {
+        this.pendingGambles.delete(draft.client_id!);
+        this.gambles.update((prev) =>
+          new Map(prev).set(saved.id, { ...gamble, message_id: saved.id, created_by: sender }),
+        );
+      }
       outboxRemove(sender, draft.client_id!);
       this.resendDelay = 2000;
       // Free the local previews once the stored photos have had time to show.
@@ -2969,6 +3054,23 @@ export class ChannelPage {
         return;
       }
       if (this.destroyRef.destroyed || this.chatSession() !== session) return;
+      // The admin's rule makes this photo a gamble: the sender picks the right answer, then it
+      // goes out as a gamble surprise (the photos are already uploaded).
+      if (
+        (e as { code?: string })?.code === 'P7601' &&
+        !this.pendingGambles.has(draft.client_id!)
+      ) {
+        const turn = await this.data.myGambleTurn(draft.channel_id).catch(() => null);
+        const answer = turn ? await this.askGamble({ mode: 'answer', preset: turn }) : null;
+        if (answer && !this.destroyRef.destroyed && this.chatSession() === session) {
+          this.pendingGambles.set(draft.client_id!, answer);
+          this.messages.update((list) =>
+            list.map((x) => (x.client_id === draft.client_id ? { ...x, gift: true } : x)),
+          );
+          await this.deliver({ ...draft, gift: true });
+          return;
+        }
+      }
       // PostgREST may briefly lack the deadline RPC during a rolling update.
       const deploying = deadline !== undefined && (e as { code?: string })?.code === 'PGRST202';
       if (deploying || e instanceof ChatSessionChanged || isOffline(e)) {
@@ -3076,6 +3178,18 @@ export class ChannelPage {
       list.map((x) => (x.client_id === m.client_id ? { ...x, pending: true, failed: false } : x)),
     );
     void this.deliver({ ...m, pending: true, failed: false });
+  }
+
+  private async loadGambles(ids: string[]): Promise<void> {
+    const me = this.myId();
+    if (!ids.length || !me) return;
+    try {
+      const [found, bets] = await Promise.all([this.data.gambles(ids), this.data.myBets(ids, me)]);
+      if (found.size) this.gambles.update((prev) => new Map([...prev, ...found]));
+      if (bets.size) this.myBets.update((prev) => new Map([...prev, ...bets]));
+    } catch (e) {
+      console.warn('Could not load gambles', e);
+    }
   }
 
   private async loadOthersEdits(ids: string[]): Promise<void> {
@@ -3216,11 +3330,20 @@ export class ChannelPage {
             // Someone else's: only messages from the last 24 hours.
             Date.parse(m.created_at) > chatNow() - 24 * 3600_000)),
       editCosts: !mine,
+      gamble:
+        this.club.isAdmin() &&
+        user &&
+        !m.view_once &&
+        !m.pending &&
+        !this.gambles().has(m.id) &&
+        photosOf(m).some((p) => p.kind !== 'audio') &&
+        !photosOf(m).some((p) => p.kind === 'audio'),
       gift:
-        // Your own photos, or anyone's for admins.
+        // Your own photos, or anyone's for admins. Gamble surprises stay wrapped.
         (mine || this.club.isAdmin()) &&
         user &&
         !m.view_once &&
+        !this.gambles().has(m.id) &&
         photosOf(m).some((p) => p.kind !== 'audio')
           ? m.gift
             ? 'unwrap'
@@ -3257,6 +3380,7 @@ export class ChannelPage {
         else if (a.type === 'delete') this.remove(m);
         else if (a.type === 'pin') void this.togglePin(m);
         else if (a.type === 'gift') void this.setGift(m, !m.gift);
+        else if (a.type === 'gamble') void this.makeGamble(m);
       });
   }
 
@@ -3696,7 +3820,7 @@ export class ChannelPage {
     this.typingIds.set([]);
   }
 
-  protected toggleWrap(mode: 'hidden' | 'gift'): void {
+  protected toggleWrap(mode: 'hidden' | 'gift' | 'gamble'): void {
     this.wrapMode.update((w) => (w === mode ? 'none' : mode));
   }
 
@@ -3730,7 +3854,74 @@ export class ChannelPage {
   }
 
   protected unwrap(m: Row): void {
+    const g = this.gambles().get(m.id);
+    const me = this.myId();
+    if (g && me && m.sender_id !== me && g.created_by !== me && !this.myBets().has(m.id)) {
+      void this.bet(m, g);
+      return;
+    }
     this.unwrapped.update((set) => new Set(set).add(m.id));
+  }
+
+  private async bet(m: Row, gamble: Gamble): Promise<void> {
+    const me = this.myId();
+    const clubId = this.channel()?.club_id;
+    if (!me || !clubId) return;
+    let points = 0;
+    try {
+      points = (await this.scores.forClub(clubId)).find((s) => s.user_id === me)?.points ?? 0;
+    } catch (e) {
+      this.notify.error(e, 'Could not load your points.');
+      return;
+    }
+    this.dialog
+      .open<GambleBetDialog, GambleBetData, GambleBet | 'free'>(GambleBetDialog, {
+        data: { gamble, points },
+        width: '420px',
+        maxWidth: '94vw',
+      })
+      .afterClosed()
+      .subscribe((r) => {
+        if (!r || this.destroyRef.destroyed) return;
+        if (r === 'free') this.unwrapped.update((set) => new Set(set).add(m.id));
+        else this.myBets.update((prev) => new Map(prev).set(m.id, r));
+      });
+  }
+
+  private askGamble(data: GambleSetupData): Promise<GambleSetup | null> {
+    return new Promise((resolve) =>
+      this.dialog
+        .open<GambleSetupDialog, GambleSetupData, GambleSetup>(GambleSetupDialog, {
+          data,
+          width: '440px',
+          maxWidth: '94vw',
+        })
+        .afterClosed()
+        .subscribe((r) => resolve(r ?? null)),
+    );
+  }
+
+  private async makeGamble(m: Row): Promise<void> {
+    const g = await this.askGamble({ mode: 'convert' });
+    if (!g) return;
+    try {
+      await this.data.setGamble(m.id, g);
+      this.gambles.update((prev) =>
+        new Map(prev).set(m.id, { ...g, message_id: m.id, created_by: this.myId() }),
+      );
+      this.upsert({ ...m, gift: true });
+      this.notify.success('Now a gamble surprise 🎲');
+    } catch (e) {
+      this.notify.error(e, 'Could not change it.');
+    }
+  }
+
+  protected showBets(gamble: Gamble): void {
+    this.dialog.open<GambleBetsDialog, GambleBetsData>(GambleBetsDialog, {
+      data: { gamble, nameOf: (id: string) => this.nameOf(id) },
+      width: '420px',
+      maxWidth: '94vw',
+    });
   }
 
   private async setGift(m: Row, gift: boolean): Promise<void> {

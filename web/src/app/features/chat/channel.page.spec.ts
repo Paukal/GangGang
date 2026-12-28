@@ -50,6 +50,7 @@ async function setup() {
     typing: () => ({ typing$: EMPTY, close: vi.fn() }),
     send,
     sendLocation,
+    myGambleTurn: async () => null,
     uploadPhoto,
   };
   TestBed.configureTestingModule({

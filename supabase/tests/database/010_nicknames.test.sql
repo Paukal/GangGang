@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(16);
+select plan(21);
 
 -- Club: A admin, B and C members (C joined long ago so pushes reach them). E elsewhere.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -22,6 +22,15 @@ insert into public.club_members (club_id, user_id, role, status, created_at) val
   ('00000000-0000-4000-8000-0000000010f1', '00000000-0000-4000-8000-0000000010b1', 'member', 'active', now() - interval '1 day'),
   ('00000000-0000-4000-8000-0000000010f1', '00000000-0000-4000-8000-0000000010c1', 'member', 'active', now() - interval '1 day'),
   ('00000000-0000-4000-8000-0000000010f9', '00000000-0000-4000-8000-0000000010e1', 'admin', 'active', now() - interval '1 day');
+-- Nicknames cost 2 points: C has 10, A has 10.
+insert into public.points_ledger (club_id, user_id, kind, delta, points, source, reason) values
+  ('00000000-0000-4000-8000-0000000010f1', '00000000-0000-4000-8000-0000000010c1', 'attended', 1, 10, 'admin', 't'),
+  ('00000000-0000-4000-8000-0000000010f1', '00000000-0000-4000-8000-0000000010a1', 'attended', 1, 10, 'admin', 't');
+create function pg_temp.points(p_user uuid) returns int language sql security definer as $$
+  select coalesce((select points from public.club_scores_internal('00000000-0000-4000-8000-0000000010f1')
+                    where user_id = p_user), 0)
+$$;
+grant execute on function pg_temp.points(uuid) to authenticated;
 -- C has a push subscription, so chat messages queue pushes for them.
 insert into public.push_subscriptions (user_id, endpoint, p256dh, auth)
 values ('00000000-0000-4000-8000-0000000010c1', 'https://push.example/c', 'k', 'a');
@@ -55,8 +64,18 @@ select throws_ok($$ select public.set_nickname('00000000-0000-4000-8000-00000000
   '42501', null, 'other clubs cannot set nicknames');
 select is(pg_temp.nick('00000000-0000-4000-8000-0000000010b1'), null, 'other clubs cannot read the profile either');
 
+select is(pg_temp.points('00000000-0000-4000-8000-0000000010c1'), 6, 'each change cost 2 points');
+select pg_temp.login('00000000-0000-4000-8000-0000000010c1');
+select lives_ok($$ select public.set_nickname('00000000-0000-4000-8000-0000000010c1', 'Sid') $$, 'same nickname again');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000010c1'), 6, 'is free (nothing changed)');
+
+select pg_temp.login('00000000-0000-4000-8000-0000000010b1');
+select throws_ok($$ select public.set_nickname('00000000-0000-4000-8000-0000000010c1', 'Cee') $$,
+  'P0001', 'Changing a nickname costs 2 points. You have 0.', 'needs 2 points');
+
 select pg_temp.login('00000000-0000-4000-8000-0000000010a1');
 select public.set_nickname('00000000-0000-4000-8000-0000000010c1', '   ');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000010a1'), 8, 'clearing someone''s nickname costs 2 too');
 select is(pg_temp.nick('00000000-0000-4000-8000-0000000010c1'), null, 'a blank nickname clears it');
 
 -- ---------------------------------------------------------------- name helpers

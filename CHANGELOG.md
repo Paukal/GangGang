@@ -7,6 +7,16 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.7.0 · 2026-12-28
+
+- New: gamble surprises 🎲. After picking a photo, tap "🎲 Gamble", write a question with a red and a black answer, and mark the right one. Others bet 1-20 points (never more than they have) before the photo opens: guess right and win your bet, guess wrong and lose it. You get +1 for every wrong guess and −1 for every right one. Tap "see bets" on your gamble to see who bet what.
+- Admins can make any photo a gamble, and on a member's profile (with "Photos as surprises" on) can make every 1-5th photo of theirs a gamble with a question the admin writes. The member picks the right answer when sending, so the admin doesn't know it either.
+- Profiles show each person's 3 most used emojis, from messages and reactions.
+- New: titles 🏅. 32 fun badges like 🦉 Night Owl, 😂 Laugh Track, 🎲 High Roller or 👻 Ghost go to whoever leads over the last 30 days, and someone can take yours away. They show under the name on profiles (tap one to see why), and the Leaderboard lists them all, including the ones nobody holds yet and how to get them. Latest activity shows when someone takes a title. Updated every night.
+- Editing someone else's message now costs 2 points instead of 5.
+- Changing a nickname (yours or someone else's) now costs 2 points.
+- The silent "phone connected" check-ins now run every 2 hours instead of every 30 minutes, so they flash up far less often.
+
 ## 8.6.0 · 2026-12-26
 
 - New: disappearing surprises. After picking a photo, tap "👀 Disappearing surprise (3s)". It looks just like a surprise until it's opened, each person can open it once for 3 seconds, and it's deleted once everyone has seen it.
