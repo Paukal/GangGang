@@ -50,7 +50,9 @@ describe('What’s new after an update', () => {
     await Promise.all([versions.whatsNewOnOpen(), versions.whatsNewOnOpen()]);
     await versions.whatsNewOnOpen();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open.mock.calls[0][1].data).toEqual([notes(current), notes('1.1.0')]);
+    // The build's own version is skipped when it's a patch release.
+    const own = Number(current.split('.')[2]) > 0 ? [] : [notes(current)];
+    expect(open.mock.calls[0][1].data).toEqual([...own, notes('1.1.0')]);
     expect(seen()).toBe(current);
   });
 
@@ -104,6 +106,18 @@ describe('What’s new after an update', () => {
     await versions.whatsNewOnOpen();
     expect(open).not.toHaveBeenCalled();
     expect(seen()).toBe('999.0.0');
+  });
+
+  it('never pops up for patch releases', async () => {
+    const { versions, open, current, seen, manifest, fetchInfo } = setup('1.0.0');
+    fetchInfo.mockResolvedValue({
+      ...manifest,
+      changelog: [notes(current), notes('1.0.2'), notes('1.0.1')],
+    });
+    await versions.whatsNewOnOpen();
+    expect(open.mock.calls[0]?.[1].data ?? []).not.toContainEqual(notes('1.0.1'));
+    expect(open.mock.calls[0]?.[1].data ?? []).not.toContainEqual(notes('1.0.2'));
+    expect(seen()).toBe(current);
   });
 
   it('shows the other missed releases when the latest one is quiet', async () => {

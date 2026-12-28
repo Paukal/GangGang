@@ -18,7 +18,7 @@ minor for new features, major for big changes people must notice. New lines go u
 - Signing out stops your camera and microphone and clears notifications. You can rejoin a group call right after hanging up.
 - Leaving or pausing cancels invitations and organizer requests. Rejoining restores member access only. Events stay current until they end.
 
-## 8.7.1 · 2026-12-28 · quiet
+## 8.7.1 · 2026-12-28
 
 - Your own Profile tab now shows your 3 most used emojis too.
 - Gamble surprises are properly locked now: the photo doesn't appear in the chat's Media and can't be loaded at all until you bet. With 0 points you can still open one for free, but then you can't bet on it later.
