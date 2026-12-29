@@ -7,6 +7,10 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 8.8.2 · 2026-12-29
+
+- Gambles fixed: you win or lose exactly what you bet again. The tiers are for the person who posted the photo: they win or lose 1 point per bet of 1-5, 2 for 6-10, 3 for 11-15 and so on. Bets placed since the last update have been corrected.
+
 ## 8.8.1 · 2026-12-28
 
 - Gamble surprises are wrapped again each time you open the chat, like other surprises. If you already bet on one, tapping it just opens the photo (you can't bet twice).

@@ -78,9 +78,9 @@ select is((select bets from public.gamble_bet_counts(array[(select id from t whe
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 12) $$,
   'P0001', 'You only have 10 points', 'not more than you have');
 select is((select row(won, payout)::text from public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 6)),
-  '(f,2)', 'Cat bets 6 on red (wrong): 6-10 pays 2');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 8, 'Cat loses 2');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 6, 'Bob gets +1 for the miss');
+  '(f,6)', 'Cat bets 6 on red (wrong): she loses what she bet');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 4, 'Cat loses 6');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 7, 'Bob (the poster) gets +2: a bet of 6-10 is worth 2');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You already bet on this one', 'one bet each');
 
@@ -105,8 +105,8 @@ select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-000
 select pg_temp.login('00000000-0000-4000-8000-0000000054b1');
 select is((select count(*)::int from public.chat_gamble_bets), 1, 'the poster sees every bet');
 select is((select count(*)::int from public.notifications
-            where user_id = '00000000-0000-4000-8000-0000000054b1' and title ilike '%gamble%'), 1, 'the poster is told');
--- Bob (6 pts) bets on Cat's... later; here a right guess: Cat's photo below.
+            where user_id = '00000000-0000-4000-8000-0000000054b1' and title ilike '%missed your gamble%+2 points'), 1,
+  'the poster is told how much they got');
 
 -- ------------------------------------------------------------------ admin converts a photo
 select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
@@ -127,11 +127,11 @@ select throws_ok($$ select public.open_gamble_free((select id from t where k = '
 select ok((public.place_gamble_bet((select id from t where k = 'c'), 1::smallint, 5)).won, 'Bob guesses right');
 select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054c1', 'c1.webp'), false),
   'after betting it loads');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 7, 'Bob bet 5: 1-5 wins +1');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 7, 'Cat (the poster) gets −1');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 12, 'Bob bet 5 and wins 5');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 3, 'Cat (the poster) gets −1: a bet of 1-5 is worth 1');
 select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
 select is((select row(won, stake, payout)::text from public.chat_gamble_bets where message_id = (select id from t where k = 'c')),
-  '(t,5,1)', 'Cat sees Bob''s bet and result on her photo');
+  '(t,5,5)', 'Cat sees Bob''s bet and result on her photo');
 select pg_temp.login('00000000-0000-4000-8000-0000000054a1');
 
 -- ------------------------------------------------------------------ every N photos rule

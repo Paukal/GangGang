@@ -28,9 +28,9 @@ export interface GambleSetupData {
         <p class="question">{{ question() }}</p>
       } @else {
         <p class="lead">
-          Others bet points on red or black before they see the photo. A bet of 1-5 wins or loses 1
-          point, 6-10 → 2, 11-15 → 3 and so on. You get +1 for every wrong guess and −1 for every
-          right one.
+          Others bet points on red or black before they see the photo, and win or lose what they
+          bet. For every wrong guess you win points, for every right one you lose them: 1 point for
+          a bet of 1-5, 2 for 6-10, 3 for 11-15 and so on.
         </p>
         <mat-form-field appearance="outline" class="full">
           <mat-label>Question</mat-label>
@@ -220,10 +220,7 @@ export interface GambleBetData {
             }
           </div>
         </div>
-        <p class="muted small">
-          Win: +{{ payout() }} · Lose: −{{ payout() }}
-          <span class="tiers">(1-5 → 1, 6-10 → 2, 11-15 → 3…)</span>
-        </p>
+        <p class="muted small">Win: +{{ payout() }} · Lose: −{{ payout() }}</p>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -291,9 +288,6 @@ export interface GambleBetData {
       color: var(--mat-sys-on-secondary-container);
       border-color: transparent;
     }
-    .tiers {
-      display: block;
-    }
     .muted {
       color: var(--mat-sys-on-surface-variant);
     }
@@ -319,8 +313,8 @@ export class GambleBetDialog {
   protected readonly max = computed(() => Math.max(0, this.data.points));
   protected readonly choice = signal<1 | 2 | null>(null);
   protected readonly stake = signal(Math.min(5, Math.max(1, this.data.points)));
-  /** 1-5 → 1, 6-10 → 2, … */
-  protected readonly payout = computed(() => Math.ceil(this.stake() / 5));
+  /** You win or lose what you bet. */
+  protected readonly payout = computed(() => this.stake());
   protected readonly quick = computed(() => {
     const max = this.max();
     const list = [5, 10, 25].filter((v) => v < max).map((v) => ({ label: String(v), value: v }));
