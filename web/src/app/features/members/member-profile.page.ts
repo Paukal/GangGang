@@ -94,18 +94,6 @@ import { TopEmojis } from './top-emojis';
               [agoLabel]="false"
             />
           </button>
-          <mat-menu #photoMenu="matMenu">
-            <button mat-menu-item type="button" (click)="openStory()">
-              <mat-icon>
-                {{ outs.byUser().get(m.user_id)?.mode === 'free' ? 'waving_hand' : 'local_bar' }}
-              </mat-icon>
-              View story
-            </button>
-            <button mat-menu-item type="button" [disabled]="!hasPhoto()" (click)="openPhoto()">
-              <mat-icon>account_circle</mat-icon>
-              View profile photo
-            </button>
-          </mat-menu>
           <div class="names">
             <h1>{{ name() }}</h1>
             @if (m.profile.nickname) {
@@ -114,7 +102,21 @@ import { TopEmojis } from './top-emojis';
             @if (active(); as a) {
               <p class="active" [class.now]="online()">{{ a }}</p>
             }
+          </div>
+          <!-- Full width under the photo and name, so the space under the photo isn't wasted. -->
+          <div class="extras">
+            @if (m.role === 'admin' || m.status !== 'active') {
+              <p class="badges">
+                @if (m.role === 'admin') {
+                  <span class="badge">Administrator</span>
+                }
+                @if (m.status !== 'active') {
+                  <span class="badge warn">{{ m.status }}</span>
+                }
+              </p>
+            }
             <app-member-titles [userId]="m.user_id" />
+            <app-top-emojis [userId]="m.user_id" />
             <app-photo-stats
               [ownerId]="m.user_id"
               [path]="m.profile.avatar_path"
@@ -122,17 +124,20 @@ import { TopEmojis } from './top-emojis';
               [version]="photoVersion()"
               (opened)="openPhoto(true)"
             />
-            <app-top-emojis [userId]="m.user_id" />
-            <p class="badges">
-              @if (m.role === 'admin') {
-                <span class="badge">Administrator</span>
-              }
-              @if (m.status !== 'active') {
-                <span class="badge warn">{{ m.status }}</span>
-              }
-            </p>
           </div>
         </mat-card-content>
+        <mat-menu #photoMenu="matMenu">
+          <button mat-menu-item type="button" (click)="openStory()">
+            <mat-icon>
+              {{ outs.byUser().get(m.user_id)?.mode === 'free' ? 'waving_hand' : 'local_bar' }}
+            </mat-icon>
+            View story
+          </button>
+          <button mat-menu-item type="button" [disabled]="!hasPhoto()" (click)="openPhoto()">
+            <mat-icon>account_circle</mat-icon>
+            View profile photo
+          </button>
+        </mat-menu>
         @if (canMessage()) {
           <mat-card-actions class="dm">
             <button mat-flat-button type="button" (click)="message()" [disabled]="opening()">
@@ -340,10 +345,17 @@ import { TopEmojis } from './top-emojis';
       margin-inline-start: -12px;
     }
     .identity {
-      display: flex;
-      align-items: flex-start;
-      gap: 16px;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: start;
+      gap: 12px 16px;
       padding-block-start: 16px;
+    }
+    .extras {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: 6px;
+      min-inline-size: 0;
     }
     .identity .photo-btn {
       flex: none;
@@ -395,6 +407,7 @@ import { TopEmojis } from './top-emojis';
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
+      margin: 0;
     }
     .badge {
       padding: 1px 8px;

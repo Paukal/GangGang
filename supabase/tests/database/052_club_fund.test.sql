@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(21);
+select plan(24);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000052a1', 'a@fund.test', '{"given_name":"Ann"}'),
@@ -44,6 +44,14 @@ select throws_ok($$ select public.set_fund_pay_link('00000000-0000-4000-8000-000
   '42501', 'Only admins can change the fund settings', 'members can''t change it');
 select is((select pay_link from public.fund_settings where club_id = '00000000-0000-4000-8000-0000000052f1'),
   'https://www.swedbank.lt/r/abc123', 'members can read it');
+select throws_ok($$ select public.set_fund_rules('00000000-0000-4000-8000-0000000052f1', 'No.') $$,
+  '42501', 'Only admins can change the fund settings', 'members can''t change the rules');
+select pg_temp.login('00000000-0000-4000-8000-0000000052a1');
+select lives_ok($$ select public.set_fund_rules('00000000-0000-4000-8000-0000000052f1', E'  Rule one.\nRule two.  ') $$,
+  'admin writes the rules');
+select is((select rules from public.fund_settings where club_id = '00000000-0000-4000-8000-0000000052f1'),
+  E'Rule one.\nRule two.', 'saved trimmed');
+select pg_temp.login('00000000-0000-4000-8000-0000000052b1');
 
 -- Bob reports a payment: pending, admin told.
 select pg_temp.login('00000000-0000-4000-8000-0000000052b1');

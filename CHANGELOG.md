@@ -7,6 +7,12 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 9.1.0 · 2026-12-29
+
+- Club fund (admins): a Members list with each person's starter's fee and how much they've paid in. The amount comes from confirmed payments, and admins can add a correction. It also shows who opened the payment link but hasn't paid yet, so you know whom to remind.
+- Club fund: the fund rules are now on the fund page (tap "Show all" to read every rule). Admins can edit them in Fund settings.
+- Profiles: titles, top emojis, photo likes and the Administrator label now use the full width under the photo, so there's no empty space below it.
+
 ## 9.0.0 · 2026-12-29
 
 - Club fund: a "Pay with Swedbank" button. The admin makes a money request in the Swedbank app and pastes its link in Fund settings; members tap the button to open it in Swedbank and pay. The account details and QR code are still there for other banks.

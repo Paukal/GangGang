@@ -1,3 +1,5 @@
+import { FundMemberDialog, type FundMemberData } from './fund-member.dialog';
+import { shortAgo } from '../../core/presence.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -29,6 +31,7 @@ import {
   money,
   parseMoney,
   type FundEntry,
+  type FundMemberRow,
   type FundSettings,
 } from './fund.data';
 import { PaymentQr, epcPayload } from './payment-qr';
@@ -167,7 +170,14 @@ interface Line {
             </div>
 
             @if (settings()?.pay_link; as link) {
-              <a mat-flat-button class="pay-link" [href]="link" target="_blank" rel="noopener">
+              <a
+                mat-flat-button
+                class="pay-link"
+                [href]="link"
+                target="_blank"
+                rel="noopener"
+                (click)="linkOpened()"
+              >
                 <mat-icon>account_balance</mat-icon>
                 {{ payLabel() }}
               </a>
@@ -306,6 +316,84 @@ interface Line {
         </mat-card>
       }
 
+      @if (isAdmin() && memberRows().length) {
+        <mat-card appearance="outlined" class="fund-members">
+          <mat-card-header>
+            <mat-icon mat-card-avatar>groups</mat-icon>
+            <mat-card-title>Members</mat-card-title>
+            <mat-card-subtitle>Only admins see this · tap a person to edit</mat-card-subtitle>
+          </mat-card-header>
+          <mat-card-content>
+            <div class="fm-row fm-head" aria-hidden="true">
+              <span class="fm-name">Name</span>
+              <span>Starter's fee</span>
+              <span>Amount</span>
+            </div>
+            <ul class="fm-list">
+              @for (r of memberRows(); track r.row.user_id) {
+                <li>
+                  <button type="button" class="fm-row" (click)="editMember(r.name, r.row)">
+                    <span class="fm-name">
+                      {{ r.name }}
+                      @if (r.hint) {
+                        <small class="fm-hint">{{ r.hint }}</small>
+                      }
+                    </span>
+                    <span [class.fm-missing]="r.row.starter_fee_cents == null">
+                      {{
+                        r.row.starter_fee_cents == null
+                          ? 'Not paid'
+                          : money(r.row.starter_fee_cents)
+                      }}
+                    </span>
+                    <span>
+                      {{ signedMoney(r.amount) }}
+                      @if (r.row.adjustment_cents) {
+                        <small class="fm-hint">
+                          incl. {{ signedMoney(r.row.adjustment_cents, true) }}
+                        </small>
+                      }
+                    </span>
+                  </button>
+                </li>
+              }
+            </ul>
+            <div class="fm-row fm-total">
+              <span class="fm-name">Total</span>
+              <span>{{ money(memberTotals().fees) }}</span>
+              <span>{{ signedMoney(memberTotals().amount) }}</span>
+            </div>
+          </mat-card-content>
+        </mat-card>
+      }
+
+      @if (rules().length) {
+        <mat-card appearance="outlined" class="rules">
+          <mat-card-header>
+            <mat-icon mat-card-avatar>gavel</mat-icon>
+            <mat-card-title>Fund rules</mat-card-title>
+          </mat-card-header>
+          <mat-card-content>
+            <ol>
+              @for (r of shownRules(); track $index) {
+                <li>
+                  @if (r.head) {
+                    <strong>{{ r.head }}</strong>
+                  }
+                  {{ r.body }}
+                </li>
+              }
+            </ol>
+            @if (rules().length > 3) {
+              <button mat-button type="button" (click)="rulesOpen.set(!rulesOpen())">
+                <mat-icon>{{ rulesOpen() ? 'expand_less' : 'expand_more' }}</mat-icon>
+                {{ rulesOpen() ? 'Show less' : 'Show all ' + rules().length + ' rules' }}
+              </button>
+            }
+          </mat-card-content>
+        </mat-card>
+      }
+
       <section class="history">
         <div class="history-head">
           <h2>Payments and expenses</h2>
@@ -440,6 +528,62 @@ interface Line {
     .how {
       margin: 16px 0 4px;
     }
+    .fm-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .fm-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 6.5em 6.5em;
+      align-items: start;
+      gap: 8px;
+      inline-size: 100%;
+      padding: 10px 0;
+      border: none;
+      border-block-end: 1px solid var(--mat-sys-outline-variant);
+      background: none;
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-body-medium);
+      text-align: start;
+    }
+    button.fm-row {
+      cursor: pointer;
+    }
+    .fm-row > span:not(.fm-name) {
+      text-align: end;
+    }
+    .fm-head {
+      padding-block: 4px;
+      font: var(--mat-sys-label-medium);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .fm-total {
+      border-block-end: none;
+      font-weight: 600;
+    }
+    .fm-name {
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+    .fm-hint {
+      display: block;
+      font: var(--mat-sys-body-small);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .fm-missing {
+      color: var(--mat-sys-error);
+    }
+    .rules ol {
+      display: grid;
+      gap: 10px;
+      margin: 8px 0;
+      padding-inline-start: 20px;
+      font: var(--mat-sys-body-medium);
+    }
+    .rules strong {
+      font-weight: 600;
+    }
     .pay-link {
       inline-size: 100%;
       margin-block-start: 16px;
@@ -548,6 +692,66 @@ export class FundPage {
   private readonly dialog = inject(MatDialog);
 
   protected readonly money = money;
+  /** "€12", "−€3"; with `plus`, "+€20" for positive amounts. */
+  protected signedMoney(cents: number, plus = false): string {
+    if (cents < 0) return '−' + money(-cents);
+    return (plus ? '+' : '') + money(cents);
+  }
+  protected readonly fundMembers = signal<FundMemberRow[]>([]);
+  protected readonly memberRows = computed(() => {
+    const now = Date.now();
+    const pendingBy = new Map<string, number>();
+    for (const e of this.entries()) {
+      if (e.kind === 'contribution' && e.status === 'pending' && e.user_id) {
+        pendingBy.set(e.user_id, Math.max(pendingBy.get(e.user_id) ?? 0, Date.parse(e.created_at)));
+      }
+    }
+    return this.fundMembers()
+      .map((row) => {
+        const m = this.names().get(row.user_id);
+        const opened = row.link_opened_at ? Date.parse(row.link_opened_at) : 0;
+        const after = Math.max(
+          row.last_paid_at ? Date.parse(row.last_paid_at) : 0,
+          pendingBy.get(row.user_id) ?? 0,
+        );
+        // Opened the link in the last 30 days but nothing paid or reported since: a reminder hint.
+        const hint =
+          opened && opened > after && now - opened < 30 * 86_400_000
+            ? `Opened the payment link ${shortAgo(opened, now)} ago · no payment yet`
+            : '';
+        return {
+          row,
+          name: m ? displayName(m.profile) : 'Former member',
+          amount: row.paid_cents + row.adjustment_cents,
+          hint,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+  protected readonly memberTotals = computed(() => {
+    let fees = 0;
+    let amount = 0;
+    for (const r of this.memberRows()) {
+      fees += r.row.starter_fee_cents ?? 0;
+      amount += r.amount;
+    }
+    return { fees, amount };
+  });
+  /** One rule per line; a short opening phrase ("Fondo nuosavybė." / "Kas yra …:") is bold. */
+  protected readonly rules = computed(() =>
+    (this.settings()?.rules ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const m = /^(.{3,60}?[.:])\s+(.*)$/.exec(line);
+        return m ? { head: m[1], body: m[2] } : { head: '', body: line };
+      }),
+  );
+  protected readonly rulesOpen = signal(false);
+  protected readonly shownRules = computed(() =>
+    this.rulesOpen() ? this.rules() : this.rules().slice(0, 3),
+  );
   /** "Swedbank" for a Swedbank link, otherwise "your bank". */
   protected readonly payBank = computed(() => {
     const link = this.settings()?.pay_link ?? '';
@@ -698,6 +902,7 @@ export class FundPage {
       this.settings.set(settings);
       this.entries.set(entries);
       this.members.set(members);
+      this.fundMembers.set(this.isAdmin() ? await this.api.memberSummary(clubId) : []);
       if (!this.amountText() && settings?.monthly_cents) {
         this.amountText.set((settings.monthly_cents / 100).toString());
       }
@@ -771,6 +976,24 @@ export class FundPage {
     const url = await this.api.receiptUrl(path);
     if (url) window.open(url, '_blank', 'noopener');
     else this.notify.error(null, 'Could not open the receipt.');
+  }
+
+  protected linkOpened(): void {
+    const clubId = this.club.clubId();
+    if (clubId) void this.api.linkOpened(clubId).catch(() => undefined);
+  }
+
+  protected editMember(name: string, row: FundMemberRow): void {
+    const clubId = this.club.clubId();
+    if (!clubId) return;
+    this.dialog
+      .open<FundMemberDialog, FundMemberData>(FundMemberDialog, {
+        data: { clubId, name, row },
+        width: '420px',
+        maxWidth: '94vw',
+      })
+      .afterClosed()
+      .subscribe((saved) => saved && void this.load());
   }
 
   protected openSettings(): void {

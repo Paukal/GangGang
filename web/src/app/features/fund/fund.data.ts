@@ -4,7 +4,7 @@ import type { Tables } from '../../data/database.types';
 
 export type FundSettings = Pick<
   Tables<'fund_settings'>,
-  'iban' | 'recipient' | 'monthly_cents' | 'pay_link'
+  'iban' | 'recipient' | 'monthly_cents' | 'pay_link' | 'rules'
 >;
 export type FundEntry = Omit<Tables<'fund_entries'>, 'kind' | 'status'> & {
   kind: 'contribution' | 'expense';
@@ -33,6 +33,24 @@ export function parseMoney(text: string): number | null {
   return cents > 0 ? cents : null;
 }
 
+/** A member's row in the admin-only fund list. */
+export interface FundMemberRow {
+  user_id: string;
+  starter_fee_cents: number | null;
+  paid_cents: number;
+  adjustment_cents: number;
+  last_paid_at: string | null;
+  link_opened_at: string | null;
+}
+
+/** "-3", "−3,50", "4.20" → signed cents; "" → 0; null when it doesn't look like money. */
+export function parseSignedMoney(text: string): number | null {
+  const t = text.trim().replace(/\s|€/g, '').replace('−', '-').replace(',', '.');
+  if (!t) return 0;
+  if (!/^-?\d+(\.\d{1,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 100);
+}
+
 /** "LT12 1000 0111 0100 1000" */
 export function formatIban(iban: string): string {
   return iban.replace(/(.{4})/g, '$1 ').trim();
@@ -46,7 +64,7 @@ export class FundData {
   async settings(clubId: string): Promise<FundSettings | null> {
     const { data, error } = await this.supabase
       .from('fund_settings')
-      .select('iban, recipient, monthly_cents, pay_link')
+      .select('iban, recipient, monthly_cents, pay_link, rules')
       .eq('club_id', clubId)
       .maybeSingle();
     if (error) throw error;
@@ -85,6 +103,43 @@ export class FundData {
       p_club_id: clubId,
       p_link: link as string,
     });
+    if (error) throw error;
+  }
+
+  /** The fund rules shown on the fund page (one per line); null removes them. */
+  async saveRules(clubId: string, rules: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_fund_rules', {
+      p_club_id: clubId,
+      p_rules: rules as string,
+    });
+    if (error) throw error;
+  }
+
+  /** Admin: every member with their starter's fee, confirmed payments and correction. */
+  async memberSummary(clubId: string): Promise<FundMemberRow[]> {
+    const { data, error } = await this.supabase.rpc('fund_member_summary', { p_club_id: clubId });
+    if (error) throw error;
+    return (data ?? []).map((r) => ({ ...r, paid_cents: Number(r.paid_cents) }));
+  }
+
+  async setMember(
+    clubId: string,
+    userId: string,
+    starterFeeCents: number | null,
+    adjustmentCents: number,
+  ): Promise<void> {
+    const { error } = await this.supabase.rpc('set_fund_member', {
+      p_club_id: clubId,
+      p_user_id: userId,
+      p_starter_fee_cents: starterFeeCents as number,
+      p_adjustment_cents: adjustmentCents,
+    });
+    if (error) throw error;
+  }
+
+  /** Remembered only as a reminder hint for admins; never counted as money. */
+  async linkOpened(clubId: string): Promise<void> {
+    const { error } = await this.supabase.rpc('fund_link_opened', { p_club_id: clubId });
     if (error) throw error;
   }
 

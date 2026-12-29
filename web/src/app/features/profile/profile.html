@@ -22,7 +22,18 @@
       <div>
         <div class="name">{{ name() }}</div>
         <div class="muted">{{ profile()?.email }}</div>
-        @if (profile(); as p) {
+      </div>
+      @if (profile(); as p) {
+        <!-- Full width under the photo and name, so the space under the photo isn't wasted. -->
+        <div class="extras">
+          @if (club.membership(); as m) {
+            <div class="muted">
+              {{ m.role === 'admin' ? 'Administrator' : 'Member' }} since {{ m.member_since }}
+              @if (m.status === 'paused') {
+                · paused
+              }
+            </div>
+          }
           <app-member-titles [userId]="p.id" />
           <app-top-emojis [userId]="p.id" />
           <app-photo-stats
@@ -32,16 +43,8 @@
             [version]="photoVersion()"
             (opened)="openPhoto(true)"
           />
-        }
-        @if (club.membership(); as m) {
-          <div class="muted">
-            {{ m.role === 'admin' ? 'Administrator' : 'Member' }} since {{ m.member_since }}
-            @if (m.status === 'paused') {
-              · paused
-            }
-          </div>
-        }
-      </div>
+        </div>
+      }
     </div>
     <input
       #fileInput

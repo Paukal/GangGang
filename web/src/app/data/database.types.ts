@@ -1704,6 +1704,45 @@ export type Database = {
           },
         ];
       };
+      fund_members: {
+        Row: {
+          adjustment_cents: number;
+          club_id: string;
+          created_at: string;
+          link_opened_at: string | null;
+          starter_fee_cents: number | null;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          adjustment_cents?: number;
+          club_id: string;
+          created_at?: string;
+          link_opened_at?: string | null;
+          starter_fee_cents?: number | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          adjustment_cents?: number;
+          club_id?: string;
+          created_at?: string;
+          link_opened_at?: string | null;
+          starter_fee_cents?: number | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'fund_members_club_id_fkey';
+            columns: ['club_id'];
+            isOneToOne: false;
+            referencedRelation: 'clubs';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       fund_settings: {
         Row: {
           club_id: string;
@@ -1712,6 +1751,7 @@ export type Database = {
           monthly_cents: number | null;
           pay_link: string | null;
           recipient: string | null;
+          rules: string | null;
           updated_at: string;
         };
         ComputedFields: never;
@@ -1722,6 +1762,7 @@ export type Database = {
           monthly_cents?: number | null;
           pay_link?: string | null;
           recipient?: string | null;
+          rules?: string | null;
           updated_at?: string;
         };
         Update: {
@@ -1731,6 +1772,7 @@ export type Database = {
           monthly_cents?: number | null;
           pay_link?: string | null;
           recipient?: string | null;
+          rules?: string | null;
           updated_at?: string;
         };
         Relationships: [
@@ -4118,6 +4160,18 @@ export type Database = {
         };
         Returns: string;
       };
+      fund_link_opened: { Args: { p_club_id: string }; Returns: undefined };
+      fund_member_summary: {
+        Args: { p_club_id: string };
+        Returns: {
+          adjustment_cents: number;
+          last_paid_at: string;
+          link_opened_at: string;
+          paid_cents: number;
+          starter_fee_cents: number;
+          user_id: string;
+        }[];
+      };
       fund_money: { Args: { p_cents: number }; Returns: string };
       gamble_answer: { Args: { p_message_id: string }; Returns: number };
       gamble_bet_counts: {
@@ -4841,7 +4895,17 @@ export type Database = {
         Args: { p_event_id: string; p_lat: number; p_lng: number };
         Returns: undefined;
       };
+      set_fund_member: {
+        Args: {
+          p_adjustment_cents: number;
+          p_club_id: string;
+          p_starter_fee_cents: number;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
       set_fund_pay_link: { Args: { p_club_id: string; p_link: string }; Returns: undefined };
+      set_fund_rules: { Args: { p_club_id: string; p_rules: string }; Returns: undefined };
       set_fund_settings: {
         Args: { p_club_id: string; p_iban: string; p_monthly_cents: number; p_recipient: string };
         Returns: undefined;
