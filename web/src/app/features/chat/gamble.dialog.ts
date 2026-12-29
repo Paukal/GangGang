@@ -1,11 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { NotifyService } from '../../core/notify.service';
 import { ChatData, Gamble, GambleBet, GambleQuestion } from './chat.data';
+import { RouletteData, RouletteDialog } from './roulette.dialog';
 
 export type GambleSetup = GambleQuestion & { correct: 1 | 2 };
 
@@ -29,8 +35,8 @@ export interface GambleSetupData {
       } @else {
         <p class="lead">
           Others bet points on red or black before they see the photo, and win or lose what they
-          bet. For every wrong guess you win points, for every right one you lose them: 1 point for
-          a bet of 1-5, 2 for 6-10, 3 for 11-15 and so on.
+          bet. For every wrong guess you win points, for every right one you lose them: 2 points for
+          a bet of 1-5, 4 for 6-10, 6 for 11-15 and so on.
         </p>
         <mat-form-field appearance="outline" class="full">
           <mat-label>Question</mat-label>
@@ -310,6 +316,7 @@ export class GambleBetDialog {
   protected readonly ref = inject(MatDialogRef<GambleBetDialog, GambleBet | 'free'>);
   private readonly chat = inject(ChatData);
   private readonly notify = inject(NotifyService);
+  private readonly dialog = inject(MatDialog);
   protected readonly max = computed(() => Math.max(0, this.data.points));
   protected readonly choice = signal<1 | 2 | null>(null);
   protected readonly stake = signal(Math.min(5, Math.max(1, this.data.points)));
@@ -335,12 +342,38 @@ export class GambleBetDialog {
     if (!choice || this.busy()) return;
     this.busy.set(true);
     try {
-      this.result.set(await this.chat.placeBet(this.data.gamble.message_id, choice, this.stake()));
+      const r = await this.chat.placeBet(this.data.gamble.message_id, choice, this.stake());
+      this.result.set(r);
+      this.spin(r);
     } catch (e) {
       this.notify.error(e, 'Could not place the bet.');
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Spin the wheel to the right answer, then open the photo. */
+  private spin(r: GambleBet): void {
+    const right = (r.won ? r.choice : 3 - r.choice) as 1 | 2;
+    this.dialog
+      .open<RouletteDialog, RouletteData>(RouletteDialog, {
+        data: {
+          won: r.won,
+          amount: r.payout,
+          landOn: right,
+          red: this.data.gamble.option_a,
+          black: this.data.gamble.option_b,
+        },
+        width: '100vw',
+        height: '100dvh',
+        maxWidth: '100vw',
+        maxHeight: '100dvh',
+        panelClass: 'gg-roulette-pane',
+        backdropClass: 'gg-roulette-backdrop',
+        ariaLabel: r.won ? 'You won' : 'You lost',
+      })
+      .afterClosed()
+      .subscribe(() => this.ref.close(r));
   }
 }
 

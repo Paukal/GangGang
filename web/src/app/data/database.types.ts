@@ -1517,6 +1517,8 @@ export type Database = {
           external_url: string | null;
           host_id: string | null;
           id: string;
+          lat: number | null;
+          lng: number | null;
           location: string;
           organizer_id: string | null;
           pinned: boolean;
@@ -1552,6 +1554,8 @@ export type Database = {
           external_url?: string | null;
           host_id?: string | null;
           id?: string;
+          lat?: number | null;
+          lng?: number | null;
           location?: string;
           organizer_id?: string | null;
           pinned?: boolean;
@@ -1576,6 +1580,8 @@ export type Database = {
           external_url?: string | null;
           host_id?: string | null;
           id?: string;
+          lat?: number | null;
+          lng?: number | null;
           location?: string;
           organizer_id?: string | null;
           pinned?: boolean;
@@ -1704,6 +1710,7 @@ export type Database = {
           created_at: string;
           iban: string | null;
           monthly_cents: number | null;
+          pay_link: string | null;
           recipient: string | null;
           updated_at: string;
         };
@@ -1713,6 +1720,7 @@ export type Database = {
           created_at?: string;
           iban?: string | null;
           monthly_cents?: number | null;
+          pay_link?: string | null;
           recipient?: string | null;
           updated_at?: string;
         };
@@ -1721,6 +1729,7 @@ export type Database = {
           created_at?: string;
           iban?: string | null;
           monthly_cents?: number | null;
+          pay_link?: string | null;
           recipient?: string | null;
           updated_at?: string;
         };
@@ -3553,6 +3562,14 @@ export type Database = {
         };
         Returns: string;
       };
+      auto_check_in: {
+        Args: { p_accuracy?: number; p_lat: number; p_lng: number };
+        Returns: {
+          event_id: string;
+          title: string;
+        }[];
+      };
+      auto_check_in_pending: { Args: Record<PropertyKey, never>; Returns: boolean };
       award_event_photo: { Args: { p_event_id: string; p_user_id: string }; Returns: undefined };
       badge_count: { Args: { p_user_id: string }; Returns: number };
       bootstrap_club: { Args: { p_admin_email: string; p_club_name: string }; Returns: string };
@@ -3604,6 +3621,8 @@ export type Database = {
           external_url: string | null;
           host_id: string | null;
           id: string;
+          lat: number | null;
+          lng: number | null;
           location: string;
           organizer_id: string | null;
           pinned: boolean;
@@ -3783,6 +3802,8 @@ export type Database = {
           external_url: string | null;
           host_id: string | null;
           id: string;
+          lat: number | null;
+          lng: number | null;
           location: string;
           organizer_id: string | null;
           pinned: boolean;
@@ -3923,6 +3944,10 @@ export type Database = {
       delete_poll: { Args: { p_poll_id: string }; Returns: undefined };
       delete_push_subscription: { Args: { p_endpoint: string }; Returns: undefined };
       dismiss_delivery: { Args: { p_delivery_id: string }; Returns: undefined };
+      distance_m: {
+        Args: { p_lat1: number; p_lat2: number; p_lng1: number; p_lng2: number };
+        Returns: number;
+      };
       edit_message: {
         Args: { p_body: string; p_message_id: string };
         Returns: {
@@ -4517,6 +4542,7 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      send_checkin_reminders: { Args: { p_now?: string }; Returns: number };
       send_gamble: {
         Args: {
           p_channel_id: string;
@@ -4792,6 +4818,8 @@ export type Database = {
           external_url: string | null;
           host_id: string | null;
           id: string;
+          lat: number | null;
+          lng: number | null;
           location: string;
           organizer_id: string | null;
           pinned: boolean;
@@ -4809,6 +4837,11 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      set_event_spot: {
+        Args: { p_event_id: string; p_lat: number; p_lng: number };
+        Returns: undefined;
+      };
+      set_fund_pay_link: { Args: { p_club_id: string; p_link: string }; Returns: undefined };
       set_fund_settings: {
         Args: { p_club_id: string; p_iban: string; p_monthly_cents: number; p_recipient: string };
         Returns: undefined;
@@ -5132,6 +5165,8 @@ export type Database = {
           external_url: string | null;
           host_id: string | null;
           id: string;
+          lat: number | null;
+          lng: number | null;
           location: string;
           organizer_id: string | null;
           pinned: boolean;

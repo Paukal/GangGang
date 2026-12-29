@@ -7,6 +7,14 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 9.0.0 · 2026-12-29
+
+- Club fund: a "Pay with Swedbank" button. The admin makes a money request in the Swedbank app and pastes its link in Fund settings; members tap the button to open it in Swedbank and pay. The account details and QR code are still there for other banks.
+- New: automatic check-in at events 📍. When creating or editing an event, tap "Add the spot on the map" and drag the map under the pin. While the event is on, opening GangGang near that spot (within about 150 m) checks you in by itself. People going get a reminder 10 minutes after the start to open the app. "I'm here" still works as before.
+- Profiles: the profile photo now sits at the top, level with the name, instead of in the middle.
+- Gamble surprises pay the person who posted the photo double: 2 points per bet of 1-5, 4 for 6-10, 6 for 11-15 and so on (won for every wrong guess, lost for every right one).
+- Gamble surprises now spin a roulette wheel after you bet 🎡: the ball lands on the right answer's colour, then "You won" or "You lost" pops up before the photo opens. Tap to skip.
+
 ## 8.8.2 · 2026-12-29
 
 - Gambles fixed: you win or lose exactly what you bet again. The tiers are for the person who posted the photo: they win or lose 1 point per bet of 1-5, 2 for 6-10, 3 for 11-15 and so on. Bets placed since the last update have been corrected.

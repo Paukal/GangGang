@@ -177,6 +177,8 @@ export class LocationCard implements OnDestroy {
   /** Live shares: when it ends (ISO). */
   readonly liveUntil = input<string | null>(null);
   readonly mine = input(false);
+  /** Title for a plain (not live) location; defaults to "Location". */
+  readonly label = input('Location');
   readonly stop = output<void>();
 
   /** Re-evaluates "live" and "updated … ago" every 20 s. */
@@ -190,7 +192,7 @@ export class LocationCard implements OnDestroy {
 
   protected readonly title = computed(() => {
     const until = this.liveUntil();
-    if (!until) return 'Location';
+    if (!until) return this.label();
     if (!this.isLive()) return 'Live location ended';
     return `Live location · until ${formatClubInstant(until, { hour: '2-digit', minute: '2-digit' })}`;
   });

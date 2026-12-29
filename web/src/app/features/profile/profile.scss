@@ -6,9 +6,14 @@
 
 .identity {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   margin-block-end: 16px;
+}
+
+.identity .photo-btn {
+  flex: none;
+  line-height: 0;
 }
 
 .name {

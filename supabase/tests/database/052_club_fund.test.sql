@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(16);
+select plan(21);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-0000000052a1', 'a@fund.test', '{"given_name":"Ann"}'),
@@ -33,6 +33,17 @@ select lives_ok($$ select public.set_fund_settings('00000000-0000-4000-8000-0000
 select is((select iban || '|' || recipient || '|' || monthly_cents from public.fund_settings
             where club_id = '00000000-0000-4000-8000-0000000052f1'),
   'LT121000011101001000|Ann A|1000', 'IBAN is tidied, name trimmed');
+select throws_ok($$ select public.set_fund_pay_link('00000000-0000-4000-8000-0000000052f1', 'swedbank.lt/pay') $$,
+  'P0001', 'Paste the whole payment link (it starts with https://)', 'the pay link must be a full https link');
+select lives_ok($$ select public.set_fund_pay_link('00000000-0000-4000-8000-0000000052f1', ' https://www.swedbank.lt/r/abc123 ') $$,
+  'admin saves a payment link');
+select is((select pay_link || '|' || iban from public.fund_settings where club_id = '00000000-0000-4000-8000-0000000052f1'),
+  'https://www.swedbank.lt/r/abc123|LT121000011101001000', 'trimmed, and the other settings stay');
+select pg_temp.login('00000000-0000-4000-8000-0000000052b1');
+select throws_ok($$ select public.set_fund_pay_link('00000000-0000-4000-8000-0000000052f1', null) $$,
+  '42501', 'Only admins can change the fund settings', 'members can''t change it');
+select is((select pay_link from public.fund_settings where club_id = '00000000-0000-4000-8000-0000000052f1'),
+  'https://www.swedbank.lt/r/abc123', 'members can read it');
 
 -- Bob reports a payment: pending, admin told.
 select pg_temp.login('00000000-0000-4000-8000-0000000052b1');

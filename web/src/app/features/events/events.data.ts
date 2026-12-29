@@ -163,6 +163,38 @@ export class EventsData {
     if (error) throw error;
   }
 
+  /** Put the event on the map (or take it off with nulls). */
+  async setSpot(id: string, lat: number | null, lng: number | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_event_spot', {
+      p_event_id: id,
+      p_lat: lat as number,
+      p_lng: lng as number,
+    });
+    if (error) throw error;
+  }
+
+  /** Is anything on now (with a map spot) that I'm not checked in to? */
+  async autoCheckInPending(): Promise<boolean> {
+    const { data, error } = await this.supabase.rpc('auto_check_in_pending');
+    if (error) throw error;
+    return !!data;
+  }
+
+  /** Check in to whatever is on near this spot. Returns the events it checked me in to. */
+  async autoCheckIn(
+    lat: number,
+    lng: number,
+    accuracy: number,
+  ): Promise<{ event_id: string; title: string }[]> {
+    const { data, error } = await this.supabase.rpc('auto_check_in', {
+      p_lat: lat,
+      p_lng: lng,
+      p_accuracy: accuracy,
+    });
+    if (error) throw error;
+    return data ?? [];
+  }
+
   /** "I'm here" (or undo it) during the event. */
   async checkIn(id: string, here = true): Promise<void> {
     const { error } = await this.supabase.rpc('check_in', { p_event_id: id, p_here: here });

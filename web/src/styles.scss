@@ -1180,3 +1180,13 @@ button.chat-gamble-result:not(.won):not(.lost) {
   background: var(--mat-sys-secondary-container);
   color: var(--mat-sys-on-secondary-container);
 }
+
+// Roulette wheel after a gamble bet: full screen, no dialog card.
+.gg-roulette-pane .mat-mdc-dialog-surface {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+.gg-roulette-backdrop {
+  background: rgb(0 0 0 / 92%);
+}

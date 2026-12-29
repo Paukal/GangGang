@@ -341,9 +341,13 @@ import { TopEmojis } from './top-emojis';
     }
     .identity {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 16px;
       padding-block-start: 16px;
+    }
+    .identity .photo-btn {
+      flex: none;
+      line-height: 0;
     }
     .names {
       min-inline-size: 0;

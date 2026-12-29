@@ -80,7 +80,7 @@ select throws_ok($$ select public.place_gamble_bet((select id from t where k = '
 select is((select row(won, payout)::text from public.place_gamble_bet((select id from t where k = 'g'), 1::smallint, 6)),
   '(f,6)', 'Cat bets 6 on red (wrong): she loses what she bet');
 select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 4, 'Cat loses 6');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 7, 'Bob (the poster) gets +2: a bet of 6-10 is worth 2');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 9, 'Bob (the poster) gets +4: a bet of 6-10 is worth 4');
 select throws_ok($$ select public.place_gamble_bet((select id from t where k = 'g'), 2::smallint, 1) $$,
   'P0001', 'You already bet on this one', 'one bet each');
 
@@ -105,7 +105,7 @@ select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-000
 select pg_temp.login('00000000-0000-4000-8000-0000000054b1');
 select is((select count(*)::int from public.chat_gamble_bets), 1, 'the poster sees every bet');
 select is((select count(*)::int from public.notifications
-            where user_id = '00000000-0000-4000-8000-0000000054b1' and title ilike '%missed your gamble%+2 points'), 1,
+            where user_id = '00000000-0000-4000-8000-0000000054b1' and title ilike '%missed your gamble%+4 points'), 1,
   'the poster is told how much they got');
 
 -- ------------------------------------------------------------------ admin converts a photo
@@ -127,8 +127,8 @@ select throws_ok($$ select public.open_gamble_free((select id from t where k = '
 select ok((public.place_gamble_bet((select id from t where k = 'c'), 1::smallint, 5)).won, 'Bob guesses right');
 select ok(public.can_access_chat_photo(pg_temp.file('00000000-0000-4000-8000-0000000054c1', 'c1.webp'), false),
   'after betting it loads');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 12, 'Bob bet 5 and wins 5');
-select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 3, 'Cat (the poster) gets −1: a bet of 1-5 is worth 1');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054b1'), 14, 'Bob bet 5 and wins 5');
+select is(pg_temp.points('00000000-0000-4000-8000-0000000054c1'), 2, 'Cat (the poster) gets −2: a bet of 1-5 is worth 2');
 select pg_temp.login('00000000-0000-4000-8000-0000000054c1');
 select is((select row(won, stake, payout)::text from public.chat_gamble_bets where message_id = (select id from t where k = 'c')),
   '(t,5,5)', 'Cat sees Bob''s bet and result on her photo');

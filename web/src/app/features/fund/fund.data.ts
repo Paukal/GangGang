@@ -2,7 +2,10 @@ import { Injectable, inject } from '@angular/core';
 import { SUPABASE } from '../../core/supabase';
 import type { Tables } from '../../data/database.types';
 
-export type FundSettings = Pick<Tables<'fund_settings'>, 'iban' | 'recipient' | 'monthly_cents'>;
+export type FundSettings = Pick<
+  Tables<'fund_settings'>,
+  'iban' | 'recipient' | 'monthly_cents' | 'pay_link'
+>;
 export type FundEntry = Omit<Tables<'fund_entries'>, 'kind' | 'status'> & {
   kind: 'contribution' | 'expense';
   status: 'pending' | 'confirmed' | 'rejected';
@@ -43,7 +46,7 @@ export class FundData {
   async settings(clubId: string): Promise<FundSettings | null> {
     const { data, error } = await this.supabase
       .from('fund_settings')
-      .select('iban, recipient, monthly_cents')
+      .select('iban, recipient, monthly_cents, pay_link')
       .eq('club_id', clubId)
       .maybeSingle();
     if (error) throw error;
@@ -72,6 +75,15 @@ export class FundData {
       p_iban: iban,
       p_recipient: recipient,
       p_monthly_cents: monthlyCents as number,
+    });
+    if (error) throw error;
+  }
+
+  /** A bank payment link (e.g. a Swedbank money request) the fund page opens; null removes it. */
+  async savePayLink(clubId: string, link: string | null): Promise<void> {
+    const { error } = await this.supabase.rpc('set_fund_pay_link', {
+      p_club_id: clubId,
+      p_link: link as string,
     });
     if (error) throw error;
   }

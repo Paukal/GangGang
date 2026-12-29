@@ -43,6 +43,22 @@ export interface FundSettingsData {
           <input matInput formControlName="monthly" inputmode="decimal" autocomplete="off" />
           <mat-hint>Shown as the amount to pay each month</mat-hint>
         </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Payment link (optional)</mat-label>
+          <input
+            matInput
+            formControlName="payLink"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="500"
+          />
+          <mat-hint>
+            Make a money request in your Swedbank app, copy its link and paste it here. The fund
+            page gets a "Pay with Swedbank" button that opens it.
+          </mat-hint>
+        </mat-form-field>
       </mat-dialog-content>
       <mat-dialog-actions align="end">
         <button mat-button type="button" mat-dialog-close>Cancel</button>
@@ -54,6 +70,9 @@ export interface FundSettingsData {
     mat-form-field {
       display: block;
       margin-block-end: 8px;
+    }
+    mat-form-field:last-of-type {
+      margin-block-end: 24px;
     }
     .muted {
       margin-block-start: 0;
@@ -73,6 +92,7 @@ export class FundSettingsDialog {
     monthly: [
       this.data.current?.monthly_cents ? (this.data.current.monthly_cents / 100).toString() : '',
     ],
+    payLink: [this.data.current?.pay_link ?? ''],
   });
 
   protected async save(): Promise<void> {
@@ -89,6 +109,10 @@ export class FundSettingsDialog {
     this.busy.set(true);
     try {
       await this.api.saveSettings(this.data.clubId, v.iban, v.recipient, monthly);
+      const link = v.payLink.trim() || null;
+      if (link !== (this.data.current?.pay_link ?? null)) {
+        await this.api.savePayLink(this.data.clubId, link);
+      }
       this.notify.success('Fund settings saved');
       this.ref.close(true);
     } catch (e) {

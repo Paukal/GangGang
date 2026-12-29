@@ -51,12 +51,14 @@ interface Group {
 }
 
 import { EventExpenses } from './event-expenses';
+import { LocationCard } from '../chat/location-card';
 import { EventPhotos } from './event-photos';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     EventPhotos,
     EventExpenses,
+    LocationCard,
     RouterLink,
     MatButtonModule,
     MatButtonToggleModule,
@@ -107,6 +109,9 @@ import { EventPhotos } from './event-photos';
               <mat-icon>place</mat-icon>
               <span>{{ e.location }}</span>
             </a>
+          }
+          @if (e.lat != null && e.lng != null) {
+            <app-location-card label="Check-in spot" class="spot-map" [lat]="e.lat" [lng]="e.lng" />
           }
           @if (e.organizer; as o) {
             <span class="fact">
@@ -206,7 +211,12 @@ import { EventPhotos } from './event-photos';
               @if (final()) {
                 Final{{ event()!.attendance_confirmed_at ? ': confirmed by the organizer' : '' }}
               } @else {
-                Tap "I'm here" when you arrive: each event is worth 10 points.
+                @if (event()!.lat != null) {
+                  Open GangGang when you get there and you're checked in automatically, or tap "I'm
+                  here". Each event is worth 10 points.
+                } @else {
+                  Tap "I'm here" when you arrive: each event is worth 10 points.
+                }
               }
             </mat-card-subtitle>
           </mat-card-header>

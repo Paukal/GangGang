@@ -1,3 +1,4 @@
+import { AutoCheckinService } from '../../features/events/auto-checkin.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -133,6 +134,8 @@ export class Shell {
     inject(PresenceService);
     // Keeps the browser's install offer for Home's "Install GangGang" button.
     inject(InstallService);
+    // Checks you in automatically when you open the app at an event that has a map spot.
+    inject(AutoCheckinService);
     // A live location share still running (from before the app closed) keeps moving.
     const live = inject(LiveLocationService);
     // Club emoji show in messages, reactions and photo reactions everywhere.

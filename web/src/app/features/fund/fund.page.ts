@@ -166,8 +166,19 @@ interface Line {
               </mat-form-field>
             </div>
 
+            @if (settings()?.pay_link; as link) {
+              <a mat-flat-button class="pay-link" [href]="link" target="_blank" rel="noopener">
+                <mat-icon>account_balance</mat-icon>
+                {{ payLabel() }}
+              </a>
+              <p class="muted pay-note">
+                Opens the payment request in {{ payBank() }}. Check the amount, pay, then come back
+                and tap "I've paid".
+              </p>
+            }
             <p class="how">
-              In your banking app, make a transfer with these details, or scan the code.
+              {{ settings()?.pay_link ? 'Another bank? Make' : 'In your banking app, make' }} a
+              transfer with these details, or scan the code.
             </p>
             <dl class="details">
               <div>
@@ -429,6 +440,14 @@ interface Line {
     .how {
       margin: 16px 0 4px;
     }
+    .pay-link {
+      inline-size: 100%;
+      margin-block-start: 16px;
+    }
+    .pay-note {
+      margin: 6px 0 0;
+      font: var(--mat-sys-body-small);
+    }
     .details {
       margin: 0;
     }
@@ -529,6 +548,18 @@ export class FundPage {
   private readonly dialog = inject(MatDialog);
 
   protected readonly money = money;
+  /** "Swedbank" for a Swedbank link, otherwise "your bank". */
+  protected readonly payBank = computed(() => {
+    const link = this.settings()?.pay_link ?? '';
+    try {
+      return new URL(link).hostname.includes('swedbank') ? 'Swedbank' : 'your bank';
+    } catch {
+      return 'your bank';
+    }
+  });
+  protected readonly payLabel = computed(() =>
+    this.payBank() === 'Swedbank' ? 'Pay with Swedbank' : 'Open the payment link',
+  );
   protected readonly formatIban = formatIban;
   protected readonly isAdmin = this.club.isAdmin;
   private readonly myId = computed(() => this.club.membership()?.user_id ?? null);

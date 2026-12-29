@@ -24,6 +24,14 @@ import { AvailabilityData } from '../availability/availability.data';
 import { DAY_LONG } from '../availability/availability.model';
 import { EventAccess, type CreateScope } from './event-access';
 import { EventsData, type EventInput } from './events.data';
+import { MatDialog } from '@angular/material/dialog';
+import { LocationCard } from '../chat/location-card';
+import {
+  SpotPickerDialog,
+  type Spot,
+  type SpotPickerData,
+  type SpotPickerResult,
+} from './spot-picker.dialog';
 import { CATEGORIES, CATEGORY_META, type EventCategory, type EventView } from './events.model';
 
 interface Suggestion {
@@ -42,6 +50,7 @@ interface Suggestion {
     MatCheckboxModule,
     MatFormFieldModule,
     MatIconModule,
+    LocationCard,
     MatInputModule,
     MatSelectModule,
     PageState,
@@ -128,6 +137,20 @@ interface Suggestion {
               <input matInput formControlName="location" maxlength="200" />
             </mat-form-field>
 
+            <div class="spot">
+              @if (spot(); as s) {
+                <app-location-card label="Check-in spot" [lat]="s.lat" [lng]="s.lng" />
+              }
+              <button mat-stroked-button type="button" (click)="pickSpot()">
+                <mat-icon>pin_drop</mat-icon>
+                {{ spot() ? 'Change the spot on the map' : 'Add the spot on the map' }}
+              </button>
+              <p class="muted small field-note">
+                Optional. While the event is on, people who open GangGang there are checked in
+                automatically.
+              </p>
+            </div>
+
             <mat-form-field>
               <mat-label>Description</mat-label>
               <textarea matInput formControlName="description" rows="4" maxlength="4000"></textarea>
@@ -186,6 +209,15 @@ interface Suggestion {
     .field-note {
       margin: -12px 0 16px;
     }
+    .spot {
+      display: grid;
+      justify-items: start;
+      gap: 8px;
+      margin-block-end: 16px;
+    }
+    .spot .field-note {
+      margin: 0;
+    }
     .row {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -234,6 +266,9 @@ export class EventFormPage {
   private readonly availability = inject(AvailabilityData);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
+  private readonly dialog = inject(MatDialog);
+  /** Where the event is on the map (null = not set). */
+  protected readonly spot = signal<Spot | null>(null);
 
   /** Route param when editing. */
   readonly id = input<string>();
@@ -327,6 +362,9 @@ export class EventFormPage {
           return;
         }
         this.editing.set(event);
+        this.spot.set(
+          event.lat != null && event.lng != null ? { lat: event.lat, lng: event.lng } : null,
+        );
         const start = clubLocalParts(event.starts_at);
         this.form.setValue({
           category: event.category === 'monthly_table' ? 'other' : event.category,
@@ -390,6 +428,20 @@ export class EventFormPage {
     }
   }
 
+  protected pickSpot(): void {
+    this.dialog
+      .open<SpotPickerDialog, SpotPickerData, SpotPickerResult>(SpotPickerDialog, {
+        data: { spot: this.spot() },
+        width: '520px',
+        maxWidth: '96vw',
+      })
+      .afterClosed()
+      .subscribe((r) => {
+        if (r === 'remove') this.spot.set(null);
+        else if (r) this.spot.set(r);
+      });
+  }
+
   async save(): Promise<void> {
     const clubId = this.club.clubId();
     if (!clubId) return;
@@ -427,6 +479,10 @@ export class EventFormPage {
       }
       if (this.club.isAdmin() && v.pinned !== saved.pinned) {
         await this.data.setPinned(saved.id, v.pinned);
+      }
+      const spot = this.spot();
+      if (spot?.lat !== (saved.lat ?? undefined) || spot?.lng !== (saved.lng ?? undefined)) {
+        await this.data.setSpot(saved.id, spot?.lat ?? null, spot?.lng ?? null);
       }
       this.notify.success(id ? 'Event updated' : 'Event created');
       await this.router.navigate(['/events', saved.id], { replaceUrl: true });
