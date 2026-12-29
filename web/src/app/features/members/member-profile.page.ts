@@ -122,8 +122,8 @@ import { TopEmojis } from './top-emojis';
                 }
               </p>
             }
-            <app-member-titles [userId]="m.user_id" />
             <app-top-emojis [userId]="m.user_id" />
+            <app-member-titles [userId]="m.user_id" />
           </div>
         </mat-card-content>
         <mat-menu #photoMenu="matMenu">
