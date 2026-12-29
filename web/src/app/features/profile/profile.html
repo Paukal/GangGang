@@ -8,8 +8,8 @@
       <button
         type="button"
         class="photo-btn"
-        [disabled]="!hasPhoto()"
-        aria-label="Open profile photo"
+        [disabled]="uploading()"
+        [attr.aria-label]="hasPhoto() ? 'Open or change profile photo' : 'Add a profile photo'"
         (click)="openPhoto()"
       >
         <app-avatar
@@ -55,10 +55,11 @@
       hidden
       (change)="onAvatarSelected($event)"
     />
-    <button mat-stroked-button type="button" (click)="fileInput.click()" [disabled]="uploading()">
-      <mat-icon>photo_camera</mat-icon>
-      {{ uploading() ? 'Uploading…' : 'Change photo' }}
-    </button>
+    @if (uploading()) {
+      <p class="muted uploading" role="status">Uploading your photo…</p>
+    } @else if (!hasPhoto()) {
+      <p class="muted uploading">Tap the circle to add a profile photo.</p>
+    }
   </mat-card-content>
 </mat-card>
 

@@ -99,9 +99,6 @@ import { TopEmojis } from './top-emojis';
             @if (m.profile.nickname) {
               <p class="muted">{{ real() }}</p>
             }
-            @if (active(); as a) {
-              <p class="active" [class.now]="online()">{{ a }}</p>
-            }
             <app-photo-stats
               [ownerId]="m.user_id"
               [path]="m.profile.avatar_path"
@@ -109,6 +106,9 @@ import { TopEmojis } from './top-emojis';
               [version]="photoVersion()"
               (opened)="openPhoto(true)"
             />
+            @if (active(); as a) {
+              <p class="active" [class.now]="online()">{{ a }}</p>
+            }
           </div>
           <!-- Full width under the photo and name, so the space under the photo isn't wasted. -->
           <div class="extras">

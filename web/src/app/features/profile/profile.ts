@@ -2,10 +2,12 @@ import { VersionService } from '../../core/version.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -79,18 +81,27 @@ export class ProfilePage {
   );
   /** Bumped when the photo dialog closes, so the like/comment counts refresh. */
   protected readonly photoVersion = signal(0);
+  private readonly fileInput = viewChild.required<ElementRef<HTMLInputElement>>('fileInput');
+
+  /** Tap the photo: open it (with "Change photo" inside), or pick one if there's none yet. */
   protected async openPhoto(comments = false): Promise<void> {
     const p = this.profile();
     if (!p) return;
-    await openProfilePhoto(
+    if (!this.hasPhoto()) {
+      this.fileInput().nativeElement.click();
+      return;
+    }
+    const r = await openProfilePhoto(
       this.dialog,
       this.avatarUrls,
       p.id,
       p.avatar_path,
       p.avatar_url,
       comments,
+      true,
     );
     this.photoVersion.update((v) => v + 1);
+    if (r === 'change') this.fileInput().nativeElement.click();
   }
 
   protected readonly profile = this.club.profile;

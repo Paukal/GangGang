@@ -35,6 +35,8 @@ interface ProfilePhotoData {
   photoKey: string;
   /** Open with the comments showing. */
   comments?: boolean;
+  /** Your own Profile tab: show "Change photo" (the dialog closes with 'change'). */
+  canChange?: boolean;
 }
 
 /** A member's profile photo full screen, with emoji reactions and comments. */
@@ -57,6 +59,12 @@ interface ProfilePhotoData {
     <button mat-icon-button mat-dialog-close class="close" aria-label="Close">
       <mat-icon>close</mat-icon>
     </button>
+    @if (data.canChange) {
+      <button mat-flat-button type="button" class="change" [mat-dialog-close]="'change'">
+        <mat-icon>photo_camera</mat-icon>
+        Change photo
+      </button>
+    }
 
     <div class="bar">
       <!-- Tap: 👍 (or take yours back). Long-press / right-click: any emoji. -->
@@ -222,6 +230,11 @@ interface ProfilePhotoData {
       inset-block-start: max(8px, env(safe-area-inset-top));
       inset-inline-end: 8px;
       background: var(--mat-sys-surface-container);
+    }
+    .change {
+      position: absolute;
+      inset-block-start: max(10px, env(safe-area-inset-top));
+      inset-inline-start: 8px;
     }
     .bar {
       display: flex;
@@ -573,11 +586,12 @@ export async function openProfilePhoto(
   path: string | null | undefined,
   url: string | null | undefined,
   comments = false,
-): Promise<void> {
+  canChange = false,
+): Promise<'change' | undefined> {
   const [src, photoKey] = [await avatarPhotoSrc(urls, path, url), avatarPhotoKey(path, url)];
-  if (!src || !photoKey) return;
-  const ref = dialog.open(ProfilePhotoDialog, {
-    data: { ownerId, src, photoKey, comments } satisfies ProfilePhotoData,
+  if (!src || !photoKey) return undefined;
+  const ref = dialog.open<ProfilePhotoDialog, ProfilePhotoData, 'change'>(ProfilePhotoDialog, {
+    data: { ownerId, src, photoKey, comments, canChange } satisfies ProfilePhotoData,
     maxWidth: '100vw',
     maxHeight: '100dvh',
     width: '100vw',
@@ -585,5 +599,5 @@ export async function openProfilePhoto(
     panelClass: 'photo-viewer-panel',
     ariaLabel: 'Profile photo',
   });
-  await new Promise<void>((resolve) => ref.afterClosed().subscribe(() => resolve()));
+  return new Promise((resolve) => ref.afterClosed().subscribe((r) => resolve(r)));
 }
