@@ -22,6 +22,15 @@
       <div>
         <div class="name">{{ name() }}</div>
         <div class="muted">{{ profile()?.email }}</div>
+        @if (profile(); as p) {
+          <app-photo-stats
+            [ownerId]="p.id"
+            [path]="p.avatar_path"
+            [url]="p.avatar_url"
+            [version]="photoVersion()"
+            (opened)="openPhoto(true)"
+          />
+        }
       </div>
       @if (profile(); as p) {
         <!-- Full width under the photo and name, so the space under the photo isn't wasted. -->
@@ -36,13 +45,6 @@
           }
           <app-member-titles [userId]="p.id" />
           <app-top-emojis [userId]="p.id" />
-          <app-photo-stats
-            [ownerId]="p.id"
-            [path]="p.avatar_path"
-            [url]="p.avatar_url"
-            [version]="photoVersion()"
-            (opened)="openPhoto(true)"
-          />
         </div>
       }
     </div>

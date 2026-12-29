@@ -17,7 +17,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatSelectModule } from '@angular/material/select';
-import { ClubService, displayName, shortName } from '../../core/club.service';
+import { ClubService, displayName } from '../../core/club.service';
 import { NotifyService } from '../../core/notify.service';
 import { confirmAction } from '../../shared/ui/confirm-dialog';
 import { PageState } from '../../shared/ui/page-state';
@@ -806,13 +806,8 @@ export class FundPage {
     return { paidIn, spent, pending, balance: paidIn - spent };
   });
 
-  protected readonly reference = computed(() => {
-    const me = this.names().get(this.myId() ?? '');
-    return `GangGang ${me ? shortName(me.profile) : ''} ${monthLabel(this.period())}`.replace(
-      /\s+/g,
-      ' ',
-    );
-  });
+  /** "GG 2026-12-29": today's date (club time). */
+  protected readonly reference = computed(() => `GG ${localDate()}`);
 
   protected readonly qrData = computed(() => {
     const s = this.settings();

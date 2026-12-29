@@ -102,6 +102,13 @@ import { TopEmojis } from './top-emojis';
             @if (active(); as a) {
               <p class="active" [class.now]="online()">{{ a }}</p>
             }
+            <app-photo-stats
+              [ownerId]="m.user_id"
+              [path]="m.profile.avatar_path"
+              [url]="m.profile.avatar_url"
+              [version]="photoVersion()"
+              (opened)="openPhoto(true)"
+            />
           </div>
           <!-- Full width under the photo and name, so the space under the photo isn't wasted. -->
           <div class="extras">
@@ -117,13 +124,6 @@ import { TopEmojis } from './top-emojis';
             }
             <app-member-titles [userId]="m.user_id" />
             <app-top-emojis [userId]="m.user_id" />
-            <app-photo-stats
-              [ownerId]="m.user_id"
-              [path]="m.profile.avatar_path"
-              [url]="m.profile.avatar_url"
-              [version]="photoVersion()"
-              (opened)="openPhoto(true)"
-            />
           </div>
         </mat-card-content>
         <mat-menu #photoMenu="matMenu">

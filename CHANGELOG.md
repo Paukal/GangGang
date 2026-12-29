@@ -7,6 +7,11 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 9.1.1 · 2026-12-29
+
+- Club fund: the payment reference is now shorter, "GG" and today's date (e.g. "GG 2026-12-29").
+- Profiles: the photo's reactions and comments sit right under the name.
+
 ## 9.1.0 · 2026-12-29
 
 - Club fund (admins): a Members list with each person's starter's fee and how much they've paid in. The amount comes from confirmed payments, and admins can add a correction. It also shows who opened the payment link but hasn't paid yet, so you know whom to remind.
