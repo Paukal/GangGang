@@ -5,6 +5,10 @@
 // - "Share → GangGang" from other apps (manifest share_target): the shared photos, videos and
 //   text are kept in the 'gg-share' cache and the app opens /share to pick a chat.
 
+// Phones only install a new worker when this file's bytes change, and a worker keeps the CSP it
+// was installed with. After changing the CSP in public/_headers, bump this line:
+// worker revision 2 (map tiles and Google photos allowed in connect-src).
+
 // Registered before Angular's worker so it can answer the share POST itself.
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);

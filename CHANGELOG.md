@@ -7,6 +7,10 @@ minor for new features, major for big changes people must notice. New lines go u
 
 ## Unreleased
 
+## 9.1.4 · 2026-12-29
+
+- Fixed: maps (event check-in spots and shared locations) showed broken images instead of the map.
+
 ## 9.1.3 · 2026-12-29
 
 - Profiles: "Most used" emojis now come before the titles.
